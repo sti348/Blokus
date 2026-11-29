@@ -593,6 +593,19 @@ test('成句电脑：能连成自己的句子就下；对手差一个字时去�
       assert.ok(cell !== at(7, 5), level + ' 不能替蓝方成句');
     }
   }
+  {
+    // 4. 同样的局面，但黄方剩下的每一步都会让蓝方赢：普通及以上宁可停手，简单难度照下
+    const st = wordsGame();
+    putPiece(st, BLUE, 0, 0, 5, 5);
+    putIS(st, 6, 5);
+    st.board[at(8, 3)] = YELLOW;
+    st.players[YELLOW].placed = 3;
+    st.current = YELLOW;
+    const losing = Engine.legalMoves(st, YELLOW).filter((m) => m.piece === 2 && Engine.wordCellOf(st, m.piece, m.orient, m.x, m.y) === at(7, 5));
+    assert.ok(losing.length > 0);
+    for (const level of ['normal', 'hard', 'expert']) assert.deepEqual(AI._wordPlan(st, YELLOW, losing, level, () => 0.3), { resign: true }, level);
+    assert.ok(!AI._wordPlan(st, YELLOW, losing, 'easy', () => 0.3).resign);
+  }
 });
 
 test('成句电脑：整局对弈能下完', () => {

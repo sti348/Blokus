@@ -341,7 +341,7 @@
     if (!state.wordKind || !moves.length) return null;
     var K = Engine.WORD, kind = state.wordKind, owner = state.wordOwner;
     var threats0 = threatMap(state, p), harm0 = sumMap(threats0), chance0 = chancesFor(state, p);
-    var scored = [];
+    var scored = [], losing = 0;
     for (var i = 0; i < moves.length; i++) {
       var m = moves[i];
       var cells = moveIndices(state, m), k;
@@ -368,7 +368,7 @@
         for (k = 0; k < cells.length; k++) state.board[cells[k]] = EMPTY;
         kind[cell] = 0; owner[cell] = -1;
         if (win) return { move: m };
-        if (lose) continue;                                   // 会让对手赢：不下
+        if (lose) { losing++; continue; }                     // 会让对手赢：不下
         // 新留给对手的空格（扣掉这步顺便堵掉的）
         var given = harm1 - (harm0 - blocked);
         if (given > 0) bonus -= given * 0.5;
@@ -378,6 +378,8 @@
       }
       scored.push({ m: m, bonus: bonus });
     }
+    // 每一步都会让对手立刻赢：宁可停手按分数结算，也不替别人成句（简单难度照下）
+    if (losing === moves.length && level !== 'easy') return { resign: true };
     if (!scored.length) return { moves: moves };
     var safe = scored.map(function (s) { return s.m; });
     if (level === 'easy') return { moves: safe };
@@ -462,7 +464,7 @@
     this.p = state.current;
     this.rng = o.rng || Math.random;
     var plan = wordPlan(state, this.p, Engine.legalMoves(state, this.p), 'expert', this.rng);
-    this.ranked = plan && plan.move ? rankMoves(state, 1, [plan.move]) : rankMoves(state, o.width, plan && plan.moves);
+    this.ranked = plan && plan.resign ? [] : plan && plan.move ? rankMoves(state, 1, [plan.move]) : rankMoves(state, o.width, plan && plan.moves);
     var n = state.players.length;
     this.seq = [];
     for (var i = 1; i <= o.rounds * n - 1; i++) this.seq.push((this.p + i) % n);
@@ -561,9 +563,10 @@
     var p = state.current;
     var moves = Engine.legalMoves(state, p);
     if (!moves.length) return null;
-    if (moves.length === 1) return moves[0];
+    if (moves.length === 1 && !state.wordKind) return moves[0];
     var plan = wordPlan(state, p, moves, level, rng);
     if (plan) {
+      if (plan.resign) return null;
       if (plan.move) return plan.move;
       // 字限制了可选的走法时，大师也只在这些走法里比较
       if (plan.moves.length < moves.length && level === 'expert') return chooseHard(state, p, plan.moves, rng, opts);
