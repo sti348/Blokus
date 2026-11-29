@@ -123,6 +123,12 @@
   var OWN_BUFFS = typeof process !== 'undefined' && process.env && process.env.OWN_BUFFS === '1';
   function ownsBuff(prop, effOwner, nounOwner) { return !OWN_BUFFS || prop === STOP || effOwner === nounOwner; }
   var SHIELD_ONCE = typeof process !== 'undefined' && process.env && process.env.SHIELD_ONCE === '1';
+  var NOT_MODE = typeof process !== 'undefined' && process.env && process.env.NOT_MODE || '';
+  // 玩家 t 现在是否对效果 prop 免疫（immune 里存 true，或存到第几步为止）
+  function isImmune(state, t, prop) {
+    var pl = state.players[t], v = pl && pl.immune && pl.immune[prop];
+    return v === true || (typeof v === 'number' && state.actions.length < v);
+  }
   var STOP_TURNS = 1;     // STOP：跳过下一个回合（试玩：跳过 2 回合时，被 STOP 的人几乎赢不了）
   // 开局摆在棋盘中央、不属于任何人的 IS（绕中心转 90° 对称，每个座位面对的局面相同）。
   // 横着竖着都能读：自己的颜色放一边、自己的效果放另一边，就能单独成句
@@ -209,7 +215,7 @@
     for (var i = 0; i < kind.length; i++) {
       if (kind[i] !== NOUN) continue;
       var t = owner[i], pl = state.players[t];
-      if (pl && pl.immune && pl.immune[WIN]) continue;
+      if (isImmune(state, t, WIN)) continue;
       var x = i % cols, y = (i - x) / cols;
       READ_DIRS.forEach(function (d) {
         var x2 = x + 2 * d[0], y2 = y + 2 * d[1];
@@ -237,10 +243,11 @@
       var ev = { type: 'rule', player: by, target: s.target, prop: s.prop, not: s.not, cells: s.cells, at: state.actions.length };
       if (!pl) return;
       if (s.not) {
-        pl.immune[s.prop] = true;
+        var until = NOT_MODE === 'turns' ? state.actions.length + 2 * state.players.length : true;
+        (NOT_MODE === 'all' ? EFFECTS : [s.prop]).forEach(function (e) { pl.immune[e] = until; });
         if (s.prop === STOP) pl.skip = 0;
         if (s.prop === FREE) pl.free = 0;
-      } else if (pl.immune[s.prop] || pl.resigned) {
+      } else if (isImmune(state, s.target, s.prop) || pl.resigned) {
         ev.shielded = true;
         if (SHIELD_ONCE && pl.immune[s.prop] && s.prop === STOP) delete pl.immune[STOP];
       } else if (s.prop === WIN) {
@@ -1161,7 +1168,7 @@
     pieceWord: pieceWord,
     wordIndex: wordIndex,
     wordCellOf: wordCellOf,
-    sentencesWith: sentencesWith, ownsBuff: ownsBuff,
+    sentencesWith: sentencesWith, ownsBuff: ownsBuff, isImmune: isImmune, _notMode: NOT_MODE,
     sentenceWinners: sentenceWinners,
     _fireSentences: fireSentences,
     MODES: MODES,

@@ -2366,7 +2366,7 @@
     if (!said.length) return '';
     return t('words.preview', { s: said.map(function (x) {
       var pl = st.players[x.target];
-      var shielded = !x.not && pl.immune && pl.immune[x.prop];
+      var shielded = !x.not && Engine.isImmune(st, x.target, x.prop);
       return x.prop === Engine.WORD.WIN && !x.not && !shielded ? wordText(Engine.WORD.NOUN, pl.color) + ' IS WIN' : ruleNote(st, { target: x.target, prop: x.prop, not: x.not, shielded: shielded });
     }).join(t('list.sep')) });
   }

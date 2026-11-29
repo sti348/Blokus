@@ -222,7 +222,7 @@
    */
   function effectValue(state, p, t, prop) {
     var K = Engine.WORD, pl = state.players[t];
-    if (!pl || pl.resigned || (pl.immune && pl.immune[prop])) return 0;
+    if (!pl || pl.resigned || Engine.isImmune(state, t, prop)) return 0;
     var mine = t === p;
     var opp = Math.max(1, state.players.length - 1);
     if (prop === K.WIN) return mine ? 1000 : -1000;
@@ -240,7 +240,17 @@
   // 一句话（可能是 NOT 句）对 p 的价值：NOT 句等于「以后挡掉这个效果」，按效果价值的三成算
   function sentenceValue(state, p, s) {
     var v = effectValue(state, p, s.target, s.prop);
-    return s.not ? -0.3 * v : v;
+    if (!s.not) return v;
+    var K = Engine.WORD, w = -0.3 * v;
+    // 护盾也挡掉自己的加成：手里还有加成字的话要扣掉
+    if (Engine._notMode === 'all') {
+      var sign = s.target === p ? 1 : -1;
+      if (holdsWord(state, s.target, K.MORE)) w -= sign * 8;
+      if (holdsWord(state, s.target, K.FREE)) w -= sign * 4;
+      if (holdsWord(state, s.target, K.WIN)) w -= sign * 10;
+    }
+    if (Engine._notMode === 'turns') w *= 0.4;
+    return w;
   }
 
   /**
@@ -299,11 +309,11 @@
   function threatMap(state, p) {
     var map = {};
     openings(state).forEach(function (o) {
-      var v = o.not ? -0.3 * effectValue(state, p, o.target, o.prop) : effectValue(state, p, o.target, o.prop);
+      var v = sentenceValue(state, p, o);
       var byOpp = o.by.some(function (q) {
         if (q === p) return false;
         // 补字的人自己觉得有利才会补
-        var gain = o.not ? -0.3 * effectValue(state, q, o.target, o.prop) : effectValue(state, q, o.target, o.prop);
+        var gain = sentenceValue(state, q, o);
         return gain > 0;
       });
       if (byOpp && v < 0) map[o.cell] = Math.max(map[o.cell] || 0, -v);
@@ -317,7 +327,7 @@
     var total = 0;
     openings(state).forEach(function (o) {
       if (o.by.indexOf(p) < 0) return;
-      var v = o.not ? -0.3 * effectValue(state, p, o.target, o.prop) : effectValue(state, p, o.target, o.prop);
+      var v = sentenceValue(state, p, o);
       if (v > 0) total += Math.min(v, 120);
     });
     return total;
