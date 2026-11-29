@@ -103,45 +103,158 @@
 
   /* ================= 成句：印着字的棋子 ================= */
 
-  // 方块棋子里印字的三块：单格印颜色，二连印 IS（第一格：横放在左、竖放在上），三连印 WIN（中间一格）
-  var NOUN = 1, IS = 2, WIN = 3;
-  var WORD_PIECES = { 0: { word: NOUN, cell: 0 }, 1: { word: IS, cell: 0 }, 2: { word: WIN, cell: 1 } };
+  // 字：颜色（名词）、IS、NOT，以及效果 WIN / STOP / MORE / FREE
+  var NOUN = 1, IS = 2, WIN = 3, NOT = 4, STOP = 5, MORE = 6, FREE = 7;
+  var EFFECTS = [WIN, STOP, MORE, FREE];
+  // 印字的棋子。cell 是印字那一格的找法（按格子形状找，转向、翻面后还是同一格）：
+  //   first：第一格；middle：两个邻格在一条直线上的那格；corner：两个邻格拐了弯的那格；center：有三个邻格的那格
+  var WORD_PIECES = {
+    0: { word: NOUN, cell: 'first' },     // 单格：自己的颜色
+    1: { word: IS, cell: 'first' },       // 二连：横放在左格、竖放在上格
+    2: { word: WIN, cell: 'middle' },     // 三连：中间
+    3: { word: NOT, cell: 'corner' },     // 小角：拐角
+    5: { word: FREE, cell: 'corner' },    // L 四：拐弯处
+    6: { word: MORE, cell: 'center' },    // T 四：中心
+    8: { word: STOP, cell: 'first' }      // 方块（田字）：只有一种朝向，左上格
+  };
+  var STOP_TURNS = 2;     // STOP：跳过接下来的几个回合
+  // 开局摆在棋盘中央、不属于任何人的 IS（绕中心转 90° 对称，每个座位面对的局面相同）。
+  // 横着竖着都能读：自己的颜色放一边、自己的效果放另一边，就能单独成句
+  // 内圈 4 个、外圈 4 个；电脑自对弈里 8 个比 4 个更均衡（座位胜率差 9 个百分点，基础玩法是 15）
+  var NEUTRAL_IS = [[7, 9], [10, 7], [12, 10], [9, 12], [4, 8], [11, 4], [15, 11], [8, 15]];
 
-  // 这块棋子印的字：{ word, cell }；不印字返回 null
+  // 这块棋子的这个朝向，印字的是第几格（orient.flat 里的顺序）
+  function wordIndex(set, pieceIndex, orient) {
+    var w = WORD_PIECES[pieceIndex];
+    var o = set.pieces[pieceIndex].orients[orient];
+    if (!w) return -1;
+    if (o._wordIdx != null) return o._wordIdx;
+    var f = o.flat, n = f.length / 2, idx = 0;
+    if (w.cell !== 'first') {
+      for (var k = 0; k < n; k++) {
+        var nb = [];
+        for (var j = 0; j < n; j++) {
+          if (Math.abs(f[2 * k] - f[2 * j]) + Math.abs(f[2 * k + 1] - f[2 * j + 1]) === 1) nb.push(j);
+        }
+        if (w.cell === 'center' && nb.length === 3) { idx = k; break; }
+        if ((w.cell === 'middle' || w.cell === 'corner') && nb.length === 2) {
+          var a = nb[0], b = nb[1];
+          var straight = f[2 * a] === f[2 * b] || f[2 * a + 1] === f[2 * b + 1];
+          if ((w.cell === 'middle') === straight) { idx = k; break; }
+        }
+      }
+    }
+    o._wordIdx = idx;
+    return idx;
+  }
+
+  // 这块棋子印的字：{ word, cell }；不印字（或不是成句模式）返回 null
   function pieceWord(state, pieceIndex) {
     return state.wordKind ? WORD_PIECES[pieceIndex] || null : null;
   }
 
   // 落子后印字那一格的下标；不印字返回 -1
   function wordCellOf(state, pieceIndex, orient, x, y) {
-    var w = pieceWord(state, pieceIndex);
-    if (!w) return -1;
+    if (!pieceWord(state, pieceIndex)) return -1;
+    var k = wordIndex(state.set, pieceIndex, orient);
     var flat = state.set.pieces[pieceIndex].orients[orient].flat;
-    return (y + flat[w.cell * 2 + 1]) * state.topo.cols + x + flat[w.cell * 2];
+    return (y + flat[k * 2 + 1]) * state.topo.cols + x + flat[k * 2];
+  }
+
+  // 读句子的四个方向：四个座位在棋盘四角，只按从左往右、从上往下读会偏向某些座位，所以四个方向都算
+  var READ_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+  /**
+   * 经过 cell 的句子：「名词 IS 效果」或「名词 IS NOT 效果」，沿上下左右任一方向连续排列。
+   * 返回 [{ target（名词那个颜色的玩家）, prop, not, cells }]；kind / owner 可以传入试算用的数组
+   */
+  function sentencesWith(state, cell, kind, owner) {
+    kind = kind || state.wordKind;
+    owner = owner || state.wordOwner;
+    var cols = state.topo.cols, rows = state.topo.rows, out = [];
+    var x0 = cell % cols, y0 = (cell - x0) / cols;
+    READ_DIRS.forEach(function (d) {
+      for (var back = 0; back < 4; back++) {
+        var sx = x0 - d[0] * back, sy = y0 - d[1] * back;
+        if (sx < 0 || sy < 0 || sx >= cols || sy >= rows) break;
+        var at = function (k) {
+          var x = sx + d[0] * k, y = sy + d[1] * k;
+          return x >= 0 && y >= 0 && x < cols && y < rows ? y * cols + x : -1;
+        };
+        var a = at(0), b = at(1), c = at(2), e = at(3);
+        if (a < 0 || b < 0 || c < 0 || kind[a] !== NOUN || kind[b] !== IS) continue;
+        if (back <= 2 && EFFECTS.indexOf(kind[c]) >= 0) out.push({ target: owner[a], prop: kind[c], not: false, cells: [a, b, c] });
+        else if (kind[c] === NOT && e >= 0 && EFFECTS.indexOf(kind[e]) >= 0) out.push({ target: owner[a], prop: kind[e], not: true, cells: [a, b, c, e] });
+      }
+    });
+    return out;
   }
 
   /**
-   * 现在成立的「颜色 IS WIN」：返回获胜玩家的下标（按下标排序，可能有几个）。
-   * kind / owner 可以传入试算用的数组（不传就用局面里的）
+   * 现在成立的「颜色 IS WIN」（不算有 NOT WIN 护盾的颜色）：返回获胜玩家的下标。
+   * kind / owner 可以传入试算用的数组；cellsOut 收集成句的格子
    */
   function sentenceWinners(state, kind, owner, cellsOut) {
     kind = kind || state.wordKind;
     owner = owner || state.wordOwner;
-    var topo = state.topo, cols = topo.cols, rows = topo.rows;
+    var cols = state.topo.cols, rows = state.topo.rows;
     var found = {};
     for (var i = 0; i < kind.length; i++) {
       if (kind[i] !== NOUN) continue;
+      var t = owner[i], pl = state.players[t];
+      if (pl && pl.immune && pl.immune[WIN]) continue;
       var x = i % cols, y = (i - x) / cols;
-      if (x + 2 < cols && kind[i + 1] === IS && kind[i + 2] === WIN) {
-        found[owner[i]] = true;
-        if (cellsOut) cellsOut.push(i, i + 1, i + 2);
-      }
-      if (y + 2 < rows && kind[i + cols] === IS && kind[i + 2 * cols] === WIN) {
-        found[owner[i]] = true;
-        if (cellsOut) cellsOut.push(i, i + cols, i + 2 * cols);
-      }
+      READ_DIRS.forEach(function (d) {
+        var x2 = x + 2 * d[0], y2 = y + 2 * d[1];
+        if (x2 < 0 || y2 < 0 || x2 >= cols || y2 >= rows) return;
+        var b = i + d[0] + d[1] * cols, c = i + 2 * (d[0] + d[1] * cols);
+        if (kind[b] === IS && kind[c] === WIN) {
+          found[t] = true;
+          if (cellsOut) cellsOut.push(i, b, c);
+        }
+      });
     }
     return Object.keys(found).map(Number).sort(function (a, b) { return a - b; });
+  }
+
+  /**
+   * 句子成立的那一刻生效一次（字不会移动，所以经过新放的字的句子一定是新句子）。
+   * 先处理 NOT（护盾），再处理效果。WIN：立刻获胜；STOP：跳过接下来 2 个回合；
+   * MORE：马上多走一回合；FREE：下一块棋子不用角接（已经被卡住的玩家因此重新获得机会）
+   */
+  function fireSentences(state, by, list) {
+    var winners = [], winCells = [];
+    list.sort(function (a, b) { return (b.not ? 1 : 0) - (a.not ? 1 : 0); });
+    list.forEach(function (s) {
+      var pl = state.players[s.target];
+      var ev = { type: 'rule', player: by, target: s.target, prop: s.prop, not: s.not, cells: s.cells, at: state.actions.length };
+      if (!pl) return;
+      if (s.not) {
+        pl.immune[s.prop] = true;
+        if (s.prop === STOP) pl.skip = 0;
+        if (s.prop === FREE) pl.free = 0;
+      } else if (pl.immune[s.prop] || pl.resigned) {
+        ev.shielded = true;
+      } else if (s.prop === WIN) {
+        if (winners.indexOf(s.target) < 0) winners.push(s.target);
+        winCells = winCells.concat(s.cells);
+      } else if (s.prop === STOP) {
+        pl.skip += STOP_TURNS;
+      } else if (s.prop === MORE) {
+        if (!pl.done) state.bonus.push(s.target);
+      } else if (s.prop === FREE) {
+        pl.free = 1;
+        pl.done = false;
+      }
+      state.events.push(ev);
+    });
+    if (winners.length) {
+      state.winners = winners.sort(function (a, b) { return a - b; });
+      state.winCells = winCells;
+      state.over = true;
+      state.events.push({ type: 'sentence', players: state.winners, by: by, at: state.actions.length });
+      state.events.push({ type: 'over', at: state.actions.length });
+    }
   }
 
   function isMode(m) { return typeof m === 'string' && Object.prototype.hasOwnProperty.call(MODES, m); }
@@ -620,6 +733,19 @@
       state.wordKind = new Int8Array(topo.n);
       state.wordOwner = new Int8Array(topo.n).fill(-1);
       state.winners = null;
+      state.bonus = [];         // MORE：马上要多走一回合的玩家
+      state.returnTo = null;    // 多走的回合结束后，轮回到谁
+      NEUTRAL_IS.forEach(function (c) {
+        var i = c[1] * topo.cols + c[0];
+        board[i] = BLOCKED;     // 谁都不能压在上面
+        state.wordKind[i] = IS;
+        state.wordOwner[i] = -1;
+      });
+      state.players.forEach(function (pl) {
+        pl.skip = 0;            // STOP：还要跳过几个回合
+        pl.free = 0;            // FREE：下一块棋子不用角接
+        pl.immune = {};         // NOT：对哪些效果免疫
+      });
     }
     settle(state);
     return state;
@@ -728,6 +854,11 @@
     var mark = new Uint8Array(n);
     var list = [];
     var i;
+    // 成句 FREE：这一块不用角接，任何不禁止的空格都行
+    if (player.free > 0) {
+      for (i = 0; i < n; i++) if (!forb[i]) { mark[i] = 1; list.push(i); }
+      return { mark: mark, list: list };
+    }
     if (player.placed === 0) {
       for (i = 0; i < player.startIdx.length; i++) {
         var s = player.startIdx[i];
@@ -853,6 +984,7 @@
       var e = topo.edges[idx[i]];
       for (k = 0; k < e.length; k++) if (board[e[k]] === p) return 'edge';
     }
+    if (player.free > 0) return null;
     if (player.placed === 0) {
       for (i = 0; i < idx.length; i++) if (player.startIdx.indexOf(idx[i]) >= 0) return null;
       return 'start';
@@ -867,13 +999,22 @@
   // 轮到下一位仍可行棋的玩家；无路可走者自动出局
   function settle(state) {
     var n = state.players.length;
-    for (var tries = 0; tries <= n; tries++) {
+    var limit = n + 1;
+    state.players.forEach(function (pl) { limit += (pl.skip || 0) * n; });
+    for (var tries = 0; tries < limit; tries++) {
       var pl = state.players[state.current];
       if (!pl.done) {
-        if (hasAnyMove(state, state.current)) return;
-        pl.done = true;
-        state.events.push({ type: 'blocked', player: state.current, at: state.actions.length });
+        // 成句 STOP：这一回合跳过
+        if (pl.skip > 0) {
+          pl.skip--;
+          state.events.push({ type: 'skip', player: state.current, at: state.actions.length });
+        } else {
+          if (hasAnyMove(state, state.current)) return;
+          pl.done = true;
+          state.events.push({ type: 'blocked', player: state.current, at: state.actions.length });
+        }
       }
+      if (state.players.every(function (q) { return q.done; })) break;
       state.current = (state.current + 1) % n;
     }
     state.over = true;
@@ -881,12 +1022,28 @@
   }
 
   function advance(state) {
+    var n = state.players.length;
     if (state.players.every(function (pl) { return pl.done; })) {
       state.over = true;
       state.events.push({ type: 'over', at: state.actions.length });
       return;
     }
-    state.current = (state.current + 1) % state.players.length;
+    // 成句 MORE：马上多走一回合（之后轮回到原来的下一位）
+    while (state.bonus && state.bonus.length) {
+      var t = state.bonus.shift(), bp = state.players[t];
+      if (!bp.done && !(bp.skip > 0) && hasAnyMove(state, t)) {
+        if (state.returnTo == null) state.returnTo = (state.current + 1) % n;
+        state.current = t;
+        state.events.push({ type: 'bonus', player: t, at: state.actions.length });
+        return;
+      }
+    }
+    if (state.returnTo != null) {
+      state.current = state.returnTo;
+      state.returnTo = null;
+    } else {
+      state.current = (state.current + 1) % n;
+    }
     settle(state);
   }
 
@@ -921,19 +1078,16 @@
     state.actions.push(record);
     state.lastMove = { player: p, piece: action.piece, cells: cells };
     if (state.wordKind) {
+      if (player.free > 0) player.free--;        // FREE 用在了这一块上
       var wc = wordCellOf(state, action.piece, action.orient, action.x, action.y);
       if (wc >= 0) {
         state.wordKind[wc] = WORD_PIECES[action.piece].word;
         state.wordOwner[wc] = p;
-        var winCells = [];
-        var winners = sentenceWinners(state, null, null, winCells);
-        if (winners.length) {
-          state.winners = winners;
-          state.winCells = winCells;
-          state.over = true;
-          state.events.push({ type: 'sentence', players: winners, by: p, at: state.actions.length });
-          state.events.push({ type: 'over', at: state.actions.length });
-          return null;
+        var said = sentencesWith(state, wc);
+        if (said.length) {
+          state.lastMove.rules = said;
+          fireSentences(state, p, said);
+          if (state.over) return null;
         }
       }
     }
@@ -990,11 +1144,18 @@
   return {
     EMPTY: EMPTY,
     BLOCKED: BLOCKED,
-    WORD: { NOUN: NOUN, IS: IS, WIN: WIN },
+    WORD: { NOUN: NOUN, IS: IS, WIN: WIN, NOT: NOT, STOP: STOP, MORE: MORE, FREE: FREE },
+    WORD_EFFECTS: EFFECTS,
     WORD_PIECES: WORD_PIECES,
+    STOP_TURNS: STOP_TURNS,
+    NEUTRAL_IS: NEUTRAL_IS,
+    READ_DIRS: READ_DIRS,
     pieceWord: pieceWord,
+    wordIndex: wordIndex,
     wordCellOf: wordCellOf,
+    sentencesWith: sentencesWith,
     sentenceWinners: sentenceWinners,
+    _fireSentences: fireSentences,
     MODES: MODES,
     SETS: SETS,
     isMode: isMode,

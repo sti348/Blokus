@@ -1515,3 +1515,7 @@ dialog.tour[open] { animation: fade-in .25s ease-out; }
 @media (max-width: 400px) {
   #tu-help { display: none; }
 }
+
+/* 成句：玩家卡片上的 STOP / FREE / NOT 小标签 */
+.pcard-tags { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.pcard-tags i { font-style: normal; font-weight: 700; font-size: 10.5px; letter-spacing: .03em; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--ink); }

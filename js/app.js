@@ -528,7 +528,9 @@
       topo.cells.forEach(function (i) {
         var k = state.wordKind[i];
         if (!k || (animSet && animSet[i])) return;
-        self.drawWord(L, i, wordText(k, state.players[state.wordOwner[i]].color), state.winners && state.winCells && state.winCells.indexOf(i) >= 0);
+        var o = state.wordOwner[i];
+        if (o < 0) self.drawCell(L, i, NEUTRAL_WORD_COLOR);     // 中立的 IS
+        self.drawWord(L, i, wordText(k, o >= 0 ? state.players[o].color : ''), state.winners && state.winCells && state.winCells.indexOf(i) >= 0);
       });
     }
     // 上一步高亮
@@ -816,15 +818,18 @@
 
   /* ---------- 成句：棋子上印的字 ---------- */
 
-  // 字在所有语言里都用英文大写（颜色、IS、WIN）
+  // 字在所有语言里都用英文大写（颜色、IS、NOT、WIN、STOP、MORE、FREE）
+  var WORD_NAMES = { 2: 'IS', 3: 'WIN', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE' };
+  var NEUTRAL_WORD_COLOR = '#8b8f98';
   function wordText(kind, color) {
-    var K = Engine.WORD;
-    return kind === K.NOUN ? String(color || '').toUpperCase() : kind === K.IS ? 'IS' : kind === K.WIN ? 'WIN' : '';
+    return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
-  // 这块棋子印的字：{ cell, text }；不印字返回 null（color：棋子主人的颜色）
-  function pieceWordInfo(st, pi, color) {
+  // 这块棋子印的字：{ cell（第几格）, text, noun }；不印字返回 null（color：棋子主人的颜色；orient 不给就用托盘里的朝向）
+  function pieceWordInfo(st, pi, color, orient) {
     var w = st && Engine.pieceWord(st, pi);
-    return w ? { cell: w.cell, text: wordText(w.word, color), noun: w.word === Engine.WORD.NOUN } : null;
+    if (!w) return null;
+    var o = orient == null ? st.set.pieces[pi].display : orient;
+    return { cell: Engine.wordIndex(st.set, pi, o), text: wordText(w.word, color), noun: w.word === Engine.WORD.NOUN };
   }
 
   function modeIcon(mode) {
@@ -1760,8 +1765,24 @@
       var ev = st.events[game.eventCursor];
       if (ev.type === 'blocked') notes.push(t('toast.blocked', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'resign') notes.push(t('toast.stopped', { name: nameOf(st.players[ev.player]) }));
+      else if (ev.type === 'rule') notes.push(ruleNote(st, ev));
+      else if (ev.type === 'skip') notes.push(t('toast.skip', { name: nameOf(st.players[ev.player]) }));
+      else if (ev.type === 'bonus' && ev.player !== st.actions[st.actions.length - 1].player) notes.push(t('toast.bonus', { name: nameOf(st.players[ev.player]) }));
     }
     return notes;
+  }
+
+  // 成句：一句话生效时的提示，例如「RED IS STOP — 红方电脑 跳过接下来 2 个回合」
+  function ruleNote(st, ev) {
+    var K = Engine.WORD, target = st.players[ev.target];
+    var sentence = wordText(K.NOUN, target.color) + ' IS ' + (ev.not ? 'NOT ' : '') + wordText(ev.prop);
+    var name = nameOf(target), word = wordText(ev.prop), what = '';
+    if (ev.shielded) what = t('rule.shielded', { name: name, word: word });
+    else if (ev.not) what = t('rule.not', { name: name, word: word });
+    else if (ev.prop === K.STOP) what = t('rule.stop', { name: name });
+    else if (ev.prop === K.MORE) what = t('rule.more', { name: name });
+    else if (ev.prop === K.FREE) what = t('rule.free', { name: name });
+    return sentence + (what ? ' — ' + what : '');
   }
 
   function afterAction() {
@@ -2490,6 +2511,14 @@
       var bump = prevLeft[p] !== undefined && left < prevLeft[p] && !REDUCED_MOTION;
       game.leftShown[p] = left;
       var note = lastNote(st, p);
+      // 成句：STOP 还剩几回合、FREE、NOT 护盾
+      if (st.wordKind) {
+        var tags = [];
+        if (pl.skip > 0) tags.push('STOP ×' + pl.skip);
+        if (pl.free > 0) tags.push('FREE');
+        Object.keys(pl.immune || {}).forEach(function (k) { tags.push('NOT ' + wordText(+k)); });
+        if (tags.length) stateText += '<span class="pcard-tags">' + tags.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
+      }
       return '<div class="pcard' + (current ? ' current' : '') + (pl.done ? ' done' : '') + (viewing === pl ? ' viewing' : '') +
         '" style="--c:' + colorVar(pl) + '" data-player="' + p + '" role="button" tabindex="0"' +
         ' title="' + th('card.title') + '" aria-label="' + th('card.aria', { name: nameOf(pl), n: left }) + '">' +
@@ -2588,7 +2617,7 @@
     if (has) {
       var set = game.state.set;
       var o = set.pieces[game.sel.piece].orients[currentOrient()];
-      prev.innerHTML = set.dims === 3 ? View3D.pieceSVG(o, game.view && game.view.cam, null, set.kind) : pieceSVG(o, set.maxBox, pieceWordInfo(game.state, game.sel.piece, cur().color));
+      prev.innerHTML = set.dims === 3 ? View3D.pieceSVG(o, game.view && game.view.cam, null, set.kind) : pieceSVG(o, set.maxBox, pieceWordInfo(game.state, game.sel.piece, cur().color, currentOrient()));
       prev.setAttribute('aria-label', t('sel.aria', { piece: pieceName(set.pieces[game.sel.piece]) }));
     } else {
       prev.textContent = t(active ? 'sel.pick' : game.state.over ? 'sel.over' : 'sel.wait');

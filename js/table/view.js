@@ -429,6 +429,20 @@ export function createTableView(host, api) {
       });
     });
     V.surface = frameTop + 0.04;
+    // 成句：开局就在棋盘上的中立 IS
+    if (st.wordKind && B.kind === 'square') {
+      const neutralMat = new THREE.MeshStandardMaterial({ color: '#8b8f98', roughness: 0.5 });
+      st.wordKind.forEach((k, i) => {
+        if (!k || st.wordOwner[i] >= 0) return;
+        const poly = B.cellPoly(i), c = B.cellCenter(i);
+        const block = new THREE.Mesh(cellGeometry(poly, frameTop + 0.03, B.pieceH, 0.9, 0.06), neutralMat);
+        block.castShadow = true; block.receiveShadow = true;
+        const label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(wordText(k)), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+        label.userData.sharedGeo = true;
+        label.position.set(c[0], frameTop + 0.03 + B.pieceH + 0.006, c[2]);
+        boardGroup.add(block, label);
+      });
+    }
   }
 
   /* ================= 棋子 ================= */
@@ -470,20 +484,23 @@ export function createTableView(host, api) {
     return tex;
   }
   const labelGeo = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
+  const WORD_NAMES = { 2: 'IS', 3: 'WIN', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE' };
+  function wordText(kind, color) {
+    return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
+  }
   function applyLabel(pc, orient) {
     const st = api.state();
     const w = st && st.wordKind && Engine.WORD_PIECES[pc.piece];
     if (!w) { if (pc.label) pc.label.visible = false; return; }
     if (!pc.label) {
-      const K = Engine.WORD;
-      const text = w.word === K.NOUN ? String(st.players[pc.player].color).toUpperCase() : w.word === K.IS ? 'IS' : 'WIN';
+      const text = wordText(w.word, st.players[pc.player].color);
       pc.label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(text), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
       pc.label.userData.sharedGeo = true;
       pc.label.raycast = () => {};
       pc.label.renderOrder = 2;
       pc.mesh.add(pc.label);
     }
-    const cell = Geom.orientShape(st.set, pc.piece, orient)[w.cell];
+    const cell = Geom.orientShape(st.set, pc.piece, orient)[Engine.wordIndex(st.set, pc.piece, orient)];
     pc.label.position.set(cell.c[0], V.board.pieceH / 2 + 0.006, cell.c[2]);
     pc.label.visible = true;
   }
