@@ -452,3 +452,142 @@ test('宝石阵：只数剩下的格子，没有奖励分', () => {
   classic.lastPiece = 0;
   assert.equal(Engine.scoreOf(classic), 20);
 });
+
+/* ================= 成句（颜色 IS WIN） ================= */
+
+function wordsGame() {
+  return Engine.createGame(Engine.buildConfig('words', [0, 1, 2, 3].map((i) => ({ seat: i }))));
+}
+// 直接在棋盘上摆一块棋子（测试用：跳过合法性检查）
+function putPiece(st, p, piece, orient, x, y) {
+  for (const i of Engine.placementIndices(st, piece, orient, x, y)) st.board[i] = p;
+  const wc = Engine.wordCellOf(st, piece, orient, x, y);
+  if (wc >= 0) { st.wordKind[wc] = Engine.WORD_PIECES[piece].word; st.wordOwner[wc] = p; }
+  st.players[p].remaining[piece] = false;
+  st.players[p].placed++;
+}
+
+test('成句：单格印颜色、二连的第一格印 IS、三连的中间印 WIN，转向后跟着走', () => {
+  const st = wordsGame();
+  const cols = st.topo.cols;
+  assert.equal(Engine.pieceWord(st, 0).word, Engine.WORD.NOUN);
+  assert.equal(Engine.wordCellOf(st, 1, 0, 3, 4), 4 * cols + 3);       // 横放：左边一格
+  assert.equal(Engine.wordCellOf(st, 1, 1, 3, 4), 4 * cols + 3);       // 竖放：上面一格
+  assert.equal(Engine.wordCellOf(st, 2, 0, 3, 4), 4 * cols + 4);       // 横放：中间
+  assert.equal(Engine.wordCellOf(st, 2, 1, 3, 4), 5 * cols + 3);       // 竖放：中间
+  assert.equal(Engine.wordCellOf(st, 5, 0, 3, 4), -1);                 // 其他棋子不印字
+  // 其他模式没有字
+  const classic = Engine.createGame(Engine.buildConfig('classic', [0, 1, 2, 3].map((i) => ({ seat: i }))));
+  assert.equal(Engine.pieceWord(classic, 0), null);
+});
+
+test('成句：借对手的 IS 连成「RED IS WIN」，红方立刻获胜、对局结束', () => {
+  const st = wordsGame();
+  const RED = 2, BLUE = 0;
+  putPiece(st, RED, 0, 0, 5, 5);           // RED 在 (5,5)
+  putPiece(st, BLUE, 1, 1, 6, 5);          // 蓝方的 IS（竖放）在 (6,5)
+  st.board[3 * st.topo.cols + 8] = RED;     // 红方的一格，给三连提供角接点 (8,3)
+  st.current = RED;
+  assert.deepEqual(Engine.sentenceWinners(st), []);
+  // 红方把 WIN（三连竖放，中间在 (7,5)）放进去
+  assert.equal(Engine.applyAction(st, { type: 'place', piece: 2, orient: 1, x: 7, y: 4 }), null);
+  assert.deepEqual(st.winners, [RED]);
+  assert.ok(st.over);
+  const rows = Engine.standings(st);
+  assert.equal(rows[0].player.index, RED);
+  assert.equal(rows[0].rank, 1);
+  assert.ok(rows.slice(1).every((r) => r.rank > 1));
+  assert.equal(Engine.applyAction(st, { type: 'place', piece: 3, orient: 0, x: 0, y: 0 }), 'over');
+});
+
+test('成句：句子里是哪个颜色就是哪方赢；倒着读、断开不算；竖着从上往下也行', () => {
+  const st = wordsGame();
+  const cols = st.topo.cols, K = Engine.WORD;
+  const set = (x, y, w, p) => { st.wordKind[y * cols + x] = w; st.wordOwner[y * cols + x] = p; };
+  // WIN IS BLUE（倒着）不算
+  set(2, 2, K.WIN, 1); set(3, 2, K.IS, 2); set(4, 2, K.NOUN, 0);
+  assert.deepEqual(Engine.sentenceWinners(st), []);
+  // 中间空一格不算
+  set(10, 10, K.NOUN, 3); set(11, 10, K.IS, 0); set(13, 10, K.WIN, 3);
+  assert.deepEqual(Engine.sentenceWinners(st), []);
+  // 竖着：GREEN / IS / WIN，WIN 是黄方的、IS 是蓝方的 → 绿方赢
+  set(15, 3, K.NOUN, 3); set(15, 4, K.IS, 0); set(15, 5, K.WIN, 1);
+  assert.deepEqual(Engine.sentenceWinners(st), [3]);
+});
+
+test('成句：随机对局能正常结束，重放结果一致（含成句获胜）', () => {
+  const cfg = Engine.buildConfig('words', [0, 1, 2, 3].map((i) => ({ seat: i })));
+  for (let seed0 = 1; seed0 <= 6; seed0++) {
+    const st = Engine.createGame(cfg);
+    let seed = seed0;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    while (!st.over) {
+      const moves = Engine.legalMoves(st, st.current);
+      const m = moves[Math.floor(rnd() * moves.length)];
+      assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null);
+    }
+    const again = Engine.replay(cfg, st.actions);
+    assert.deepEqual([...again.board], [...st.board]);
+    assert.deepEqual(again.winners, st.winners);
+  }
+});
+
+test('成句电脑：能连成自己的句子就下；对手差一个字时去占那一格；不替对手成句', () => {
+  const RED = 2, BLUE = 0, YELLOW = 1;
+  const cols = 20, at = (x, y) => y * cols + x;
+  for (const level of ['easy', 'normal', 'hard', 'expert']) {
+    // 1. 红方：RED(5,5) + 蓝方 IS(6,5)，红方有角接点 (8,3)，WIN 竖放中间落在 (7,5) 就赢
+    const st = wordsGame();
+    putPiece(st, RED, 0, 0, 5, 5);
+    putPiece(st, BLUE, 1, 1, 6, 5);
+    st.board[at(8, 3)] = RED;
+    st.current = RED;
+    const m = AI.chooseMove(st, level, { rng: () => 0.3 });
+    assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null, level);
+    assert.deepEqual(st.winners, [RED], level + ' 应当直接成句');
+  }
+  for (const level of ['normal', 'hard', 'expert']) {
+    // 2. 轮到蓝方：红方 RED(5,5) + 黄方 IS(6,5)，红方手里有 WIN，(7,5) 空着 → 蓝方要占住 (7,5)
+    const st = wordsGame();
+    putPiece(st, RED, 0, 0, 5, 5);
+    putPiece(st, YELLOW, 1, 1, 6, 5);
+    st.board[at(8, 4)] = BLUE;              // 蓝方在旁边有棋子，够得着 (7,5)
+    st.players[BLUE].placed = 3;
+    st.current = BLUE;
+    assert.deepEqual(AI._gapCells(st, RED), [at(7, 5)]);
+    const m = AI.chooseMove(st, level, { rng: () => 0.3 });
+    const cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y);
+    assert.ok(cells.includes(at(7, 5)), level + ' 应当堵住 (7,5)');
+  }
+  for (const level of ['easy', 'normal', 'hard', 'expert']) {
+    // 3. 轮到黄方：BLUE(5,5) + 红方 IS(6,5)；黄方把自己的 WIN 放到 (7,5) 会让蓝方赢 → 不能这样下
+    const st = wordsGame();
+    putPiece(st, BLUE, 0, 0, 5, 5);
+    putPiece(st, RED, 1, 1, 6, 5);
+    st.board[at(8, 3)] = YELLOW;
+    st.players[YELLOW].placed = 3;
+    st.players[YELLOW].remaining.forEach((_, i) => { if (i !== 2 && i !== 4) st.players[YELLOW].remaining[i] = false; });
+    st.current = YELLOW;
+    for (let k = 0; k < 5; k++) {
+      const m = AI.chooseMove(st, level, { rng: () => k / 5 });
+      if (!m) break;
+      const cell = Engine.wordCellOf(st, m.piece, m.orient, m.x, m.y);
+      assert.ok(cell !== at(7, 5), level + ' 不能替蓝方成句');
+    }
+  }
+});
+
+test('成句电脑：整局对弈能下完', () => {
+  const cfg = Engine.buildConfig('words', [0, 1, 2, 3].map((i) => ({ seat: i })));
+  const levels = ['normal', 'hard', 'easy', 'hard'];
+  let seed = 3;
+  const rng = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const st = Engine.createGame(cfg);
+  let n = 0;
+  while (!st.over && n < 200) {
+    const m = AI.chooseMove(st, levels[st.current], { rng });
+    assert.equal(Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' }), null);
+    n++;
+  }
+  assert.ok(st.over);
+});

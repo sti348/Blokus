@@ -206,6 +206,101 @@
     return best;
   }
 
+  /* ---------- 成句：连成「颜色 IS WIN」 ---------- */
+
+  // 玩家 o 手里还有没有印着这个字的棋子
+  function holdsWord(state, o, word) {
+    var pl = state.players[o];
+    if (pl.done) return false;
+    for (var pi in Engine.WORD_PIECES) if (Engine.WORD_PIECES[pi].word === word && pl.remaining[pi]) return true;
+    return false;
+  }
+
+  /**
+   * 玩家 o 再放一个字就能连成「o 的颜色 IS WIN」的空格。
+   * 同色不能边贴，所以 o 只能补：自己颜色 + 别人的 IS 后面的 WIN，或者别人的 IS WIN 前面的颜色
+   */
+  function gapCells(state, o) {
+    var K = Engine.WORD, kind = state.wordKind, owner = state.wordOwner, board = state.board;
+    var cols = state.topo.cols, rows = state.topo.rows, out = [];
+    var hasWin = holdsWord(state, o, K.WIN), hasNoun = holdsWord(state, o, K.NOUN);
+    function free(i) { return board[i] === EMPTY && kind[i] === 0; }
+    function check(a, b, c) {
+      if (hasWin && kind[a] === K.NOUN && owner[a] === o && kind[b] === K.IS && free(c)) out.push(c);
+      if (hasNoun && free(a) && kind[b] === K.IS && owner[b] !== o && kind[c] === K.WIN) out.push(a);
+    }
+    for (var y = 0; y < rows; y++) {
+      for (var x = 0; x < cols; x++) {
+        var i = y * cols + x;
+        if (x + 2 < cols) check(i, i + 1, i + 2);
+        if (y + 2 < rows) check(i, i + cols, i + 2 * cols);
+      }
+    }
+    return out;
+  }
+
+  function opponentGaps(state, p) {
+    var all = [];
+    state.players.forEach(function (pl, o) { if (o !== p) all = all.concat(gapCells(state, o)); });
+    return all;
+  }
+
+  /**
+   * 成句模式下先看字：
+   *   能连成自己的句子 → 直接下（{ move }）
+   *   不下会让对手成句的棋；对手差一个字时，优先占住那一格
+   *   （普通及以上）能给自己造出「差一个字」又不送给对手的字 → 下这步
+   * 返回 { move } 或缩小后的 { moves }；不是成句模式返回 null
+   */
+  function wordPlan(state, p, moves, level, rng) {
+    if (!state.wordKind || !moves.length) return null;
+    var kind = state.wordKind, owner = state.wordOwner;
+    var myGaps0 = gapCells(state, p).length, oppGaps0 = opponentGaps(state, p).length;
+    var safe = [], best = null, bestGain = 0;
+    for (var i = 0; i < moves.length; i++) {
+      var m = moves[i];
+      var wp = Engine.WORD_PIECES[m.piece];
+      if (!wp) { safe.push(m); continue; }
+      var cell = Engine.wordCellOf(state, m.piece, m.orient, m.x, m.y);
+      var cells = moveIndices(state, m), k;
+      kind[cell] = wp.word; owner[cell] = p;
+      for (k = 0; k < cells.length; k++) state.board[cells[k]] = p;
+      var won = Engine.sentenceWinners(state);
+      var gain = 0, gives = 0;
+      if (!won.length) {
+        state.players[p].remaining[m.piece] = false;
+        gain = gapCells(state, p).length - myGaps0;
+        gives = opponentGaps(state, p).length - oppGaps0;
+        state.players[p].remaining[m.piece] = true;
+      }
+      for (k = 0; k < cells.length; k++) state.board[cells[k]] = EMPTY;
+      kind[cell] = 0; owner[cell] = -1;
+      if (won.length === 1 && won[0] === p) return { move: m };
+      if (won.length) continue;                         // 会让对手（也）成句：不下
+      if (gives > 0 && level !== 'easy') continue;      // 送给对手「差一个字」：不下
+      safe.push(m);
+      if (gain > bestGain) { bestGain = gain; best = m; }
+    }
+    if (!safe.length) safe = moves;
+    if (level === 'easy') return { moves: safe };
+    // 对手差一个字：占住那些空格（能占几个占几个）
+    var threats = opponentGaps(state, p);
+    if (threats.length) {
+      var tset = {};
+      threats.forEach(function (c) { tset[c] = true; });
+      var most = 0, block = [];
+      safe.forEach(function (m) {
+        var hit = 0;
+        moveIndices(state, m).forEach(function (c) { if (tset[c]) hit++; });
+        if (hit > most) { most = hit; block = [m]; }
+        else if (hit && hit === most) block.push(m);
+      });
+      if (block.length) return { moves: block };
+    }
+    if (best && (level !== 'normal' || rng() < 0.6)) return { move: best };
+    return { moves: safe };
+  }
+
   /* ---------- 大师：候选走法各推演几轮 ---------- */
 
   // 推演里每人按贪心选法走（noise > 0 时加一点随机，用于多次推演）
@@ -276,7 +371,8 @@
     this.state = state;
     this.p = state.current;
     this.rng = o.rng || Math.random;
-    this.ranked = rankMoves(state, o.width);
+    var plan = wordPlan(state, this.p, Engine.legalMoves(state, this.p), 'expert', this.rng);
+    this.ranked = plan && plan.move ? rankMoves(state, 1, [plan.move]) : rankMoves(state, o.width, plan && plan.moves);
     var n = state.players.length;
     this.seq = [];
     for (var i = 1; i <= o.rounds * n - 1; i++) this.seq.push((this.p + i) % n);
@@ -334,9 +430,9 @@
    * 当前玩家最好的若干步（按困难电脑的估值从高到低），附带给人看的特征，供大模型挑选。
    * 每项：{ move, score, size, anchors, blocked, myMoves, mySquares, oppMoves }
    */
-  function rankMoves(state, limit) {
+  function rankMoves(state, limit, only) {
     var p = state.current;
-    var moves = Engine.legalMoves(state, p);
+    var moves = only || Engine.legalMoves(state, p);
     if (!moves.length) return [];
     var ctx = makeContext(state, p);
     var early = 1 - ctx.phase;
@@ -376,6 +472,14 @@
     var moves = Engine.legalMoves(state, p);
     if (!moves.length) return null;
     if (moves.length === 1) return moves[0];
+    var plan = wordPlan(state, p, moves, level, rng);
+    if (plan) {
+      if (plan.move) return plan.move;
+      // 字限制了可选的走法时，大师也只在这些走法里比较
+      if (plan.moves.length < moves.length && level === 'expert') return chooseHard(state, p, plan.moves, rng, opts);
+      moves = plan.moves;
+      if (moves.length === 1) return moves[0];
+    }
     if (level === 'easy') return chooseEasy(state, p, moves, rng);
     if (level === 'normal') return chooseNormal(state, p, moves, rng);
     if (level === 'expert') return chooseExpert(state, p, moves, rng, opts);
@@ -387,6 +491,8 @@
     chooseMove: chooseMove,
     rankMoves: rankMoves,
     ExpertSearch: ExpertSearch,
+    _wordPlan: wordPlan,
+    _gapCells: gapCells,
     // 暴露给调参脚本
     _weights: { NORMAL_W: NORMAL_W, HARD_QUICK_W: HARD_QUICK_W, HARD_DEEP_W: HARD_DEEP_W }
   };

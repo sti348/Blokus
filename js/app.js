@@ -20,7 +20,7 @@
   var t = I18n.t;
   var EMPTY = Engine.EMPTY;
 
-  var MODE_LIST = ['classic', 'duo', 'trigon', 'gemblo', 'cube', 'prism'];
+  var MODE_LIST = ['classic', 'duo', 'trigon', 'gemblo', 'cube', 'prism', 'words'];
   var LEVELS = ['easy', 'normal', 'hard', 'expert', 'llm'];
   var SPEED_MS = { fast: 200, normal: 550, slow: 1100 };
   var View3D = BlokusView3D;
@@ -523,6 +523,14 @@
       if (v < 0 || (animSet && animSet[i])) return;
       self.drawCell(L, i, colorOf(v));
     });
+    // 成句：棋子上印的字
+    if (state.wordKind) {
+      topo.cells.forEach(function (i) {
+        var k = state.wordKind[i];
+        if (!k || (animSet && animSet[i])) return;
+        self.drawWord(L, i, wordText(k, state.players[state.wordOwner[i]].color), state.winners && state.winCells && state.winCells.indexOf(i) >= 0);
+      });
+    }
     // 上一步高亮
     // 上一步：用落子方自己的颜色发一圈柔光，再描一道细亮边（不再用黑框）。
     // 新棋子还在空中时，柔光留在上一块已经落定的棋子上；新棋子一落到棋盘上，柔光才移过去
@@ -624,7 +632,34 @@
         g.globalAlpha = 1;
       }
       this.outline(L, gh.cells, gh.valid ? palette.ink : palette.danger, Math.max(1.5, L.inr * 0.18), gh.valid ? null : [L.k * 0.2, L.k * 0.14]);
+      if (gh.word) this.drawWord(L, gh.word.cell, gh.word.text, false, 0.85);
     }
+  };
+
+  // 在格子上写字：白色粗体，按格子宽度缩小字号；成句的那几格加一圈金色
+  BoardView.prototype.drawWord = function (L, i, text, hot, alpha) {
+    if (!text) return;
+    var g = this.ctx;
+    var c = cellCenterPx(L, i);
+    var w = L.box[i * 4 + 2];
+    var size = Math.min(w * 0.42, w * 1.45 / Math.max(2.2, text.length * 0.62));
+    g.save();
+    g.globalAlpha = alpha == null ? 1 : alpha;
+    if (hot) {
+      g.strokeStyle = '#ffd34d';
+      g.lineWidth = Math.max(2, w * 0.1);
+      pathPoly(g, cellPolyPx(L, i));
+      g.stroke();
+    }
+    g.font = '800 ' + size.toFixed(1) + 'px Rubik, system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineWidth = Math.max(1, size * 0.18);
+    g.strokeStyle = 'rgba(0,0,0,0.35)';
+    g.strokeText(text, c[0], c[1] + size * 0.04);
+    g.fillStyle = '#fff';
+    g.fillText(text, c[0], c[1] + size * 0.04);
+    g.restore();
   };
 
   /* ================= 棋子图形（托盘 / 预览） ================= */
@@ -633,15 +668,22 @@
     return poly.map(function (v) { return v[0].toFixed(3) + ',' + v[1].toFixed(3); }).join(' ');
   }
 
-  function pieceSVG(orient, box) {
+  // word：{ cell, text, noun } 时在那一格写上字（noun 的字随棋子主人变化，用 class 方便替换）
+  function pieceSVG(orient, box, word) {
     var B = box;
     var ox = (B - orient.boxW) / 2, oy = (B - orient.boxH) / 2;
     var out = '<svg viewBox="-0.1 -0.1 ' + (B + 0.2).toFixed(2) + ' ' + (B + 0.2).toFixed(2) + '" aria-hidden="true">';
-    orient.polys.forEach(function (poly) {
+    orient.polys.forEach(function (poly, k) {
       var pts = poly.map(function (v) { return [v[0] + ox, v[1] + oy]; });
       var c = polyCentroid(pts), r = inradius(pts, c);
       out += '<polygon points="' + fmtPts(shrink(pts, c, (r - 0.05) / r)) + '" style="fill:var(--c)"/>' +
         '<polygon points="' + fmtPts(shrink(pts, c, 0.46)) + '" fill="#fff" fill-opacity="0.2"/>';
+      if (word && word.cell === k) {
+        var fs = Math.min(0.42, 1.4 / Math.max(2.2, word.text.length * 0.62));
+        out += '<text class="pw' + (word.noun ? ' pw-noun' : '') + '" x="' + c[0].toFixed(3) + '" y="' + (c[1] + fs * 0.36).toFixed(3) +
+          '" font-size="' + fs.toFixed(3) + '" font-weight="800" text-anchor="middle" fill="#fff" stroke="rgba(0,0,0,.3)" stroke-width="' + (fs * 0.12).toFixed(3) +
+          '" paint-order="stroke" font-family="Rubik,system-ui,sans-serif">' + escapeHtml(word.text) + '</text>';
+      }
     });
     return out + '</svg>';
   }
@@ -694,9 +736,9 @@
     mode: 'classic',
     tab: 'local',
     nick: '',
-    seats: { classic: defaultSeats(4), duo: defaultSeats(2), trigon: defaultSeats(4), gemblo: defaultSeats(6), cube: defaultSeats(4), prism: defaultSeats(4) },
+    seats: { classic: defaultSeats(4), duo: defaultSeats(2), trigon: defaultSeats(4), gemblo: defaultSeats(6), cube: defaultSeats(4), prism: defaultSeats(4), words: defaultSeats(4) },
     // 每种棋盘的参战人数：用前 n 个座位
-    counts: { classic: 4, duo: 2, trigon: 4, gemblo: 6, cube: 4, prism: 4 },
+    counts: { classic: 4, duo: 2, trigon: 4, gemblo: 6, cube: 4, prism: 4, words: 4 },
     hints: true,
     sound: true,
     speed: 'normal',
@@ -764,8 +806,26 @@
     trigon: '<path d="M7.5 4.2h9L21 12l-4.5 7.8h-9L3 12z" class="ico-base"/><path d="M7.5 4.2L12 12 3 12z" fill="var(--p-blue)"/><path d="M16.5 4.2L21 12h-9z" fill="var(--p-yellow)"/><path d="M12 12h9l-4.5 7.8z" fill="var(--p-red)"/><path d="M3 12h9l-4.5 7.8z" fill="var(--p-green)"/>',
     gemblo: '<path d="M8.5 3.5h4l2 3.4-2 3.5h-4l-2-3.5z" fill="var(--p-violet)"/><path d="M14.5 7h4l2 3.4-2 3.5h-4l-2-3.5z" fill="var(--p-yellow)"/><path d="M8.5 10.5h4l2 3.4-2 3.5h-4l-2-3.5z" class="ico-base"/><path d="M2.5 7h4l2 3.4-2 3.5h-4L.5 10.4z" fill="var(--p-orange)"/><path d="M14.5 14h4l2 3.4-2 3.5h-4l-2-3.5z" fill="var(--p-blue)"/>',
     cube: '<path d="M12 3.5l8 4.2-8 4.3-8-4.3z" fill="var(--p-blue)"/><path d="M4 7.7l8 4.3v8.5l-8-4.3z" fill="var(--p-blue)" opacity=".72"/><path d="M20 7.7L12 12v8.5l8-4.3z" fill="var(--p-blue)" opacity=".5"/>',
-    prism: '<path d="M6 7l12-2 3 5.5-12 2z" fill="var(--p-red)"/><path d="M6 7l3 5.5v8L6 15z" fill="var(--p-red)" opacity=".72"/><path d="M9 12.5l12-2v8l-12 2z" fill="var(--p-red)" opacity=".5"/>'
+    prism: '<path d="M6 7l12-2 3 5.5-12 2z" fill="var(--p-red)"/><path d="M6 7l3 5.5v8L6 15z" fill="var(--p-red)" opacity=".72"/><path d="M9 12.5l12-2v8l-12 2z" fill="var(--p-red)" opacity=".5"/>',
+    // 成句：三块印着字的方块连成一句
+    words: '<rect x="1.5" y="8" width="7" height="7" rx="1.4" fill="var(--p-red)"/><rect x="8.5" y="8" width="7" height="7" rx="1.4" fill="var(--p-blue)"/><rect x="15.5" y="8" width="7" height="7" rx="1.4" fill="var(--p-red)"/>' +
+      '<text x="5" y="13.3" font-size="4.6" font-weight="800" text-anchor="middle" fill="#fff" font-family="Rubik,system-ui,sans-serif">R</text>' +
+      '<text x="12" y="13.3" font-size="4.6" font-weight="800" text-anchor="middle" fill="#fff" font-family="Rubik,system-ui,sans-serif">IS</text>' +
+      '<text x="19" y="13.3" font-size="4.6" font-weight="800" text-anchor="middle" fill="#fff" font-family="Rubik,system-ui,sans-serif">W</text>'
   };
+
+  /* ---------- 成句：棋子上印的字 ---------- */
+
+  // 字在所有语言里都用英文大写（颜色、IS、WIN）
+  function wordText(kind, color) {
+    var K = Engine.WORD;
+    return kind === K.NOUN ? String(color || '').toUpperCase() : kind === K.IS ? 'IS' : kind === K.WIN ? 'WIN' : '';
+  }
+  // 这块棋子印的字：{ cell, text }；不印字返回 null（color：棋子主人的颜色）
+  function pieceWordInfo(st, pi, color) {
+    var w = st && Engine.pieceWord(st, pi);
+    return w ? { cell: w.cell, text: wordText(w.word, color), noun: w.word === Engine.WORD.NOUN } : null;
+  }
 
   function modeIcon(mode) {
     return '<svg class="mode-ico" viewBox="0 0 24 24" aria-hidden="true">' + MODE_ICONS[mode] + '</svg>';
@@ -1519,7 +1579,7 @@
   }
 
   function prepareView(resetXray) {
-    if (game.trayKind !== game.state.set.kind) buildTray();
+    if (game.trayKind !== game.state.set.kind + (game.state.wordKind ? ':words' : '')) buildTray();
     if (!game.view) {
       game.view = new BoardView($('board'), function () { return game.state; }, gameOverlay);
       new ResizeObserver(function () { if (game.view.resize()) game.view.draw(); }).observe($('board'));
@@ -2018,6 +2078,11 @@
     }
     var cells = Engine.placementCells(st, m.piece, m.orient, m.x, m.y).filter(function (c) { return Engine.inBounds(topo, c); });
     ov.ghost = { cells: cellsToIdx(st, cells), color: color, valid: valid };
+    var wi = pieceWordInfo(st, m.piece, cur().color);
+    if (wi) {
+      var wc = Engine.wordCellOf(st, m.piece, m.orient, m.x, m.y);
+      if (wc >= 0 && wc < topo.n) ov.ghost.word = { cell: wc, text: wi.text };
+    }
     return ov;
   }
 
@@ -2382,11 +2447,11 @@
 
   // 棋子小图标（颜色来自外层的 --c，所以与玩家无关，可以缓存）
   var miniCache = {};
-  function pieceIcon(set, pi) {
-    var key = set.kind + ':' + pi;
+  function pieceIcon(set, pi, word) {
+    var key = set.kind + ':' + pi + (word ? ':' + word.text : '');
     if (!miniCache[key]) {
       var piece = set.pieces[pi];
-      miniCache[key] = set.dims === 3 ? View3D.pieceSVG(piece.orients[piece.display], null, null, set.kind) : pieceSVG(piece.orients[piece.display], set.maxBox);
+      miniCache[key] = set.dims === 3 ? View3D.pieceSVG(piece.orients[piece.display], null, null, set.kind) : pieceSVG(piece.orients[piece.display], set.maxBox, word);
     }
     return miniCache[key];
   }
@@ -2419,7 +2484,7 @@
       var placed = total - pl.remainingSquares;
       var kind = pl.type === 'human' ? t(onlineMode && pl.owner === myId() ? 'card.you' : 'card.player') : t('card.ai', { level: levelLabel(pl.level) }) + (pl.level === 'llm' && pl.model ? ' · ' + profileLabel(pl.model) : '');
       var pieces = order.map(function (pi) {
-        return '<i' + (pl.remaining[pi] ? '' : ' class="used"') + '>' + pieceIcon(st.set, pi) + '</i>';
+        return '<i' + (pl.remaining[pi] ? '' : ' class="used"') + '>' + pieceIcon(st.set, pi, pieceWordInfo(st, pi, pl.color)) + '</i>';
       }).join('');
       var left = pl.remaining.filter(Boolean).length;
       var bump = prevLeft[p] !== undefined && left < prevLeft[p] && !REDUCED_MOTION;
@@ -2441,7 +2506,7 @@
 
   function buildTray() {
     var set = game.state.set;
-    game.trayKind = set.kind;
+    game.trayKind = set.kind + (game.state.wordKind ? ':words' : '');
     var order = trayOrder(set);
     var tray = $('tray');
     tray.innerHTML = '';
@@ -2454,7 +2519,7 @@
       b.dataset.piece = pi;
       b.setAttribute('role', 'option');
       b.setAttribute('aria-label', t('piece.aria', { piece: pieceName(piece), n: piece.size }));
-      b.innerHTML = set.dims === 3 ? View3D.pieceSVG(piece.orients[piece.display], null, null, set.kind) : pieceSVG(piece.orients[piece.display], set.maxBox);
+      b.innerHTML = set.dims === 3 ? View3D.pieceSVG(piece.orients[piece.display], null, null, set.kind) : pieceSVG(piece.orients[piece.display], set.maxBox, pieceWordInfo(game.state, pi, ''));
       b.addEventListener('click', function () { selectPiece(pi); });
       tray.appendChild(b);
     });
@@ -2493,6 +2558,8 @@
     var dock = $('dock');
     dock.classList.toggle('inactive', !active);
     dock.style.setProperty('--c', colorVar(owner));
+    // 成句：托盘里印颜色的那块写上主人的颜色
+    dock.querySelectorAll('.pw-noun').forEach(function (el) { el.textContent = wordText(Engine.WORD.NOUN, owner.color); });
     var ownerText = { color: colorName(owner.color), name: nameOf(owner) };
     $('dock-title').textContent = t(browsing ? 'dock.browsing' : active || st.over ? 'dock.owner' : owner.type === 'ai' ? 'dock.ai' : 'dock.waiting', ownerText);
     $('dock-back').hidden = !browsing;
@@ -2521,7 +2588,7 @@
     if (has) {
       var set = game.state.set;
       var o = set.pieces[game.sel.piece].orients[currentOrient()];
-      prev.innerHTML = set.dims === 3 ? View3D.pieceSVG(o, game.view && game.view.cam, null, set.kind) : pieceSVG(o, set.maxBox);
+      prev.innerHTML = set.dims === 3 ? View3D.pieceSVG(o, game.view && game.view.cam, null, set.kind) : pieceSVG(o, set.maxBox, pieceWordInfo(game.state, game.sel.piece, cur().color));
       prev.setAttribute('aria-label', t('sel.aria', { piece: pieceName(set.pieces[game.sel.piece]) }));
     } else {
       prev.textContent = t(active ? 'sel.pick' : game.state.over ? 'sel.over' : 'sel.wait');
@@ -2612,10 +2679,15 @@
     } else {
       title = winnersText(st);
     }
+    // 成句：标题直接写那句话
+    if (st.winners && st.winners.length) {
+      title = st.winners.map(function (p) { return t('end.sentence', { w: wordText(Engine.WORD.NOUN, st.players[p].color) }); }).join(' · ') +
+        (mine.length === 1 && (isOnlineGame() || humanCount() === 1) ? ' ' + (mine[0].rank === 1 ? t('end.youWin') : t('end.yourRank', { n: mine[0].rank })) : '');
+    }
     $('end-title').textContent = title;
-    $('end-note').textContent = t(st.players[0].noBonus ? 'end.noteNoBonus' : 'end.noteBonus');
+    $('end-note').textContent = t(st.wordKind ? 'end.noteWords' : st.players[0].noBonus ? 'end.noteNoBonus' : 'end.noteBonus');
     $('end-rows').innerHTML = rows.map(function (r, k) {
-      var tag = r.monoLast ? 'end.tagMono' : r.allPlaced ? 'end.tagAll' : r.player.resigned ? 'end.tagStopped' : '';
+      var tag = r.sentence ? 'end.tagSentence' : r.monoLast ? 'end.tagMono' : r.allPlaced ? 'end.tagAll' : r.player.resigned ? 'end.tagStopped' : '';
       return '<tr style="--i:' + k + '">' +
         '<td><span class="rank' + (r.rank === 1 ? ' first' : '') + '">' + r.rank + '</span></td>' +
         '<td><span class="who" style="--c:' + colorVar(r.player) + '"><i></i><span>' + escapeHtml(nameOf(r.player)) +
@@ -3320,7 +3392,7 @@
   /* ================= 新手引导 ================= */
 
   // 每种棋盘第一次进入对局时弹出；看完或跳过后记在本机，顶栏的 ? 可以再看
-  var TOUR_FAMILY = { classic: 'square', duo: 'square', trigon: 'trigon', gemblo: 'gemblo', cube: 'cube', prism: 'prism' };
+  var TOUR_FAMILY = { classic: 'square', duo: 'square', trigon: 'trigon', gemblo: 'gemblo', cube: 'cube', prism: 'prism', words: 'square' };
   var tour = { steps: null, i: 0, mode: null };
 
   function toursSeen() {
@@ -3334,7 +3406,7 @@
     var touch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
     return [
       { target: 'board-wrap', title: 'tour.goalTitle', body: 'tour.goal.' + fam },
-      { target: 'board-wrap', title: 'tour.startTitle', body: 'tour.start.' + mode },
+      { target: 'board-wrap', title: 'tour.startTitle', body: 'tour.start.' + (mode === 'words' ? 'classic' : mode) },
       { title: 'tour.ruleTitle', body: 'tour.rule.' + fam, diagram: fam },
       { target: 'dock', title: 'tour.controlsTitle', body: flat ? 'tour.controls.flat' : 'tour.controls.3d', extra: touch ? 'tour.controls.touch' : null },
       { target: 'players', title: 'tour.playersTitle', body: 'tour.players' },

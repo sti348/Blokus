@@ -446,9 +446,52 @@ export function createTableView(host, api) {
     return new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.75 });
   }
 
+  // 成句：印着字的棋子在那一格顶面贴一张字（贴图按文字缓存）
+  const wordTex = new Map();
+  function wordTexture(text) {
+    if (wordTex.has(text)) return wordTex.get(text);
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    let size = Math.min(56, 170 / Math.max(2.2, text.length * 0.62));
+    g.font = '800 ' + size + 'px Rubik, system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineJoin = 'round';
+    g.lineWidth = size * 0.2;
+    g.strokeStyle = 'rgba(0,0,0,0.38)';
+    g.strokeText(text, 64, 67);
+    g.fillStyle = '#ffffff';
+    g.fillText(text, 64, 67);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    wordTex.set(text, tex);
+    return tex;
+  }
+  const labelGeo = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
+  function applyLabel(pc, orient) {
+    const st = api.state();
+    const w = st && st.wordKind && Engine.WORD_PIECES[pc.piece];
+    if (!w) { if (pc.label) pc.label.visible = false; return; }
+    if (!pc.label) {
+      const K = Engine.WORD;
+      const text = w.word === K.NOUN ? String(st.players[pc.player].color).toUpperCase() : w.word === K.IS ? 'IS' : 'WIN';
+      pc.label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(text), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      pc.label.userData.sharedGeo = true;
+      pc.label.raycast = () => {};
+      pc.label.renderOrder = 2;
+      pc.mesh.add(pc.label);
+    }
+    const cell = Geom.orientShape(st.set, pc.piece, orient)[w.cell];
+    pc.label.position.set(cell.c[0], V.board.pieceH / 2 + 0.006, cell.c[2]);
+    pc.label.visible = true;
+  }
+
   function applyGeo(pc, orient) {
     const g = geoFor(pc.piece, orient);
     pc.mesh.geometry = g.geo;
+    applyLabel(pc, orient);
     if (g.lines) {
       if (!pc.lines) {
         pc.lines = new THREE.LineSegments(g.lines, pc.lineMat);

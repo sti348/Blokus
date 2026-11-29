@@ -84,8 +84,65 @@
       // 原版只比剩下的格子数，没有全部放完的奖励分
       bonus: false,
       seats: SIX
+    },
+    // 成句：标准棋盘，每人有三块印着字的棋子（自己的颜色、IS、WIN）。
+    // 任何人的字在一行里从左往右、或一列里从上往下连成「颜色 IS WIN」，这个颜色立刻获胜
+    words: {
+      name: '成句',
+      shape: 'square',
+      size: 20,
+      words: true,
+      seats: [
+        { color: 'blue', label: '蓝', start: [0, 0] },
+        { color: 'yellow', label: '黄', start: [19, 0] },
+        { color: 'red', label: '红', start: [19, 19] },
+        { color: 'green', label: '绿', start: [0, 19] }
+      ]
     }
   };
+
+  /* ================= 成句：印着字的棋子 ================= */
+
+  // 方块棋子里印字的三块：单格印颜色，二连印 IS（第一格：横放在左、竖放在上），三连印 WIN（中间一格）
+  var NOUN = 1, IS = 2, WIN = 3;
+  var WORD_PIECES = { 0: { word: NOUN, cell: 0 }, 1: { word: IS, cell: 0 }, 2: { word: WIN, cell: 1 } };
+
+  // 这块棋子印的字：{ word, cell }；不印字返回 null
+  function pieceWord(state, pieceIndex) {
+    return state.wordKind ? WORD_PIECES[pieceIndex] || null : null;
+  }
+
+  // 落子后印字那一格的下标；不印字返回 -1
+  function wordCellOf(state, pieceIndex, orient, x, y) {
+    var w = pieceWord(state, pieceIndex);
+    if (!w) return -1;
+    var flat = state.set.pieces[pieceIndex].orients[orient].flat;
+    return (y + flat[w.cell * 2 + 1]) * state.topo.cols + x + flat[w.cell * 2];
+  }
+
+  /**
+   * 现在成立的「颜色 IS WIN」：返回获胜玩家的下标（按下标排序，可能有几个）。
+   * kind / owner 可以传入试算用的数组（不传就用局面里的）
+   */
+  function sentenceWinners(state, kind, owner, cellsOut) {
+    kind = kind || state.wordKind;
+    owner = owner || state.wordOwner;
+    var topo = state.topo, cols = topo.cols, rows = topo.rows;
+    var found = {};
+    for (var i = 0; i < kind.length; i++) {
+      if (kind[i] !== NOUN) continue;
+      var x = i % cols, y = (i - x) / cols;
+      if (x + 2 < cols && kind[i + 1] === IS && kind[i + 2] === WIN) {
+        found[owner[i]] = true;
+        if (cellsOut) cellsOut.push(i, i + 1, i + 2);
+      }
+      if (y + 2 < rows && kind[i + cols] === IS && kind[i + 2 * cols] === WIN) {
+        found[owner[i]] = true;
+        if (cellsOut) cellsOut.push(i, i + cols, i + 2 * cols);
+      }
+    }
+    return Object.keys(found).map(Number).sort(function (a, b) { return a - b; });
+  }
 
   function isMode(m) { return typeof m === 'string' && Object.prototype.hasOwnProperty.call(MODES, m); }
 
@@ -559,6 +616,11 @@
       lastMove: null,
       over: false
     };
+    if (MODES[mode].words) {
+      state.wordKind = new Int8Array(topo.n);
+      state.wordOwner = new Int8Array(topo.n).fill(-1);
+      state.winners = null;
+    }
     settle(state);
     return state;
   }
@@ -858,6 +920,23 @@
     if (state.topo.dims === 3) record.z = action.z;
     state.actions.push(record);
     state.lastMove = { player: p, piece: action.piece, cells: cells };
+    if (state.wordKind) {
+      var wc = wordCellOf(state, action.piece, action.orient, action.x, action.y);
+      if (wc >= 0) {
+        state.wordKind[wc] = WORD_PIECES[action.piece].word;
+        state.wordOwner[wc] = p;
+        var winCells = [];
+        var winners = sentenceWinners(state, null, null, winCells);
+        if (winners.length) {
+          state.winners = winners;
+          state.winCells = winCells;
+          state.over = true;
+          state.events.push({ type: 'sentence', players: winners, by: p, at: state.actions.length });
+          state.events.push({ type: 'over', at: state.actions.length });
+          return null;
+        }
+      }
+    }
     advance(state);
     return null;
   }
@@ -894,13 +973,15 @@
         remainingSquares: pl.remainingSquares,
         piecesLeft: pl.remaining.filter(Boolean).length,
         allPlaced: pl.remainingSquares === 0,
-        monoLast: pl.remainingSquares === 0 && !pl.noBonus && pl.lastPiece === Pieces.MONOMINO
+        monoLast: pl.remainingSquares === 0 && !pl.noBonus && pl.lastPiece === Pieces.MONOMINO,
+        sentence: !!(state.winners && state.winners.indexOf(pl.index) >= 0)
       };
     });
-    rows.sort(function (a, b) { return b.score - a.score || b.placedSquares - a.placedSquares || a.index - b.index; });
+    // 成句：连成「颜色 IS WIN」的一方排第一
+    rows.sort(function (a, b) { return (b.sentence - a.sentence) || b.score - a.score || b.placedSquares - a.placedSquares || a.index - b.index; });
     var rank = 0;
     rows.forEach(function (r, i) {
-      if (i === 0 || r.score !== rows[i - 1].score) rank = i + 1;
+      if (i === 0 || r.score !== rows[i - 1].score || r.sentence !== rows[i - 1].sentence) rank = i + 1;
       r.rank = rank;
     });
     return rows;
@@ -909,6 +990,11 @@
   return {
     EMPTY: EMPTY,
     BLOCKED: BLOCKED,
+    WORD: { NOUN: NOUN, IS: IS, WIN: WIN },
+    WORD_PIECES: WORD_PIECES,
+    pieceWord: pieceWord,
+    wordCellOf: wordCellOf,
+    sentenceWinners: sentenceWinners,
     MODES: MODES,
     SETS: SETS,
     isMode: isMode,
