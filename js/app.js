@@ -2548,7 +2548,12 @@
         var tags = [];
         if (pl.skip > 0) tags.push('STOP ×' + pl.skip);
         if (pl.free > 0) tags.push('FREE');
-        Object.keys(pl.immune || {}).forEach(function (k) { tags.push('NOT ' + wordText(+k)); });
+        Object.keys(pl.immune || {}).forEach(function (k) {
+          if (!Engine.isImmune(st, p, +k)) return;
+          var until = pl.immune[k];
+          // 护盾只管两轮：标上还剩几轮
+          tags.push('NOT ' + wordText(+k) + (typeof until === 'number' ? ' ·' + Math.ceil((until - st.actions.length) / st.players.length) : ''));
+        });
         if (tags.length) stateText += '<span class="pcard-tags">' + tags.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
       }
       return '<div class="pcard' + (current ? ' current' : '') + (pl.done ? ' done' : '') + (viewing === pl ? ' viewing' : '') +

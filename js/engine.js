@@ -123,17 +123,18 @@
   var OWN_BUFFS = typeof process !== 'undefined' && process.env && process.env.OWN_BUFFS === '1';
   function ownsBuff(prop, effOwner, nounOwner) { return !OWN_BUFFS || prop === STOP || effOwner === nounOwner; }
   var SHIELD_ONCE = typeof process !== 'undefined' && process.env && process.env.SHIELD_ONCE === '1';
-  var NOT_MODE = typeof process !== 'undefined' && process.env && process.env.NOT_MODE || '';
+  var NOT_MODE = typeof process !== 'undefined' && process.env && process.env.NOT_MODE || 'turns';
   // 玩家 t 现在是否对效果 prop 免疫（immune 里存 true，或存到第几步为止）
   function isImmune(state, t, prop) {
     var pl = state.players[t], v = pl && pl.immune && pl.immune[prop];
     return v === true || (typeof v === 'number' && state.actions.length < v);
   }
-  var STOP_TURNS = 1;     // STOP：跳过下一个回合（试玩：跳过 2 回合时，被 STOP 的人几乎赢不了）
+  var STOP_FREE = typeof process !== 'undefined' && process.env && process.env.STOP_FREE === '1';
+  var STOP_TURNS = typeof process !== 'undefined' && process.env && process.env.STOP_TURNS ? +process.env.STOP_TURNS : 1;     // STOP：跳过下一个回合（试玩：跳过 2 回合时，被 STOP 的人几乎赢不了）
   // 开局摆在棋盘中央、不属于任何人的 IS（绕中心转 90° 对称，每个座位面对的局面相同）。
   // 横着竖着都能读：自己的颜色放一边、自己的效果放另一边，就能单独成句
   // 内圈 4 个、外圈 4 个；电脑自对弈里 8 个比 4 个更均衡（座位胜率差 9 个百分点，基础玩法是 15）
-  var NEUTRAL_IS = [[7, 9], [10, 7], [12, 10], [9, 12], [4, 8], [11, 4], [15, 11], [8, 15]];
+  var NEUTRAL_IS = [[7, 9], [10, 7], [12, 10], [9, 12], [5, 5], [14, 5], [14, 14], [5, 14]];
 
   // 这块棋子的这个朝向，印字的是第几格（orient.flat 里的顺序）
   function wordIndex(set, pieceIndex, orient) {
@@ -255,6 +256,7 @@
         winCells = winCells.concat(s.cells);
       } else if (s.prop === STOP) {
         pl.skip += STOP_TURNS;
+        if (STOP_FREE) pl.free = 1;
       } else if (s.prop === MORE) {
         if (!pl.done) state.bonus.push(s.target);
       } else if (s.prop === FREE) {

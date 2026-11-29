@@ -668,6 +668,12 @@ test('成句：FREE 让下一块不用角接（只一次，卡住的人也能再
   Engine._fireSentences(st, BLUE, [{ target: RED, prop: K.STOP, not: false, cells: [] }]);
   assert.equal(st.players[RED].skip, 0);
   assert.ok(st.events.some((e) => e.type === 'rule' && e.shielded));
+  // 护盾只管两轮：四个人各走两步之后，STOP 又能打中
+  assert.ok(Engine.isImmune(st, RED, K.STOP));
+  for (let i = 0; i < 8; i++) st.actions.push({ type: 'pass' });
+  assert.ok(!Engine.isImmune(st, RED, K.STOP));
+  Engine._fireSentences(st, BLUE, [{ target: RED, prop: K.STOP, not: false, cells: [] }]);
+  assert.equal(st.players[RED].skip, 1);
   // NOT WIN：有护盾的颜色连成 WIN 也不算赢
   const st2 = wordsGame();
   const cols = 20, set = (x, y, w, p) => { st2.wordKind[y * cols + x] = w; st2.wordOwner[y * cols + x] = p; };
@@ -691,6 +697,13 @@ test('成句：开局 8 个中立 IS 绕中心转 90° 对称，谁都不能压�
   assert.equal(cells.length, 8);
   const set = new Set(Engine.NEUTRAL_IS.map((c) => c.join(',')));
   for (const [x, y] of Engine.NEUTRAL_IS) assert.ok(set.has((19 - y) + ',' + x), '转 90° 还在');
+  // 每个角落门口都有一个只离自己近的 IS（自己慢慢凑加成句的地方）
+  for (const [cx, cy] of [[0, 0], [19, 0], [19, 19], [0, 19]]) {
+    const d = (a, b, [x, y]) => Math.max(Math.abs(x - a), Math.abs(y - b));
+    const home = Engine.NEUTRAL_IS.filter((c) => d(cx, cy, c) <= 5);
+    assert.equal(home.length, 1);
+    for (const [ox, oy] of [[0, 0], [19, 0], [19, 19], [0, 19]]) if (ox !== cx || oy !== cy) assert.ok(d(ox, oy, home[0]) > 10);
+  }
   for (const c of cells) { assert.equal(st.wordKind[c], K.IS); assert.equal(st.wordOwner[c], -1); assert.notEqual(st.board[c], Engine.EMPTY); }
   for (const m of Engine.legalMoves(st, 0)) for (const i of Engine.placementIndices(st, m.piece, m.orient, m.x, m.y)) assert.ok(!cells.includes(i));
   // 自己的颜色 + 中立 IS + 自己的 WIN：自己就能成句
