@@ -103,21 +103,22 @@
 
   /* ================= 成句：印着字的棋子 ================= */
 
-  // 字：颜色（名词）、IS、NOT，以及效果 WIN / STOP / MORE / FREE
+  // 字：颜色（名词）、IS、NOT，以及效果 WIN / STOP / MORE / FREE。
+  // 玩家手里没有 IS（自己的 IS 不能边贴自己的颜色，只会送给对手）：IS 只有棋盘中央那 8 个中立的
   var NOUN = 1, IS = 2, WIN = 3, NOT = 4, STOP = 5, MORE = 6, FREE = 7;
   var EFFECTS = [WIN, STOP, MORE, FREE];
   // 印字的棋子。cell 是印字那一格的找法（按格子形状找，转向、翻面后还是同一格）：
   //   first：第一格；middle：两个邻格在一条直线上的那格；corner：两个邻格拐了弯的那格；center：有三个邻格的那格
   var WORD_PIECES = {
     0: { word: NOUN, cell: 'first' },     // 单格：自己的颜色
-    1: { word: IS, cell: 'first' },       // 二连：横放在左格、竖放在上格
+    1: { word: NOUN, cell: 'first' },     // 二连：也印自己的颜色（横放在左格、竖放在上格）；IS 只在棋盘中央
     2: { word: WIN, cell: 'middle' },     // 三连：中间
     3: { word: NOT, cell: 'corner' },     // 小角：拐角
-    5: { word: FREE, cell: 'corner' },    // L 四：拐弯处
-    6: { word: MORE, cell: 'center' },    // T 四：中心
-    8: { word: STOP, cell: 'first' }      // 方块（田字）：只有一种朝向，左上格
+    5: { word: STOP, cell: 'corner' },    // L 四：拐弯处（8 种朝向，最好塞进对手句子的空位）
+    6: { word: FREE, cell: 'center' },    // T 四：中心
+    8: { word: MORE, cell: 'first' }      // 方块（田字）：只有一种朝向，左上格（最强的增益放在形状最死的棋子上）
   };
-  var STOP_TURNS = 2;     // STOP：跳过接下来的几个回合
+  var STOP_TURNS = 1;     // STOP：跳过下一个回合（试玩：跳过 2 回合时，被 STOP 的人几乎赢不了）
   // 开局摆在棋盘中央、不属于任何人的 IS（绕中心转 90° 对称，每个座位面对的局面相同）。
   // 横着竖着都能读：自己的颜色放一边、自己的效果放另一边，就能单独成句
   // 内圈 4 个、外圈 4 个；电脑自对弈里 8 个比 4 个更均衡（座位胜率差 9 个百分点，基础玩法是 15）
@@ -165,7 +166,7 @@
   var READ_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
   /**
-   * 经过 cell 的句子：「名词 IS 效果」或「名词 IS NOT 效果」，沿上下左右任一方向连续排列。
+   * 经过 cell 的句子：「名词 IS 效果」或「名词 IS NOT」（对 STOP 免疫），沿上下左右任一方向连续排列。
    * 返回 [{ target（名词那个颜色的玩家）, prop, not, cells }]；kind / owner 可以传入试算用的数组
    */
   function sentencesWith(state, cell, kind, owner) {
@@ -174,7 +175,7 @@
     var cols = state.topo.cols, rows = state.topo.rows, out = [];
     var x0 = cell % cols, y0 = (cell - x0) / cols;
     READ_DIRS.forEach(function (d) {
-      for (var back = 0; back < 4; back++) {
+      for (var back = 0; back < 3; back++) {
         var sx = x0 - d[0] * back, sy = y0 - d[1] * back;
         if (sx < 0 || sy < 0 || sx >= cols || sy >= rows) break;
         var at = function (k) {
@@ -182,9 +183,10 @@
           return x >= 0 && y >= 0 && x < cols && y < rows ? y * cols + x : -1;
         };
         var a = at(0), b = at(1), c = at(2), e = at(3);
-        if (a < 0 || b < 0 || c < 0 || kind[a] !== NOUN || kind[b] !== IS) continue;
-        if (back <= 2 && EFFECTS.indexOf(kind[c]) >= 0) out.push({ target: owner[a], prop: kind[c], not: false, cells: [a, b, c] });
-        else if (kind[c] === NOT && e >= 0 && EFFECTS.indexOf(kind[e]) >= 0) out.push({ target: owner[a], prop: kind[e], not: true, cells: [a, b, c, e] });
+        if (back > 2 || a < 0 || b < 0 || c < 0 || kind[a] !== NOUN || kind[b] !== IS) continue;
+        if (EFFECTS.indexOf(kind[c]) >= 0) out.push({ target: owner[a], prop: kind[c], not: false, cells: [a, b, c] });
+        // 「颜色 IS NOT」：护盾，本局不再被 STOP（也把自己句子的空位占住）
+        else if (kind[c] === NOT) out.push({ target: owner[a], prop: STOP, not: true, cells: [a, b, c] });
       }
     });
     return out;

@@ -226,7 +226,13 @@
     var mine = t === p;
     var opp = Math.max(1, state.players.length - 1);
     if (prop === K.WIN) return mine ? 1000 : -1000;
-    if (prop === K.STOP) return mine ? -40 : (pl.done ? 0 : 30 * 3 / (opp + 2));
+    if (prop === K.STOP) {
+      if (mine) return -40;
+      if (pl.done) return 0;
+      // 越领先的对手越值得让他停：按两人已放下的格子差加分
+      var lead = (state.set.total - pl.remainingSquares) - (state.set.total - state.players[p].remainingSquares);
+      return (22 + Math.max(0, Math.min(20, lead)) * 0.8) * 3 / (opp + 2);
+    }
     if (prop === K.MORE) return mine ? 25 : (pl.done ? 0 : -20 * 3 / (opp + 2));
     if (prop === K.FREE) return mine ? 12 : -10 * 3 / (opp + 2);
     return 0;
@@ -262,7 +268,7 @@
       // 「名词 IS 效果」
       if (kind[a] === K.NOUN && kind[b] === K.IS && free(c)) {
         EFF.forEach(function (e) { add(c, e, owner[a], e, false, placers(e, owner[b], -1)); });
-        add(c, K.NOT, owner[a], -1, true, placers(K.NOT, owner[b], -1));   // 先补 NOT，之后还要一个效果
+        add(c, K.NOT, owner[a], K.STOP, true, placers(K.NOT, owner[b], -1));   // 「颜色 IS NOT」：对 STOP 免疫
       }
       if (free(a) && kind[b] === K.IS && EFF.indexOf(kind[c]) >= 0) {
         for (var t = 0; t < n; t++) if (t !== owner[b]) add(a, K.NOUN, t, kind[c], false, placers(K.NOUN, -1, -1, t));
@@ -270,11 +276,7 @@
       if (kind[a] === K.NOUN && free(b) && EFF.indexOf(kind[c]) >= 0) {
         add(b, K.IS, owner[a], kind[c], false, placers(K.IS, owner[a], owner[c]));
       }
-      // 「名词 IS NOT 效果」
-      if (d >= 0 && kind[a] === K.NOUN && kind[b] === K.IS) {
-        if (free(c) && EFF.indexOf(kind[d]) >= 0) add(c, K.NOT, owner[a], kind[d], true, placers(K.NOT, owner[b], owner[d]));
-        if (kind[c] === K.NOT && free(d)) EFF.forEach(function (e) { add(d, e, owner[a], e, true, placers(e, owner[c], -1)); });
-      }
+
     }
     // 四个方向都读（和引擎一致）
     for (var y = 0; y < rows; y++) {

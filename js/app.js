@@ -1775,7 +1775,7 @@
   // 成句：一句话生效时的提示，例如「RED IS STOP — 红方电脑 跳过接下来 2 个回合」
   function ruleNote(st, ev) {
     var K = Engine.WORD, target = st.players[ev.target];
-    var sentence = wordText(K.NOUN, target.color) + ' IS ' + (ev.not ? 'NOT ' : '') + wordText(ev.prop);
+    var sentence = wordText(K.NOUN, target.color) + ' IS ' + (ev.not ? 'NOT' : wordText(ev.prop));
     var name = nameOf(target), word = wordText(ev.prop), what = '';
     if (ev.shielded) what = t('rule.shielded', { name: name, word: word });
     else if (ev.not) what = t('rule.not', { name: name, word: word });
@@ -2345,7 +2345,39 @@
     else if (game.hint && !REDUCED_MOTION) animate();
     else if (game.view) game.view.draw();
     updatePlaceButton();
+    updateWordHint();
     syncPreview();
+  }
+
+  // 成句：拿着印字的棋子悬停时，说出放在这里会成什么句子、有什么效果
+  function wordPreview() {
+    var st = game.state;
+    if (!st || !st.wordKind || !canAct() || game.sel.piece < 0) return '';
+    var m = ghostMove();
+    if (!m || Engine.checkPlacement(st, st.current, m.piece, m.orient, m.x, m.y) !== null) return '';
+    var wc = Engine.wordCellOf(st, m.piece, m.orient, m.x, m.y);
+    if (wc < 0) return '';
+    var kind0 = st.wordKind[wc], owner0 = st.wordOwner[wc];
+    st.wordKind[wc] = Engine.WORD_PIECES[m.piece].word;
+    st.wordOwner[wc] = st.current;
+    var said = Engine.sentencesWith(st, wc);
+    st.wordKind[wc] = kind0;
+    st.wordOwner[wc] = owner0;
+    if (!said.length) return '';
+    return t('words.preview', { s: said.map(function (x) {
+      var pl = st.players[x.target];
+      var shielded = !x.not && pl.immune && pl.immune[x.prop];
+      return x.prop === Engine.WORD.WIN && !x.not && !shielded ? wordText(Engine.WORD.NOUN, pl.color) + ' IS WIN' : ruleNote(st, { target: x.target, prop: x.prop, not: x.not, shielded: shielded });
+    }).join(t('list.sep')) });
+  }
+  function updateWordHint() {
+    var el = $('word-hint');
+    var text = wordPreview();
+    if (el) { el.textContent = text; el.hidden = !text; }
+    if (tableActive()) {
+      if (text) { $('th-tip').textContent = text; $('th-tip').classList.add('word-tip'); }
+      else if ($('th-tip').classList.contains('word-tip')) { $('th-tip').classList.remove('word-tip'); renderTableHud(); }
+    }
   }
 
   // 联机：把自己正在尝试的位置实时告诉其他人（最多约每 90ms 一次，内容不变不发）
@@ -2548,7 +2580,9 @@
       b.dataset.piece = pi;
       b.setAttribute('role', 'option');
       b.setAttribute('aria-label', t('piece.aria', { piece: pieceName(piece), n: piece.size }));
-      b.innerHTML = set.dims === 3 ? View3D.pieceSVG(piece.orients[piece.display], null, null, set.kind) : pieceSVG(piece.orients[piece.display], set.maxBox, pieceWordInfo(game.state, pi, ''));
+      var wi = pieceWordInfo(game.state, pi, '');
+      b.innerHTML = (set.dims === 3 ? View3D.pieceSVG(piece.orients[piece.display], null, null, set.kind) : pieceSVG(piece.orients[piece.display], set.maxBox, wi)) +
+        (wi ? '<span class="pw-badge' + (wi.noun ? ' pw-noun' : '') + '">' + escapeHtml(wi.text) + '</span>' : '');
       b.addEventListener('click', function () { selectPiece(pi); });
       tray.appendChild(b);
     });
@@ -3434,7 +3468,7 @@
     var flat = fam !== 'cube' && fam !== 'prism';
     var touch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
     return [
-      { target: 'board-wrap', title: 'tour.goalTitle', body: 'tour.goal.' + fam },
+      { target: 'board-wrap', title: 'tour.goalTitle', body: mode === 'words' ? 'tour.goal.words' : 'tour.goal.' + fam },
       { target: 'board-wrap', title: 'tour.startTitle', body: 'tour.start.' + (mode === 'words' ? 'classic' : mode) },
       { title: 'tour.ruleTitle', body: 'tour.rule.' + fam, diagram: fam },
       { target: 'dock', title: 'tour.controlsTitle', body: flat ? 'tour.controls.flat' : 'tour.controls.3d', extra: touch ? 'tour.controls.touch' : null },
