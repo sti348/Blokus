@@ -674,6 +674,7 @@ test('成句：FREE 让下一块不用角接（只一次，卡住的人也能再
   assert.ok(!Engine.isImmune(st, RED, K.STOP));
   Engine._fireSentences(st, BLUE, [{ target: RED, prop: K.STOP, not: false, cells: [] }]);
   assert.equal(st.players[RED].skip, 1);
+  assert.equal(st.players[RED].free, 1, '被 STOP 的人回来后下一块不用角接');
   // NOT WIN：有护盾的颜色连成 WIN 也不算赢
   const st2 = wordsGame();
   const cols = 20, set = (x, y, w, p) => { st2.wordKind[y * cols + x] = w; st2.wordOwner[y * cols + x] = p; };

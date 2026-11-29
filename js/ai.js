@@ -218,7 +218,7 @@
 
   /**
    * 站在玩家 p 的角度，效果 prop 落到玩家 t 身上值多少分（正 = 对 p 有利）。
-   * WIN 决定胜负；STOP 让人跳过 2 回合；MORE 多走一回合；FREE 下一块随便放
+   * WIN 决定胜负；STOP 让人跳过 1 回合（之后送一次 FREE）；MORE 多走一回合；FREE 下一块随便放
    */
   function effectValue(state, p, t, prop) {
     var K = Engine.WORD, pl = state.players[t];
@@ -227,11 +227,11 @@
     var opp = Math.max(1, state.players.length - 1);
     if (prop === K.WIN) return mine ? 1000 : -1000;
     if (prop === K.STOP) {
-      if (mine) return -40;
+      if (mine) return -30;
       if (pl.done) return 0;
       // 越领先的对手越值得让他停：按两人已放下的格子差加分
       var lead = (state.set.total - pl.remainingSquares) - (state.set.total - state.players[p].remainingSquares);
-      return (22 + Math.max(0, Math.min(20, lead)) * 0.8) * 3 / (opp + 2);
+      return (18 + Math.max(0, Math.min(20, lead)) * 0.8) * 3 / (opp + 2);
     }
     if (prop === K.MORE) return mine ? 25 : (pl.done ? 0 : -20 * 3 / (opp + 2));
     if (prop === K.FREE) return mine ? 12 : -10 * 3 / (opp + 2);
@@ -241,16 +241,8 @@
   function sentenceValue(state, p, s) {
     var v = effectValue(state, p, s.target, s.prop);
     if (!s.not) return v;
-    var K = Engine.WORD, w = -0.3 * v;
-    // 护盾也挡掉自己的加成：手里还有加成字的话要扣掉
-    if (Engine._notMode === 'all') {
-      var sign = s.target === p ? 1 : -1;
-      if (holdsWord(state, s.target, K.MORE)) w -= sign * 8;
-      if (holdsWord(state, s.target, K.FREE)) w -= sign * 4;
-      if (holdsWord(state, s.target, K.WIN)) w -= sign * 10;
-    }
-    if (Engine._notMode === 'turns') w *= 0.4;
-    return w;
+    // 护盾只管两轮：按挡掉一次 STOP 的一成多算
+    return -0.12 * v;
   }
 
   /**
@@ -277,12 +269,11 @@
     function line(a, b, c, d) {
       // 「名词 IS 效果」
       if (kind[a] === K.NOUN && kind[b] === K.IS && free(c)) {
-        // 加成字只有颜色的主人自己能补；STOP 谁都能补
-        EFF.forEach(function (e) { add(c, e, owner[a], e, false, placers(e, owner[b], -1, Engine.ownsBuff(e, -1, owner[a]) ? null : owner[a])); });
+        EFF.forEach(function (e) { add(c, e, owner[a], e, false, placers(e, owner[b], -1)); });
         add(c, K.NOT, owner[a], K.STOP, true, placers(K.NOT, owner[b], -1));   // 「颜色 IS NOT」：对 STOP 免疫
       }
       if (free(a) && kind[b] === K.IS && EFF.indexOf(kind[c]) >= 0) {
-        for (var t = 0; t < n; t++) if (t !== owner[b] && Engine.ownsBuff(kind[c], owner[c], t)) add(a, K.NOUN, t, kind[c], false, placers(K.NOUN, -1, -1, t));
+        for (var t = 0; t < n; t++) if (t !== owner[b]) add(a, K.NOUN, t, kind[c], false, placers(K.NOUN, -1, -1, t));
       }
       if (kind[a] === K.NOUN && free(b) && EFF.indexOf(kind[c]) >= 0) {
         add(b, K.IS, owner[a], kind[c], false, placers(K.IS, owner[a], owner[c]));

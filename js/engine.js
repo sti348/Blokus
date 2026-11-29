@@ -118,22 +118,19 @@
     6: { word: FREE, cell: 'center' },    // T 四：中心
     8: { word: MORE, cell: 'first' }      // 方块（田字）：只有一种朝向，左上格（最强的增益放在形状最死的棋子上）
   };
-  // 试验开关（默认关）：加成字（WIN / MORE / FREE）只对放它的人自己的颜色生效，别人抢不走，只能占格子堵
-  // （试玩：谁都能抢时，先放颜色字会被 STOP，先放效果字会被别人的颜色抢走，加成句一次都凑不成）
-  var OWN_BUFFS = typeof process !== 'undefined' && process.env && process.env.OWN_BUFFS === '1';
-  function ownsBuff(prop, effOwner, nounOwner) { return !OWN_BUFFS || prop === STOP || effOwner === nounOwner; }
-  var SHIELD_ONCE = typeof process !== 'undefined' && process.env && process.env.SHIELD_ONCE === '1';
-  var NOT_MODE = typeof process !== 'undefined' && process.env && process.env.NOT_MODE || 'turns';
-  // 玩家 t 现在是否对效果 prop 免疫（immune 里存 true，或存到第几步为止）
+  // 玩家 t 现在是否对效果 prop 免疫（immune 里存护盾到第几步为止）
   function isImmune(state, t, prop) {
     var pl = state.players[t], v = pl && pl.immune && pl.immune[prop];
     return v === true || (typeof v === 'number' && state.actions.length < v);
   }
-  var STOP_FREE = typeof process !== 'undefined' && process.env && process.env.STOP_FREE === '1';
-  var STOP_TURNS = typeof process !== 'undefined' && process.env && process.env.STOP_TURNS ? +process.env.STOP_TURNS : 1;     // STOP：跳过下一个回合（试玩：跳过 2 回合时，被 STOP 的人几乎赢不了）
-  // 开局摆在棋盘中央、不属于任何人的 IS（绕中心转 90° 对称，每个座位面对的局面相同）。
-  // 横着竖着都能读：自己的颜色放一边、自己的效果放另一边，就能单独成句
-  // 内圈 4 个、外圈 4 个；电脑自对弈里 8 个比 4 个更均衡（座位胜率差 9 个百分点，基础玩法是 15）
+  // STOP：跳过下一个回合，回来后下一块不用角接（试玩：只跳过不补偿时，被 STOP 的人胜率从 25% 掉到 7%，
+  // 而放 STOP 几乎没有代价；补上 FREE 后回到两到三成，被围住的人也能跳出去）
+  var STOP_TURNS = 1;
+  // 护盾「颜色 IS NOT」只管两轮（试玩：整局有效时人人在家门口先上护盾，STOP 再也打不进去）
+  var SHIELD_ROUNDS = 2;
+  // 开局摆好、不属于任何人的 IS（绕中心转 90° 对称，每个座位面对的局面相同）：
+  // 中央 4 个是打架的地方；每人家门口 1 个，对手很晚才够得着，可以慢慢凑给自己的加成句
+  // （试玩：IS 都在中间时，自己要走两步才成句，三个对手一步就能堵上，加成句一次都没凑成过）
   var NEUTRAL_IS = [[7, 9], [10, 7], [12, 10], [9, 12], [5, 5], [14, 5], [14, 14], [5, 14]];
 
   // 这块棋子的这个朝向，印字的是第几格（orient.flat 里的顺序）
@@ -196,7 +193,7 @@
         };
         var a = at(0), b = at(1), c = at(2), e = at(3);
         if (back > 2 || a < 0 || b < 0 || c < 0 || kind[a] !== NOUN || kind[b] !== IS) continue;
-        if (EFFECTS.indexOf(kind[c]) >= 0) { if (ownsBuff(kind[c], owner[c], owner[a])) out.push({ target: owner[a], prop: kind[c], not: false, cells: [a, b, c] }); }
+        if (EFFECTS.indexOf(kind[c]) >= 0) out.push({ target: owner[a], prop: kind[c], not: false, cells: [a, b, c] });
         // 「颜色 IS NOT」：护盾，本局不再被 STOP（也把自己句子的空位占住）
         else if (kind[c] === NOT) out.push({ target: owner[a], prop: STOP, not: true, cells: [a, b, c] });
       }
@@ -222,7 +219,7 @@
         var x2 = x + 2 * d[0], y2 = y + 2 * d[1];
         if (x2 < 0 || y2 < 0 || x2 >= cols || y2 >= rows) return;
         var b = i + d[0] + d[1] * cols, c = i + 2 * (d[0] + d[1] * cols);
-        if (kind[b] === IS && kind[c] === WIN && ownsBuff(WIN, owner[c], t)) {
+        if (kind[b] === IS && kind[c] === WIN) {
           found[t] = true;
           if (cellsOut) cellsOut.push(i, b, c);
         }
@@ -233,7 +230,7 @@
 
   /**
    * 句子成立的那一刻生效一次（字不会移动，所以经过新放的字的句子一定是新句子）。
-   * 先处理 NOT（护盾），再处理效果。WIN：立刻获胜；STOP：跳过接下来 2 个回合；
+   * 先处理 NOT（护盾），再处理效果。WIN：立刻获胜；STOP：跳过下一个回合、回来后下一块不用角接；
    * MORE：马上多走一回合；FREE：下一块棋子不用角接（已经被卡住的玩家因此重新获得机会）
    */
   function fireSentences(state, by, list) {
@@ -244,19 +241,17 @@
       var ev = { type: 'rule', player: by, target: s.target, prop: s.prop, not: s.not, cells: s.cells, at: state.actions.length };
       if (!pl) return;
       if (s.not) {
-        var until = NOT_MODE === 'turns' ? state.actions.length + 2 * state.players.length : true;
-        (NOT_MODE === 'all' ? EFFECTS : [s.prop]).forEach(function (e) { pl.immune[e] = until; });
+        pl.immune[s.prop] = state.actions.length + SHIELD_ROUNDS * state.players.length;
         if (s.prop === STOP) pl.skip = 0;
         if (s.prop === FREE) pl.free = 0;
       } else if (isImmune(state, s.target, s.prop) || pl.resigned) {
         ev.shielded = true;
-        if (SHIELD_ONCE && pl.immune[s.prop] && s.prop === STOP) delete pl.immune[STOP];
-      } else if (s.prop === WIN) {
+        } else if (s.prop === WIN) {
         if (winners.indexOf(s.target) < 0) winners.push(s.target);
         winCells = winCells.concat(s.cells);
       } else if (s.prop === STOP) {
         pl.skip += STOP_TURNS;
-        if (STOP_FREE) pl.free = 1;
+        pl.free = 1;
       } else if (s.prop === MORE) {
         if (!pl.done) state.bonus.push(s.target);
       } else if (s.prop === FREE) {
@@ -1170,7 +1165,7 @@
     pieceWord: pieceWord,
     wordIndex: wordIndex,
     wordCellOf: wordCellOf,
-    sentencesWith: sentencesWith, ownsBuff: ownsBuff, isImmune: isImmune, _notMode: NOT_MODE,
+    sentencesWith: sentencesWith, isImmune: isImmune, SHIELD_ROUNDS: SHIELD_ROUNDS,
     sentenceWinners: sentenceWinners,
     _fireSentences: fireSentences,
     MODES: MODES,
