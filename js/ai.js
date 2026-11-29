@@ -267,11 +267,12 @@
     function line(a, b, c, d) {
       // 「名词 IS 效果」
       if (kind[a] === K.NOUN && kind[b] === K.IS && free(c)) {
-        EFF.forEach(function (e) { add(c, e, owner[a], e, false, placers(e, owner[b], -1)); });
+        // 加成字只有颜色的主人自己能补；STOP 谁都能补
+        EFF.forEach(function (e) { add(c, e, owner[a], e, false, placers(e, owner[b], -1, Engine.ownsBuff(e, -1, owner[a]) ? null : owner[a])); });
         add(c, K.NOT, owner[a], K.STOP, true, placers(K.NOT, owner[b], -1));   // 「颜色 IS NOT」：对 STOP 免疫
       }
       if (free(a) && kind[b] === K.IS && EFF.indexOf(kind[c]) >= 0) {
-        for (var t = 0; t < n; t++) if (t !== owner[b]) add(a, K.NOUN, t, kind[c], false, placers(K.NOUN, -1, -1, t));
+        for (var t = 0; t < n; t++) if (t !== owner[b] && Engine.ownsBuff(kind[c], owner[c], t)) add(a, K.NOUN, t, kind[c], false, placers(K.NOUN, -1, -1, t));
       }
       if (kind[a] === K.NOUN && free(b) && EFF.indexOf(kind[c]) >= 0) {
         add(b, K.IS, owner[a], kind[c], false, placers(K.IS, owner[a], owner[c]));

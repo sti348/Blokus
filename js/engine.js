@@ -118,6 +118,10 @@
     6: { word: FREE, cell: 'center' },    // T 四：中心
     8: { word: MORE, cell: 'first' }      // 方块（田字）：只有一种朝向，左上格（最强的增益放在形状最死的棋子上）
   };
+  // 试验开关（默认关）：加成字（WIN / MORE / FREE）只对放它的人自己的颜色生效，别人抢不走，只能占格子堵
+  // （试玩：谁都能抢时，先放颜色字会被 STOP，先放效果字会被别人的颜色抢走，加成句一次都凑不成）
+  var OWN_BUFFS = typeof process !== 'undefined' && process.env && process.env.OWN_BUFFS === '1';
+  function ownsBuff(prop, effOwner, nounOwner) { return !OWN_BUFFS || prop === STOP || effOwner === nounOwner; }
   var STOP_TURNS = 1;     // STOP：跳过下一个回合（试玩：跳过 2 回合时，被 STOP 的人几乎赢不了）
   // 开局摆在棋盘中央、不属于任何人的 IS（绕中心转 90° 对称，每个座位面对的局面相同）。
   // 横着竖着都能读：自己的颜色放一边、自己的效果放另一边，就能单独成句
@@ -184,7 +188,7 @@
         };
         var a = at(0), b = at(1), c = at(2), e = at(3);
         if (back > 2 || a < 0 || b < 0 || c < 0 || kind[a] !== NOUN || kind[b] !== IS) continue;
-        if (EFFECTS.indexOf(kind[c]) >= 0) out.push({ target: owner[a], prop: kind[c], not: false, cells: [a, b, c] });
+        if (EFFECTS.indexOf(kind[c]) >= 0) { if (ownsBuff(kind[c], owner[c], owner[a])) out.push({ target: owner[a], prop: kind[c], not: false, cells: [a, b, c] }); }
         // 「颜色 IS NOT」：护盾，本局不再被 STOP（也把自己句子的空位占住）
         else if (kind[c] === NOT) out.push({ target: owner[a], prop: STOP, not: true, cells: [a, b, c] });
       }
@@ -210,7 +214,7 @@
         var x2 = x + 2 * d[0], y2 = y + 2 * d[1];
         if (x2 < 0 || y2 < 0 || x2 >= cols || y2 >= rows) return;
         var b = i + d[0] + d[1] * cols, c = i + 2 * (d[0] + d[1] * cols);
-        if (kind[b] === IS && kind[c] === WIN) {
+        if (kind[b] === IS && kind[c] === WIN && ownsBuff(WIN, owner[c], t)) {
           found[t] = true;
           if (cellsOut) cellsOut.push(i, b, c);
         }
@@ -1155,7 +1159,7 @@
     pieceWord: pieceWord,
     wordIndex: wordIndex,
     wordCellOf: wordCellOf,
-    sentencesWith: sentencesWith,
+    sentencesWith: sentencesWith, ownsBuff: ownsBuff,
     sentenceWinners: sentenceWinners,
     _fireSentences: fireSentences,
     MODES: MODES,
