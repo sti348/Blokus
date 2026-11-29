@@ -122,6 +122,7 @@
   // （试玩：谁都能抢时，先放颜色字会被 STOP，先放效果字会被别人的颜色抢走，加成句一次都凑不成）
   var OWN_BUFFS = typeof process !== 'undefined' && process.env && process.env.OWN_BUFFS === '1';
   function ownsBuff(prop, effOwner, nounOwner) { return !OWN_BUFFS || prop === STOP || effOwner === nounOwner; }
+  var SHIELD_ONCE = typeof process !== 'undefined' && process.env && process.env.SHIELD_ONCE === '1';
   var STOP_TURNS = 1;     // STOP：跳过下一个回合（试玩：跳过 2 回合时，被 STOP 的人几乎赢不了）
   // 开局摆在棋盘中央、不属于任何人的 IS（绕中心转 90° 对称，每个座位面对的局面相同）。
   // 横着竖着都能读：自己的颜色放一边、自己的效果放另一边，就能单独成句
@@ -241,6 +242,7 @@
         if (s.prop === FREE) pl.free = 0;
       } else if (pl.immune[s.prop] || pl.resigned) {
         ev.shielded = true;
+        if (SHIELD_ONCE && pl.immune[s.prop] && s.prop === STOP) delete pl.immune[STOP];
       } else if (s.prop === WIN) {
         if (winners.indexOf(s.target) < 0) winners.push(s.target);
         winCells = winCells.concat(s.cells);
