@@ -523,14 +523,16 @@
       if (v < 0 || (animSet && animSet[i])) return;
       self.drawCell(L, i, colorOf(v));
     });
-    // 成句：棋子上印的字
+    // 成句：棋子上印的字（上一步刚连成的句子高亮）
     if (state.wordKind) {
+      var hotWords = {};
+      if (state.lastMove && state.lastMove.rules) state.lastMove.rules.forEach(function (r) { r.cells.forEach(function (c) { hotWords[c] = true; }); });
       topo.cells.forEach(function (i) {
         var k = state.wordKind[i];
         if (!k || (animSet && animSet[i])) return;
         var o = state.wordOwner[i];
         if (o < 0) self.drawCell(L, i, NEUTRAL_WORD_COLOR);     // 中立的 IS
-        self.drawWord(L, i, wordText(k, o >= 0 ? state.players[o].color : ''), state.winners && state.winCells && state.winCells.indexOf(i) >= 0);
+        self.drawWord(L, i, wordText(k, o >= 0 ? state.players[o].color : ''), !!(hotWords && hotWords[i]));
       });
     }
     // 上一步高亮
@@ -634,7 +636,8 @@
         g.globalAlpha = 1;
       }
       this.outline(L, gh.cells, gh.valid ? palette.ink : palette.danger, Math.max(1.5, L.inr * 0.18), gh.valid ? null : [L.k * 0.2, L.k * 0.14]);
-      if (gh.word) this.drawWord(L, gh.word.cell, gh.word.text, false, 0.85);
+      var self2 = this;
+      (gh.words || []).forEach(function (w) { self2.drawWord(L, w.cell, w.text, false, 0.85); });
     }
   };
 
@@ -670,8 +673,8 @@
     return poly.map(function (v) { return v[0].toFixed(3) + ',' + v[1].toFixed(3); }).join(' ');
   }
 
-  // word：{ cell, text, noun } 时在那一格写上字（noun 的字随棋子主人变化，用 class 方便替换）
-  function pieceSVG(orient, box, word) {
+  // words：[{ cell, text, noun }] 时在那些格子写上字（noun 的字随棋子主人变化，用 class 方便替换）
+  function pieceSVG(orient, box, words) {
     var B = box;
     var ox = (B - orient.boxW) / 2, oy = (B - orient.boxH) / 2;
     var out = '<svg viewBox="-0.1 -0.1 ' + (B + 0.2).toFixed(2) + ' ' + (B + 0.2).toFixed(2) + '" aria-hidden="true">';
@@ -680,7 +683,8 @@
       var c = polyCentroid(pts), r = inradius(pts, c);
       out += '<polygon points="' + fmtPts(shrink(pts, c, (r - 0.05) / r)) + '" style="fill:var(--c)"/>' +
         '<polygon points="' + fmtPts(shrink(pts, c, 0.46)) + '" fill="#fff" fill-opacity="0.2"/>';
-      if (word && word.cell === k) {
+      var word = words && words.filter(function (w) { return w.cell === k; })[0];
+      if (word) {
         var fs = Math.min(0.42, 1.4 / Math.max(2.2, word.text.length * 0.62));
         out += '<text class="pw' + (word.noun ? ' pw-noun' : '') + '" x="' + c[0].toFixed(3) + '" y="' + (c[1] + fs * 0.36).toFixed(3) +
           '" font-size="' + fs.toFixed(3) + '" font-weight="800" text-anchor="middle" fill="#fff" stroke="rgba(0,0,0,.3)" stroke-width="' + (fs * 0.12).toFixed(3) +
@@ -818,18 +822,24 @@
 
   /* ---------- 成句：棋子上印的字 ---------- */
 
-  // 字在所有语言里都用英文大写（颜色、IS、NOT、WIN、STOP、MORE、FREE）
-  var WORD_NAMES = { 2: 'IS', 3: 'WIN', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE' };
+  // 字在所有语言里都用英文大写（颜色、IS、NOT、STOP、MORE、FREE）
+  var WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE' };
   var NEUTRAL_WORD_COLOR = '#8b8f98';
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
-  // 这块棋子印的字：{ cell（第几格）, text, noun }；不印字返回 null（color：棋子主人的颜色；orient 不给就用托盘里的朝向）
+  // 这块棋子这个朝向印的字：[{ cell（第几格）, text, noun }]；不印字返回 null（color：棋子主人的颜色；orient 不给就用托盘里的朝向）
   function pieceWordInfo(st, pi, color, orient) {
-    var w = st && Engine.pieceWord(st, pi);
-    if (!w) return null;
-    var o = orient == null ? st.set.pieces[pi].display : orient;
-    return { cell: Engine.wordIndex(st.set, pi, o), text: wordText(w.word, color), noun: w.word === Engine.WORD.NOUN };
+    if (!st || !st.wordKind) return null;
+    var o = st.set.pieces[pi].orients[orient == null ? st.set.pieces[pi].display : orient];
+    if (!o.words) return null;
+    var out = [];
+    o.words.forEach(function (w, k) { if (w) out.push({ cell: k, text: wordText(w, color), noun: w === Engine.WORD.NOUN }); });
+    return out.length ? out : null;
+  }
+  // 托盘角标：按格子顺序列出这块棋子印的字
+  function wordBadge(words) {
+    return words.map(function (w) { return '<b' + (w.noun ? ' class="pw-noun"' : '') + '>' + escapeHtml(w.text) + '</b>'; }).join(' ');
   }
 
   function modeIcon(mode) {
@@ -2099,11 +2109,9 @@
     }
     var cells = Engine.placementCells(st, m.piece, m.orient, m.x, m.y).filter(function (c) { return Engine.inBounds(topo, c); });
     ov.ghost = { cells: cellsToIdx(st, cells), color: color, valid: valid };
-    var wi = pieceWordInfo(st, m.piece, cur().color);
-    if (wi) {
-      var wc = Engine.wordCellOf(st, m.piece, m.orient, m.x, m.y);
-      if (wc >= 0 && wc < topo.n) ov.ghost.word = { cell: wc, text: wi.text };
-    }
+    var color0 = cur().color;
+    ov.ghost.words = Engine.wordCellsOf(st, m.piece, m.orient, m.x, m.y).filter(function (w) { return w.cell >= 0 && w.cell < topo.n; })
+      .map(function (w) { return { cell: w.cell, text: wordText(w.word, color0) }; });
     return ov;
   }
 
@@ -2355,19 +2363,15 @@
     if (!st || !st.wordKind || !canAct() || game.sel.piece < 0) return '';
     var m = ghostMove();
     if (!m || Engine.checkPlacement(st, st.current, m.piece, m.orient, m.x, m.y) !== null) return '';
-    var wc = Engine.wordCellOf(st, m.piece, m.orient, m.x, m.y);
-    if (wc < 0) return '';
-    var kind0 = st.wordKind[wc], owner0 = st.wordOwner[wc];
-    st.wordKind[wc] = Engine.WORD_PIECES[m.piece].word;
-    st.wordOwner[wc] = st.current;
-    var said = Engine.sentencesWith(st, wc);
-    st.wordKind[wc] = kind0;
-    st.wordOwner[wc] = owner0;
+    var words = Engine.wordCellsOf(st, m.piece, m.orient, m.x, m.y);
+    if (!words.length) return '';
+    var saved = words.map(function (w) { return [st.wordKind[w.cell], st.wordOwner[w.cell]]; });
+    var said = Engine.sentencesOfMove(st, words, st.current);
+    words.forEach(function (w, k) { st.wordKind[w.cell] = saved[k][0]; st.wordOwner[w.cell] = saved[k][1]; });
     if (!said.length) return '';
     return t('words.preview', { s: said.map(function (x) {
-      var pl = st.players[x.target];
       var shielded = !x.not && Engine.isImmune(st, x.target, x.prop);
-      return x.prop === Engine.WORD.WIN && !x.not && !shielded ? wordText(Engine.WORD.NOUN, pl.color) + ' IS WIN' : ruleNote(st, { target: x.target, prop: x.prop, not: x.not, shielded: shielded });
+      return ruleNote(st, { target: x.target, prop: x.prop, not: x.not, shielded: shielded });
     }).join(t('list.sep')) });
   }
   function updateWordHint() {
@@ -2500,11 +2504,11 @@
 
   // 棋子小图标（颜色来自外层的 --c，所以与玩家无关，可以缓存）
   var miniCache = {};
-  function pieceIcon(set, pi, word) {
-    var key = set.kind + ':' + pi + (word ? ':' + word.text : '');
+  function pieceIcon(set, pi, words) {
+    var key = set.kind + ':' + pi + (words ? ':' + words.map(function (w) { return w.cell + w.text; }).join(',') : '');
     if (!miniCache[key]) {
       var piece = set.pieces[pi];
-      miniCache[key] = set.dims === 3 ? View3D.pieceSVG(piece.orients[piece.display], null, null, set.kind) : pieceSVG(piece.orients[piece.display], set.maxBox, word);
+      miniCache[key] = set.dims === 3 ? View3D.pieceSVG(piece.orients[piece.display], null, null, set.kind) : pieceSVG(piece.orients[piece.display], set.maxBox, words);
     }
     return miniCache[key];
   }
@@ -2587,7 +2591,7 @@
       b.setAttribute('aria-label', t('piece.aria', { piece: pieceName(piece), n: piece.size }));
       var wi = pieceWordInfo(game.state, pi, '');
       b.innerHTML = (set.dims === 3 ? View3D.pieceSVG(piece.orients[piece.display], null, null, set.kind) : pieceSVG(piece.orients[piece.display], set.maxBox, wi)) +
-        (wi ? '<span class="pw-badge' + (wi.noun ? ' pw-noun' : '') + '">' + escapeHtml(wi.text) + '</span>' : '');
+        (wi ? '<span class="pw-badge">' + wordBadge(wi) + '</span>' : '');
       b.addEventListener('click', function () { selectPiece(pi); });
       tray.appendChild(b);
     });
@@ -2747,15 +2751,10 @@
     } else {
       title = winnersText(st);
     }
-    // 成句：标题直接写那句话
-    if (st.winners && st.winners.length) {
-      title = st.winners.map(function (p) { return t('end.sentence', { w: wordText(Engine.WORD.NOUN, st.players[p].color) }); }).join(' · ') +
-        (mine.length === 1 && (isOnlineGame() || humanCount() === 1) ? ' ' + (mine[0].rank === 1 ? t('end.youWin') : t('end.yourRank', { n: mine[0].rank })) : '');
-    }
     $('end-title').textContent = title;
     $('end-note').textContent = t(st.wordKind ? 'end.noteWords' : st.players[0].noBonus ? 'end.noteNoBonus' : 'end.noteBonus');
     $('end-rows').innerHTML = rows.map(function (r, k) {
-      var tag = r.sentence ? 'end.tagSentence' : r.monoLast ? 'end.tagMono' : r.allPlaced ? 'end.tagAll' : r.player.resigned ? 'end.tagStopped' : '';
+      var tag = r.monoLast ? 'end.tagMono' : r.allPlaced ? 'end.tagAll' : r.player.resigned ? 'end.tagStopped' : '';
       return '<tr style="--i:' + k + '">' +
         '<td><span class="rank' + (r.rank === 1 ? ' first' : '') + '">' + r.rank + '</span></td>' +
         '<td><span class="who" style="--c:' + colorVar(r.player) + '"><i></i><span>' + escapeHtml(nameOf(r.player)) +

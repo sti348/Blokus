@@ -484,25 +484,31 @@ export function createTableView(host, api) {
     return tex;
   }
   const labelGeo = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
-  const WORD_NAMES = { 2: 'IS', 3: 'WIN', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE' };
+  const WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE' };
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
+  // 成句：棋子上每个印字的格子贴一张字（换朝向时字的排法也会变，所以整组重贴）
   function applyLabel(pc, orient) {
     const st = api.state();
-    const w = st && st.wordKind && Engine.WORD_PIECES[pc.piece];
-    if (!w) { if (pc.label) pc.label.visible = false; return; }
-    if (!pc.label) {
-      const text = wordText(w.word, st.players[pc.player].color);
-      pc.label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(text), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
-      pc.label.userData.sharedGeo = true;
-      pc.label.raycast = () => {};
-      pc.label.renderOrder = 2;
-      pc.mesh.add(pc.label);
-    }
-    const cell = Geom.orientShape(st.set, pc.piece, orient)[Engine.wordIndex(st.set, pc.piece, orient)];
-    pc.label.position.set(cell.c[0], V.board.pieceH / 2 + 0.006, cell.c[2]);
-    pc.label.visible = true;
+    const o = st && st.wordKind && st.set.pieces[pc.piece].orients[orient];
+    const key = o && o.words ? orient : -1;
+    if (pc.labelKey === key) return;
+    pc.labelKey = key;
+    (pc.labels || []).forEach((m) => { pc.mesh.remove(m); m.material.dispose(); });
+    pc.labels = [];
+    if (key < 0) return;
+    const shape = Geom.orientShape(st.set, pc.piece, orient);
+    o.words.forEach((w, k) => {
+      if (!w) return;
+      const m = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(wordText(w, st.players[pc.player].color)), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      m.userData.sharedGeo = true;
+      m.raycast = () => {};
+      m.renderOrder = 2;
+      m.position.set(shape[k].c[0], V.board.pieceH / 2 + 0.006, shape[k].c[2]);
+      pc.mesh.add(m);
+      pc.labels.push(m);
+    });
   }
 
   function applyGeo(pc, orient) {

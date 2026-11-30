@@ -1521,7 +1521,8 @@ dialog.tour[open] { animation: fade-in .25s ease-out; }
 .pcard-tags i { font-style: normal; font-weight: 700; font-size: 10.5px; letter-spacing: .03em; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--ink); }
 /* 成句：托盘里印字棋子的标签、落子前的成句提示 */
 .piece-btn { position: relative; }
-.pw-badge { position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%); font: 700 9.5px/1 Rubik, system-ui, sans-serif; letter-spacing: .03em; padding: 2px 5px; border-radius: 999px; background: var(--c); color: #fff; white-space: nowrap; pointer-events: none; box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+.pw-badge { position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%); max-width: calc(100% - 4px); width: max-content; text-align: center; font: 700 8.5px/1.15 Rubik, system-ui, sans-serif; letter-spacing: .02em; padding: 2px 5px; border-radius: 8px; background: var(--c); color: #fff; pointer-events: none; box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+.pw-badge b { font-weight: 700; white-space: nowrap; }
 .word-hint { margin: 8px 0 0; padding: 7px 10px; border-radius: var(--r-sm, 8px); background: color-mix(in srgb, var(--c) 14%, var(--surface)); border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); font-weight: 600; font-size: 13px; color: var(--ink); }
 .tu-tip.word-tip { color: #fff; font-weight: 600; }
 

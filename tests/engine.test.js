@@ -453,87 +453,110 @@ test('宝石阵：只数剩下的格子，没有奖励分', () => {
   assert.equal(Engine.scoreOf(classic), 20);
 });
 
-/* ================= 成句（颜色 IS WIN） ================= */
+/* ================= 成句（棋子上印着字） ================= */
 
 function wordsGame() {
   return Engine.createGame(Engine.buildConfig('words', [0, 1, 2, 3].map((i) => ({ seat: i }))));
 }
-// 直接在棋盘上摆一块棋子（测试用：跳过合法性检查）
-function putIS(st, x, y) {
+const WK = Engine.WORD;
+// 测试用：直接摆字 / 中立 IS / 棋子（跳过合法性检查）
+function putWord(st, x, y, word, p) {
   const i = y * st.topo.cols + x;
-  st.board[i] = Engine.BLOCKED; st.wordKind[i] = Engine.WORD.IS; st.wordOwner[i] = -1;
+  st.board[i] = p < 0 ? Engine.BLOCKED : p; st.wordKind[i] = word; st.wordOwner[i] = p;
 }
-function putPiece(st, p, piece, orient, x, y) {
-  for (const i of Engine.placementIndices(st, piece, orient, x, y)) st.board[i] = p;
-  const wc = Engine.wordCellOf(st, piece, orient, x, y);
-  if (wc >= 0) { st.wordKind[wc] = Engine.WORD_PIECES[piece].word; st.wordOwner[wc] = p; }
-  st.players[p].remaining[piece] = false;
-  st.players[p].placed++;
+function putIS(st, x, y) { putWord(st, x, y, WK.IS, -1); }
+function pieceIndex(st, id) { return st.set.pieces.findIndex((pc) => pc.id === id); }
+// 找到这块棋子的某个朝向：格子（flat）和字都对得上
+function orientOf(st, id, flat, words) {
+  const pc = st.set.pieces[pieceIndex(st, id)];
+  return pc.orients.findIndex((o) => o.flat.join() === flat && o.words.join() === words.join());
 }
 
-test('成句：单格印颜色、二连的第一格印 IS、三连的中间印 WIN，转向后跟着走', () => {
+test('成句：每块棋子都印着字，有的每格都有、有的只有一两格；字跟着格子转；同一块棋子不自带整句', () => {
   const st = wordsGame();
-  const cols = st.topo.cols;
-  assert.equal(Engine.pieceWord(st, 0).word, Engine.WORD.NOUN);
-  assert.equal(Engine.wordCellOf(st, 1, 0, 3, 4), 4 * cols + 3);       // 二连也印颜色：横放在左边一格
-  assert.equal(Engine.wordCellOf(st, 1, 1, 3, 4), 4 * cols + 3);       // 竖放：上面一格
-  assert.equal(Engine.pieceWord(st, 1).word, Engine.WORD.NOUN);
-  assert.equal(Engine.wordCellOf(st, 2, 0, 3, 4), 4 * cols + 4);       // 横放：中间
-  assert.equal(Engine.wordCellOf(st, 2, 1, 3, 4), 5 * cols + 3);       // 竖放：中间
-  assert.equal(Engine.wordCellOf(st, 4, 0, 3, 4), -1);                 // 四连直条不印字
-  // 新词：小角的拐角、L 四的拐弯、T 四的中心、田字的左上
-  assert.equal(Engine.pieceWord(st, 3).word, Engine.WORD.NOT);
-  assert.equal(Engine.wordCellOf(st, 3, 0, 3, 4), 5 * cols + 3);       // [0,0][0,1][1,1] 的拐角 (0,1)
-  assert.equal(Engine.wordCellOf(st, 5, 0, 3, 4), 6 * cols + 3);       // [0,0][0,1][0,2][1,2] 的拐弯 (0,2)
-  assert.equal(Engine.wordCellOf(st, 6, 0, 3, 4), 4 * cols + 4);       // [0,0][1,0][2,0][1,1] 的中心 (1,0)
-  assert.equal(Engine.pieceWord(st, 8).word, Engine.WORD.MORE);
-  assert.equal(Engine.pieceWord(st, 6).word, Engine.WORD.FREE);
-  assert.equal(Engine.pieceWord(st, 5).word, Engine.WORD.STOP);
-  // 其他模式没有字
-  const classic = Engine.createGame(Engine.buildConfig('classic', [0, 1, 2, 3].map((i) => ({ seat: i }))));
-  assert.equal(Engine.pieceWord(classic, 0), null);
+  let full = 0, few = 0;
+  for (const pc of st.set.pieces) {
+    const n = pc.orients[0].words.filter(Boolean).length;
+    assert.ok(n >= 1, pc.id + ' 至少一个字');
+    if (n === pc.size) full++;
+    if (n <= 2) few++;
+    // 每个朝向的字数和种类都一样（只是换了位置）
+    for (const o of pc.orients) assert.deepEqual(o.words.filter(Boolean).sort(), pc.orients[0].words.filter(Boolean).sort());
+  }
+  assert.ok(full >= 2 && few >= 10, `全字 ${full} 块，一两个字 ${few} 块`);
+  // 二连「颜色 IS」：横放有「颜色 IS」和「IS 颜色」两种朝向，竖放也是
+  const i2 = st.set.pieces[pieceIndex(st, 'I2')];
+  assert.equal(i2.orients.length, 4);
+  const o = orientOf(st, 'I2', '0,0,1,0', [WK.IS, WK.NOUN]);
+  assert.ok(o >= 0);
+  assert.deepEqual(Engine.wordCellsOf(st, pieceIndex(st, 'I2'), o, 3, 4), [{ cell: 4 * 20 + 3, word: WK.IS }, { cell: 4 * 20 + 4, word: WK.NOUN }]);
+  // 不自带整句：引擎载入时已检查，这里再查一遍所有朝向
+  for (const pc of st.set.pieces) for (const or of pc.orients) {
+    const at = new Map(or.cells.map((c, k) => [c.join(), or.words[k]]));
+    or.cells.forEach((c, k) => {
+      if (or.words[k] !== WK.NOUN) return;
+      for (const [dx, dy] of Engine.READ_DIRS) {
+        const b = at.get([c[0] + dx, c[1] + dy].join()), e = at.get([c[0] + 2 * dx, c[1] + 2 * dy].join());
+        assert.ok(!(b === WK.IS && [WK.STOP, WK.MORE, WK.FREE, WK.NOT].includes(e)), pc.id);
+      }
+    });
+  }
 });
 
-test('成句：借对手的 IS 连成「RED IS WIN」，红方立刻获胜、对局结束', () => {
+test('成句：上下左右四个方向都读，顺序必须是 颜色 IS 效果；断开不算；没有 WIN', () => {
+  assert.equal(Engine.WORD.WIN, undefined);
+  for (const [dx, dy] of Engine.READ_DIRS) {
+    const st = wordsGame();
+    const x = 9, y = 9;
+    putWord(st, x, y, WK.NOUN, 2); putIS(st, x + dx, y + dy); putWord(st, x + 2 * dx, y + 2 * dy, WK.MORE, 1);
+    const said = Engine.sentencesWith(st, (y + 2 * dy) * 20 + x + 2 * dx);
+    assert.equal(said.length, 1);
+    assert.ok(said[0].target === 2 && said[0].prop === WK.MORE && !said[0].not);
+  }
   const st = wordsGame();
-  const RED = 2, BLUE = 0;
-  putPiece(st, RED, 0, 0, 5, 5);           // RED 在 (5,5)
-  putIS(st, 6, 5);
-  st.board[3 * st.topo.cols + 8] = RED;     // 红方的一格，给三连提供角接点 (8,3)
-  st.current = RED;
-  assert.deepEqual(Engine.sentenceWinners(st), []);
-  // 红方把 WIN（三连竖放，中间在 (7,5)）放进去
-  assert.equal(Engine.applyAction(st, { type: 'place', piece: 2, orient: 1, x: 7, y: 4 }), null);
-  assert.deepEqual(st.winners, [RED]);
-  assert.ok(st.over);
-  const rows = Engine.standings(st);
-  assert.equal(rows[0].player.index, RED);
-  assert.equal(rows[0].rank, 1);
-  assert.ok(rows.slice(1).every((r) => r.rank > 1));
-  assert.equal(Engine.applyAction(st, { type: 'place', piece: 3, orient: 0, x: 0, y: 0 }), 'over');
+  putWord(st, 2, 2, WK.MORE, 1); putIS(st, 3, 2); putWord(st, 4, 2, WK.NOUN, 2);   // MORE IS RED：反过来就是 RED IS MORE（从右往左读）
+  assert.equal(Engine.sentencesWith(st, 4 * 1 + 2 * 20).length, 1);
+  putWord(st, 2, 6, WK.NOUN, 2); putWord(st, 4, 6, WK.IS, 1); putWord(st, 5, 6, WK.STOP, 1);   // 颜色和 IS 之间断开
+  assert.equal(Engine.sentencesWith(st, 5 + 6 * 20).length, 0);
+  putWord(st, 2, 10, WK.IS, 1); putWord(st, 3, 10, WK.NOUN, 2); putWord(st, 4, 10, WK.STOP, 3);  // IS 颜色 STOP：顺序不对
+  assert.equal(Engine.sentencesWith(st, 4 + 10 * 20).length, 0);
 });
 
-test('成句：句子里是哪个颜色就是哪方赢；上下左右四个方向都读，但顺序必须是 颜色 IS 效果；断开不算', () => {
-  const st = wordsGame();
-  const cols = st.topo.cols, K = Engine.WORD;
-  const set = (x, y, w, p) => { st.wordKind[y * cols + x] = w; st.wordOwner[y * cols + x] = p; };
-  // 从右往左读：WIN IS BLUE 的排列 = BLUE IS WIN
-  set(2, 2, K.WIN, 1); set(3, 2, K.IS, 2); set(4, 2, K.NOUN, 0);
-  assert.deepEqual(Engine.sentenceWinners(st), [0]);
-  set(2, 2, 0, -1); set(3, 2, 0, -1); set(4, 2, 0, -1);
-  // 顺序不对（IS 不在中间）不算
-  set(2, 2, K.IS, 1); set(3, 2, K.NOUN, 0); set(4, 2, K.WIN, 2);
-  assert.deepEqual(Engine.sentenceWinners(st), []);
-  set(2, 2, 0, -1); set(3, 2, 0, -1); set(4, 2, 0, -1);
-  // 中间空一格不算
-  set(10, 10, K.NOUN, 3); set(11, 10, K.IS, 0); set(13, 10, K.WIN, 3);
-  assert.deepEqual(Engine.sentenceWinners(st), []);
-  // 竖着：GREEN / IS / WIN，WIN 是黄方的、IS 是蓝方的 → 绿方赢
-  set(15, 3, K.NOUN, 3); set(15, 4, K.IS, 0); set(15, 5, K.WIN, 1);
-  assert.deepEqual(Engine.sentenceWinners(st), [3]);
+test('成句：「颜色 IS」二连对准场上的 MORE，一步给自己成句、马上再走；「IS STOP」四连对准对手颜色，一步让他停一回合', () => {
+  const BLUE = 0, YELLOW = 1, RED = 2, GREEN = 3, at = (x, y) => y * 20 + x;
+  // 黄方的 MORE 在 (7,2)；蓝方二连「BLUE IS」放在 (5,2)(6,2)
+  let st = wordsGame();
+  putWord(st, 7, 2, WK.MORE, YELLOW);
+  st.board[at(4, 1)] = BLUE; st.players[BLUE].placed = 1;
+  st.current = BLUE;
+  const i2 = pieceIndex(st, 'I2'), o2 = orientOf(st, 'I2', '0,0,1,0', [WK.NOUN, WK.IS]);
+  assert.equal(Engine.applyAction(st, { type: 'place', piece: i2, orient: o2, x: 5, y: 2 }), null);
+  assert.ok(st.events.some((e) => e.type === 'rule' && e.prop === WK.MORE && e.target === BLUE && e.player === BLUE));
+  assert.equal(st.current, BLUE, '蓝方多走一回合');
+  const m2 = Engine.legalMoves(st, BLUE)[0];
+  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m2)), null);
+  assert.equal(st.current, YELLOW, '然后轮回黄方');
+
+  // 红方的颜色在 (5,2)；黄方四连「IS STOP . .」从 (6,2) 往右放
+  st = wordsGame();
+  putWord(st, 5, 2, WK.NOUN, RED);
+  st.board[at(10, 1)] = YELLOW; st.players[YELLOW].placed = 1;
+  st.current = YELLOW;
+  const i4 = pieceIndex(st, 'I4'), o4 = orientOf(st, 'I4', '0,0,1,0,2,0,3,0', [WK.IS, WK.STOP, 0, 0]);
+  assert.ok(o4 >= 0);
+  assert.equal(Engine.applyAction(st, { type: 'place', piece: i4, orient: o4, x: 6, y: 2 }), null);
+  assert.ok(st.events.some((e) => e.type === 'rule' && e.prop === WK.STOP && e.target === RED));
+  assert.equal(st.current, GREEN, '红方被跳过');
+  assert.equal(st.players[RED].free, 1, '红方回来后下一块不用角接');
+  for (let k = 0; k < 3; k++) {
+    const m = Engine.legalMoves(st, st.current)[0];
+    assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null);
+  }
+  assert.equal(st.current, RED);
+  assert.equal(st.events.filter((e) => e.type === 'skip' && e.player === RED).length, 1);
 });
 
-test('成句：随机对局能正常结束，重放结果一致（含成句获胜）', () => {
+test('成句：随机对局能正常结束，只按格子数排名，重放结果一致', () => {
   const cfg = Engine.buildConfig('words', [0, 1, 2, 3].map((i) => ({ seat: i })));
   for (let seed0 = 1; seed0 <= 6; seed0++) {
     const st = Engine.createGame(cfg);
@@ -546,65 +569,23 @@ test('成句：随机对局能正常结束，重放结果一致（含成句获�
     }
     const again = Engine.replay(cfg, st.actions);
     assert.deepEqual([...again.board], [...st.board]);
-    assert.deepEqual(again.winners, st.winners);
+    assert.deepEqual([...again.wordKind], [...st.wordKind]);
+    const rows = Engine.standings(st);
+    for (let k = 1; k < rows.length; k++) assert.ok(rows[k - 1].score >= rows[k].score);
   }
 });
 
-test('成句电脑：能连成自己的句子就下；对手差一个字时去占那一格；不替对手成句', () => {
-  const RED = 2, BLUE = 0, YELLOW = 1;
-  const cols = 20, at = (x, y) => y * cols + x;
-  for (const level of ['easy', 'normal', 'hard', 'expert']) {
-    // 1. 红方：RED(5,5) + 蓝方 IS(6,5)，红方有角接点 (8,3)，WIN 竖放中间落在 (7,5) 就赢
-    const st = wordsGame();
-    putPiece(st, RED, 0, 0, 5, 5);
-    putIS(st, 6, 5);
-    st.board[at(8, 3)] = RED;
-    st.current = RED;
-    const m = AI.chooseMove(st, level, { rng: () => 0.3 });
-    assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null, level);
-    assert.deepEqual(st.winners, [RED], level + ' 应当直接成句');
-  }
+test('成句电脑：能用「颜色 IS」给自己成句时就下', () => {
+  const BLUE = 0, at = (x, y) => y * 20 + x;
   for (const level of ['normal', 'hard', 'expert']) {
-    // 2. 轮到蓝方：红方 RED(5,5) + 黄方 IS(6,5)，红方手里有 WIN，(7,5) 空着 → 蓝方要占住 (7,5)
     const st = wordsGame();
-    putPiece(st, RED, 0, 0, 5, 5);
-    putIS(st, 6, 5);
-    st.board[at(8, 4)] = BLUE;              // 蓝方在旁边有棋子，够得着 (7,5)
-    st.players[BLUE].placed = 3;
+    putWord(st, 7, 2, WK.MORE, 1);
+    st.board[at(4, 1)] = BLUE; st.players[BLUE].placed = 1;
     st.current = BLUE;
-    assert.deepEqual(AI._gapCells(st, RED), [at(7, 5)]);
     const m = AI.chooseMove(st, level, { rng: () => 0.3 });
-    const cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y);
-    assert.ok(cells.includes(at(7, 5)), level + ' 应当堵住 (7,5)');
-  }
-  for (const level of ['easy', 'normal', 'hard', 'expert']) {
-    // 3. 轮到黄方：BLUE(5,5) + 红方 IS(6,5)；黄方把自己的 WIN 放到 (7,5) 会让蓝方赢 → 不能这样下
-    const st = wordsGame();
-    putPiece(st, BLUE, 0, 0, 5, 5);
-    putIS(st, 6, 5);
-    st.board[at(8, 3)] = YELLOW;
-    st.players[YELLOW].placed = 3;
-    st.players[YELLOW].remaining.forEach((_, i) => { if (i !== 2 && i !== 4) st.players[YELLOW].remaining[i] = false; });
-    st.current = YELLOW;
-    for (let k = 0; k < 5; k++) {
-      const m = AI.chooseMove(st, level, { rng: () => k / 5 });
-      if (!m) break;
-      const cell = Engine.wordCellOf(st, m.piece, m.orient, m.x, m.y);
-      assert.ok(cell !== at(7, 5), level + ' 不能替蓝方成句');
-    }
-  }
-  {
-    // 4. 同样的局面，但黄方剩下的每一步都会让蓝方赢：普通及以上宁可停手，简单难度照下
-    const st = wordsGame();
-    putPiece(st, BLUE, 0, 0, 5, 5);
-    putIS(st, 6, 5);
-    st.board[at(8, 3)] = YELLOW;
-    st.players[YELLOW].placed = 3;
-    st.current = YELLOW;
-    const losing = Engine.legalMoves(st, YELLOW).filter((m) => m.piece === 2 && Engine.wordCellOf(st, m.piece, m.orient, m.x, m.y) === at(7, 5));
-    assert.ok(losing.length > 0);
-    for (const level of ['normal', 'hard', 'expert']) assert.deepEqual(AI._wordPlan(st, YELLOW, losing, level, () => 0.3), { resign: true }, level);
-    assert.ok(!AI._wordPlan(st, YELLOW, losing, 'easy', () => 0.3).resign);
+    const ev0 = st.events.length;
+    assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null);
+    assert.ok(st.events.slice(ev0).some((e) => e.type === 'rule' && e.target === BLUE && e.prop === WK.MORE), level + ' 应当给自己成句');
   }
 });
 
@@ -623,47 +604,9 @@ test('成句电脑：整局对弈能下完', () => {
   assert.ok(st.over);
 });
 
-
-test('成句：STOP 跳过目标的下一个回合；MORE 马上多走一回合，然后轮回原来的下一位', () => {
-  const BLUE = 0, YELLOW = 1, RED = 2, GREEN = 3, K = Engine.WORD;
-  const cols = 20, at = (x, y) => y * cols + x;
-  // RED(5,5) + 蓝方 IS(6,5 竖放)；黄方把 STOP（L 四，拐弯在 (7,5)）放上去 → RED IS STOP
-  let st = wordsGame();
-  putPiece(st, RED, 0, 0, 5, 5);
-  putIS(st, 6, 5);
-  st.board[at(10, 4)] = YELLOW; st.players[YELLOW].placed = 2;
-  st.current = YELLOW;
-  const lOrient = st.set.pieces[5].orients.findIndex((o) => o.flat.join() === '0,0,1,0,2,0,0,1');
-  assert.equal(Engine.wordCellOf(st, 5, lOrient, 7, 5), at(7, 5));
-  assert.equal(Engine.applyAction(st, { type: 'place', piece: 5, orient: lOrient, x: 7, y: 5 }), null);
-  assert.ok(st.events.some((e) => e.type === 'rule' && e.prop === K.STOP && e.target === RED));
-  assert.equal(st.current, GREEN, '红方被跳过');
-  assert.equal(st.players[RED].skip, 0);
-  // 绿、蓝、黄各走一步后，又轮到红方（只跳过一回合）
-  for (let k = 0; k < 3; k++) {
-    const m = Engine.legalMoves(st, st.current).find((mv) => !Engine.WORD_PIECES[mv.piece]);
-    assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null);
-  }
-  assert.equal(st.current, RED);
-  assert.equal(st.events.filter((e) => e.type === 'skip' && e.player === RED).length, 1);
-
-  // BLUE(5,5) + 中立 IS(6,5)；蓝方把 MORE（田字，左上 (7,5)）放上去 → 蓝方马上再走一步
-  st = wordsGame();
-  putPiece(st, BLUE, 0, 0, 5, 5);
-  putIS(st, 6, 5);
-  st.board[at(9, 4)] = BLUE;
-  st.current = BLUE;
-  assert.equal(Engine.applyAction(st, { type: 'place', piece: 8, orient: 0, x: 7, y: 5 }), null);
-  assert.equal(st.current, BLUE, '蓝方多走一回合');
-  const m2 = Engine.legalMoves(st, BLUE).find((mv) => !Engine.WORD_PIECES[mv.piece]);
-  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m2)), null);
-  assert.equal(st.current, YELLOW, '然后轮回黄方');
-});
-
-test('成句：FREE 让下一块不用角接（只一次，卡住的人也能再下）；NOT 护盾；句子只触发一次', () => {
+test('成句：FREE 让下一块不用角接（只一次，卡住的人也能再下）；NOT 护盾两轮；STOP 之后送一次 FREE', () => {
   const BLUE = 0, RED = 2, K = Engine.WORD;
   const st = wordsGame();
-  // FREE：蓝方下一块可以落在离自己很远的地方
   st.players[BLUE].done = true;
   Engine._fireSentences(st, RED, [{ target: BLUE, prop: K.FREE, not: false, cells: [] }]);
   assert.equal(st.players[BLUE].free, 1);
@@ -671,38 +614,27 @@ test('成句：FREE 让下一块不用角接（只一次，卡住的人也能再
   st.current = BLUE;
   const far = Engine.legalMoves(st, BLUE).find((m) => Engine.placementIndices(st, m.piece, m.orient, m.x, m.y).includes(10 * 20 + 10));
   assert.ok(far, '能下到棋盘中央');
-  assert.equal(Engine.checkPlacement(st, BLUE, far.piece, far.orient, far.x, far.y), null);
   assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, far)), null);
   assert.equal(st.players[BLUE].free, 0, '用掉了');
-  // NOT STOP：护盾挡住之后的 STOP，也清掉正在跳过的回合
   st.players[RED].skip = 2;
   Engine._fireSentences(st, BLUE, [{ target: RED, prop: K.STOP, not: true, cells: [] }]);
   assert.equal(st.players[RED].skip, 0);
   Engine._fireSentences(st, BLUE, [{ target: RED, prop: K.STOP, not: false, cells: [] }]);
   assert.equal(st.players[RED].skip, 0);
   assert.ok(st.events.some((e) => e.type === 'rule' && e.shielded));
-  // 护盾只管两轮：四个人各走两步之后，STOP 又能打中
   assert.ok(Engine.isImmune(st, RED, K.STOP));
   for (let i = 0; i < 8; i++) st.actions.push({ type: 'pass' });
   assert.ok(!Engine.isImmune(st, RED, K.STOP));
   Engine._fireSentences(st, BLUE, [{ target: RED, prop: K.STOP, not: false, cells: [] }]);
   assert.equal(st.players[RED].skip, 1);
-  assert.equal(st.players[RED].free, 1, '被 STOP 的人回来后下一块不用角接');
-  // NOT WIN：有护盾的颜色连成 WIN 也不算赢
+  assert.equal(st.players[RED].free, 1);
+  // 「颜色 IS NOT」读成护盾
   const st2 = wordsGame();
-  const cols = 20, set = (x, y, w, p) => { st2.wordKind[y * cols + x] = w; st2.wordOwner[y * cols + x] = p; };
-  set(3, 3, K.NOUN, RED); set(4, 3, K.IS, BLUE); set(5, 3, K.WIN, BLUE);
-  assert.deepEqual(Engine.sentenceWinners(st2), [RED]);
-  st2.players[RED].immune[K.WIN] = true;
-  assert.deepEqual(Engine.sentenceWinners(st2), []);
-  // 「颜色 IS NOT」：对 STOP 的护盾；只经过新放的字才读
-  set(10, 2, K.NOUN, BLUE); set(10, 3, K.IS, -1); set(10, 4, K.NOT, 3);
-  const said = Engine.sentencesWith(st2, 10 + 4 * cols);
+  putWord(st2, 10, 2, K.NOUN, BLUE); putIS(st2, 10, 3); putWord(st2, 10, 4, K.NOT, 3);
+  const said = Engine.sentencesWith(st2, 10 + 4 * 20);
   assert.equal(said.length, 1);
   assert.ok(said[0].not && said[0].prop === K.STOP && said[0].target === BLUE);
-  assert.equal(Engine.sentencesWith(st2, 15 * cols + 15).length, 0);
 });
-
 
 test('成句：开局 8 个中立 IS 绕中心转 90° 对称，谁都不能压上去，横竖都能用来成句', () => {
   const st = wordsGame();
@@ -720,9 +652,9 @@ test('成句：开局 8 个中立 IS 绕中心转 90° 对称，谁都不能压�
   }
   for (const c of cells) { assert.equal(st.wordKind[c], K.IS); assert.equal(st.wordOwner[c], -1); assert.notEqual(st.board[c], Engine.EMPTY); }
   for (const m of Engine.legalMoves(st, 0)) for (const i of Engine.placementIndices(st, m.piece, m.orient, m.x, m.y)) assert.ok(!cells.includes(i));
-  // 自己的颜色 + 中立 IS + 自己的 WIN：自己就能成句
+  // 颜色 + 中立 IS + 效果：成句
   const [x, y] = Engine.NEUTRAL_IS[0];
   st.wordKind[y * cols + x - 1] = K.NOUN; st.wordOwner[y * cols + x - 1] = 2;
-  st.wordKind[y * cols + x + 1] = K.WIN; st.wordOwner[y * cols + x + 1] = 2;
-  assert.deepEqual(Engine.sentenceWinners(st), [2]);
+  st.wordKind[y * cols + x + 1] = K.FREE; st.wordOwner[y * cols + x + 1] = 1;
+  assert.equal(Engine.sentencesWith(st, y * cols + x + 1).length, 1);
 });

@@ -85,8 +85,8 @@
       bonus: false,
       seats: SIX
     },
-    // 成句：标准棋盘，每人有三块印着字的棋子（自己的颜色、IS、WIN）。
-    // 任何人的字在一行里从左往右、或一列里从上往下连成「颜色 IS WIN」，这个颜色立刻获胜
+    // 成句：标准棋盘，每块棋子都印着一个字；字借棋盘上中立的 IS 连成「颜色 IS 效果」就生效一次。
+    // 没有靠句子直接获胜的字，胜负仍按剩下的格子数
     words: {
       name: '成句',
       shape: 'square',
@@ -103,21 +103,43 @@
 
   /* ================= 成句：印着字的棋子 ================= */
 
-  // 字：颜色（名词）、IS、NOT，以及效果 WIN / STOP / MORE / FREE。
-  // 玩家手里没有 IS（自己的 IS 不能边贴自己的颜色，只会送给对手）：IS 只有棋盘中央那 8 个中立的
-  var NOUN = 1, IS = 2, WIN = 3, NOT = 4, STOP = 5, MORE = 6, FREE = 7;
-  var EFFECTS = [WIN, STOP, MORE, FREE];
-  // 印字的棋子。cell 是印字那一格的找法（按格子形状找，转向、翻面后还是同一格）：
-  //   first：第一格；middle：两个邻格在一条直线上的那格；corner：两个邻格拐了弯的那格；center：有三个邻格的那格
-  var WORD_PIECES = {
-    0: { word: NOUN, cell: 'first' },     // 单格：自己的颜色
-    1: { word: NOUN, cell: 'first' },     // 二连：也印自己的颜色（横放在左格、竖放在上格）；IS 只在棋盘中央
-    2: { word: WIN, cell: 'middle' },     // 三连：中间
-    3: { word: NOT, cell: 'corner' },     // 小角：拐角
-    5: { word: STOP, cell: 'corner' },    // L 四：拐弯处（8 种朝向，最好塞进对手句子的空位）
-    6: { word: FREE, cell: 'center' },    // T 四：中心
-    8: { word: MORE, cell: 'first' }      // 方块（田字）：只有一种朝向，左上格（最强的增益放在形状最死的棋子上）
+  // 字：颜色（名词）、IS、NOT，以及效果 STOP / MORE / FREE（没有 WIN：句子只改变节奏，胜负仍按格子数）。
+  // 玩家手里没有 IS（自己的 IS 不能边贴自己的颜色，只会送给对手）：IS 只有棋盘上那 8 个中立的
+  var NOUN = 1, IS = 2, NOT = 4, STOP = 5, MORE = 6, FREE = 7;
+  var EFFECTS = [STOP, MORE, FREE];
+  // 每块棋子每一格印的字，和 js/pieces.js 里 cells 的顺序对应：
+  //   N 自己的颜色  I IS  S STOP  M MORE  F FREE  T NOT  . 不印字
+  // 有的棋子每格都有字，有的只有一两格。同一块棋子里不能自带一句完整的话（见 checkLayout）。
+  // 「颜色 IS」连在一起的棋子：把 IS 那头对准场上任何人的效果字，一步就给自己成句；
+  // 「IS STOP」连在一起的棋子：把 IS 那头对准对手的颜色，一步就让他停一回合
+  var WORD_LETTERS = { N: NOUN, I: IS, S: STOP, M: MORE, F: FREE, T: NOT, '.': 0 };
+  var WORD_LAYOUT = {
+    I1: 'N', I2: 'NI', I3: 'MTF', V3: '.N.', I4: 'IS..', L4: '.S..', T4: '.F..', S4: 'N..I', O4: 'M...',
+    F5: 'MSFTF', I5: 'F...F', L5: 'IS...', N5: 'N....', P5: '....N', T5: '....F', U5: 'NN...', V5: 'T...T',
+    W5: '..N..', X5: 'M....', Y5: '.I..N', Z5: '..S..'
   };
+  if (typeof process !== 'undefined' && process.env && process.env.WORDS) WORD_LAYOUT = JSON.parse(process.env.WORDS);
+  var WORD_ARRAYS = {};
+  Object.keys(WORD_LAYOUT).forEach(function (id) { WORD_ARRAYS[id] = WORD_LAYOUT[id].split('').map(function (ch) { return WORD_LETTERS[ch]; }); });
+  var WORD_SET = Pieces.wordSet(WORD_ARRAYS);
+  // 每块棋子印了哪些字（按棋子下标）
+  var PIECE_WORDS = WORD_SET.pieces.map(function (pc) { return (WORD_ARRAYS[pc.id] || []).filter(Boolean); });
+  // 同一块棋子里不能自带「颜色 IS 效果 / NOT」，否则一放下就自己成句
+  (function checkLayout() {
+    WORD_SET.pieces.forEach(function (pc) {
+      pc.orients.forEach(function (o) {
+        var at = {};
+        o.cells.forEach(function (c, k) { at[c[0] + ',' + c[1]] = o.words[k]; });
+        o.cells.forEach(function (c, k) {
+          if (o.words[k] !== NOUN) return;
+          [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
+            var b = at[(c[0] + d[0]) + ',' + (c[1] + d[1])], e = at[(c[0] + 2 * d[0]) + ',' + (c[1] + 2 * d[1])];
+            if (b === IS && (EFFECTS.indexOf(e) >= 0 || e === NOT)) throw new Error('piece ' + pc.id + ' carries a whole sentence');
+          });
+        });
+      });
+    });
+  })();
   // 玩家 t 现在是否对效果 prop 免疫（immune 里存护盾到第几步为止）
   function isImmune(state, t, prop) {
     var pl = state.players[t], v = pl && pl.immune && pl.immune[prop];
@@ -133,42 +155,33 @@
   // （试玩：IS 都在中间时，自己要走两步才成句，三个对手一步就能堵上，加成句一次都没凑成过）
   var NEUTRAL_IS = [[7, 9], [10, 7], [12, 10], [9, 12], [5, 5], [14, 5], [14, 14], [5, 14]];
 
-  // 这块棋子的这个朝向，印字的是第几格（orient.flat 里的顺序）
-  function wordIndex(set, pieceIndex, orient) {
-    var w = WORD_PIECES[pieceIndex];
-    var o = set.pieces[pieceIndex].orients[orient];
-    if (!w) return -1;
-    if (o._wordIdx != null) return o._wordIdx;
-    var f = o.flat, n = f.length / 2, idx = 0;
-    if (w.cell !== 'first') {
-      for (var k = 0; k < n; k++) {
-        var nb = [];
-        for (var j = 0; j < n; j++) {
-          if (Math.abs(f[2 * k] - f[2 * j]) + Math.abs(f[2 * k + 1] - f[2 * j + 1]) === 1) nb.push(j);
-        }
-        if (w.cell === 'center' && nb.length === 3) { idx = k; break; }
-        if ((w.cell === 'middle' || w.cell === 'corner') && nb.length === 2) {
-          var a = nb[0], b = nb[1];
-          var straight = f[2 * a] === f[2 * b] || f[2 * a + 1] === f[2 * b + 1];
-          if ((w.cell === 'middle') === straight) { idx = k; break; }
-        }
-      }
+  // 这块棋子印的字（不是成句模式返回空数组）
+  function pieceWords(state, pieceIndex) {
+    return state.wordKind ? PIECE_WORDS[pieceIndex] || [] : [];
+  }
+
+  // 落子后印字的格子：[{ cell, word }]
+  function wordCellsOf(state, pieceIndex, orient, x, y) {
+    if (!state.wordKind) return [];
+    var o = state.set.pieces[pieceIndex].orients[orient], out = [];
+    if (!o.words) return out;
+    for (var k = 0; k < o.words.length; k++) {
+      if (o.words[k]) out.push({ cell: (y + o.flat[k * 2 + 1]) * state.topo.cols + x + o.flat[k * 2], word: o.words[k] });
     }
-    o._wordIdx = idx;
-    return idx;
+    return out;
   }
 
-  // 这块棋子印的字：{ word, cell }；不印字（或不是成句模式）返回 null
-  function pieceWord(state, pieceIndex) {
-    return state.wordKind ? WORD_PIECES[pieceIndex] || null : null;
-  }
-
-  // 落子后印字那一格的下标；不印字返回 -1
-  function wordCellOf(state, pieceIndex, orient, x, y) {
-    if (!pieceWord(state, pieceIndex)) return -1;
-    var k = wordIndex(state.set, pieceIndex, orient);
-    var flat = state.set.pieces[pieceIndex].orients[orient].flat;
-    return (y + flat[k * 2 + 1]) * state.topo.cols + x + flat[k * 2];
+  // 把一步棋上的字写到试算用（或真实）的字表里，返回经过这些新字的句子（同一句只算一次）
+  function sentencesOfMove(state, words, p) {
+    words.forEach(function (w) { state.wordKind[w.cell] = w.word; state.wordOwner[w.cell] = p; });
+    var seen = {}, out = [];
+    words.forEach(function (w) {
+      sentencesWith(state, w.cell).forEach(function (s) {
+        var key = s.cells.join(',');
+        if (!seen[key]) { seen[key] = true; out.push(s); }
+      });
+    });
+    return out;
   }
 
   // 读句子的四个方向：四个座位在棋盘四角，只按从左往右、从上往下读会偏向某些座位，所以四个方向都算
@@ -202,39 +215,11 @@
   }
 
   /**
-   * 现在成立的「颜色 IS WIN」（不算有 NOT WIN 护盾的颜色）：返回获胜玩家的下标。
-   * kind / owner 可以传入试算用的数组；cellsOut 收集成句的格子
-   */
-  function sentenceWinners(state, kind, owner, cellsOut) {
-    kind = kind || state.wordKind;
-    owner = owner || state.wordOwner;
-    var cols = state.topo.cols, rows = state.topo.rows;
-    var found = {};
-    for (var i = 0; i < kind.length; i++) {
-      if (kind[i] !== NOUN) continue;
-      var t = owner[i], pl = state.players[t];
-      if (isImmune(state, t, WIN)) continue;
-      var x = i % cols, y = (i - x) / cols;
-      READ_DIRS.forEach(function (d) {
-        var x2 = x + 2 * d[0], y2 = y + 2 * d[1];
-        if (x2 < 0 || y2 < 0 || x2 >= cols || y2 >= rows) return;
-        var b = i + d[0] + d[1] * cols, c = i + 2 * (d[0] + d[1] * cols);
-        if (kind[b] === IS && kind[c] === WIN) {
-          found[t] = true;
-          if (cellsOut) cellsOut.push(i, b, c);
-        }
-      });
-    }
-    return Object.keys(found).map(Number).sort(function (a, b) { return a - b; });
-  }
-
-  /**
    * 句子成立的那一刻生效一次（字不会移动，所以经过新放的字的句子一定是新句子）。
-   * 先处理 NOT（护盾），再处理效果。WIN：立刻获胜；STOP：跳过下一个回合、回来后下一块不用角接；
+   * 先处理 NOT（护盾），再处理效果。STOP：跳过下一个回合、回来后下一块不用角接；
    * MORE：马上多走一回合；FREE：下一块棋子不用角接（已经被卡住的玩家因此重新获得机会）
    */
   function fireSentences(state, by, list) {
-    var winners = [], winCells = [];
     list.sort(function (a, b) { return (b.not ? 1 : 0) - (a.not ? 1 : 0); });
     list.forEach(function (s) {
       var pl = state.players[s.target];
@@ -246,10 +231,7 @@
         if (s.prop === FREE) pl.free = 0;
       } else if (isImmune(state, s.target, s.prop) || pl.resigned) {
         ev.shielded = true;
-        } else if (s.prop === WIN) {
-        if (winners.indexOf(s.target) < 0) winners.push(s.target);
-        winCells = winCells.concat(s.cells);
-      } else if (s.prop === STOP) {
+        } else if (s.prop === STOP) {
         pl.skip += STOP_TURNS;
         pl.free = 1;
       } else if (s.prop === MORE) {
@@ -260,13 +242,6 @@
       }
       state.events.push(ev);
     });
-    if (winners.length) {
-      state.winners = winners.sort(function (a, b) { return a - b; });
-      state.winCells = winCells;
-      state.over = true;
-      state.events.push({ type: 'sentence', players: state.winners, by: by, at: state.actions.length });
-      state.events.push({ type: 'over', at: state.actions.length });
-    }
   }
 
   function isMode(m) { return typeof m === 'string' && Object.prototype.hasOwnProperty.call(MODES, m); }
@@ -659,7 +634,7 @@
     return c[0] >= 0 && c[1] >= 0 && c[0] < topo.cols && c[1] < topo.rows && topo.valid[c[1] * topo.cols + c[0]] === 1;
   }
 
-  function setFor(mode) { return SETS[(isMode(mode) ? MODES[mode] : MODES.classic).shape]; }
+  function setFor(mode) { return mode === 'words' ? WORD_SET : SETS[(isMode(mode) ? MODES[mode] : MODES.classic).shape]; }
 
   // 按人数取棋盘大小；没有对应人数时取最接近的更大一档
   function sizeFor(mode, playerCount) {
@@ -1091,16 +1066,10 @@
     state.lastMove = { player: p, piece: action.piece, cells: cells };
     if (state.wordKind) {
       if (player.free > 0) player.free--;        // FREE 用在了这一块上
-      var wc = wordCellOf(state, action.piece, action.orient, action.x, action.y);
-      if (wc >= 0) {
-        state.wordKind[wc] = WORD_PIECES[action.piece].word;
-        state.wordOwner[wc] = p;
-        var said = sentencesWith(state, wc);
-        if (said.length) {
-          state.lastMove.rules = said;
-          fireSentences(state, p, said);
-          if (state.over) return null;
-        }
+      var said = sentencesOfMove(state, wordCellsOf(state, action.piece, action.orient, action.x, action.y), p);
+      if (said.length) {
+        state.lastMove.rules = said;
+        fireSentences(state, p, said);
       }
     }
     advance(state);
@@ -1139,15 +1108,13 @@
         remainingSquares: pl.remainingSquares,
         piecesLeft: pl.remaining.filter(Boolean).length,
         allPlaced: pl.remainingSquares === 0,
-        monoLast: pl.remainingSquares === 0 && !pl.noBonus && pl.lastPiece === Pieces.MONOMINO,
-        sentence: !!(state.winners && state.winners.indexOf(pl.index) >= 0)
+        monoLast: pl.remainingSquares === 0 && !pl.noBonus && pl.lastPiece === Pieces.MONOMINO
       };
     });
-    // 成句：连成「颜色 IS WIN」的一方排第一
-    rows.sort(function (a, b) { return (b.sentence - a.sentence) || b.score - a.score || b.placedSquares - a.placedSquares || a.index - b.index; });
+    rows.sort(function (a, b) { return b.score - a.score || b.placedSquares - a.placedSquares || a.index - b.index; });
     var rank = 0;
     rows.forEach(function (r, i) {
-      if (i === 0 || r.score !== rows[i - 1].score || r.sentence !== rows[i - 1].sentence) rank = i + 1;
+      if (i === 0 || r.score !== rows[i - 1].score) rank = i + 1;
       r.rank = rank;
     });
     return rows;
@@ -1156,17 +1123,17 @@
   return {
     EMPTY: EMPTY,
     BLOCKED: BLOCKED,
-    WORD: { NOUN: NOUN, IS: IS, WIN: WIN, NOT: NOT, STOP: STOP, MORE: MORE, FREE: FREE },
+    WORD: { NOUN: NOUN, IS: IS, NOT: NOT, STOP: STOP, MORE: MORE, FREE: FREE },
     WORD_EFFECTS: EFFECTS,
-    WORD_PIECES: WORD_PIECES,
+    WORD_LAYOUT: WORD_LAYOUT,
+    WORD_SET: WORD_SET,
     STOP_TURNS: STOP_TURNS,
     NEUTRAL_IS: NEUTRAL_IS,
     READ_DIRS: READ_DIRS,
-    pieceWord: pieceWord,
-    wordIndex: wordIndex,
-    wordCellOf: wordCellOf,
+    pieceWords: pieceWords,
+    wordCellsOf: wordCellsOf,
+    sentencesOfMove: sentencesOfMove,
     sentencesWith: sentencesWith, isImmune: isImmune, SHIELD_ROUNDS: SHIELD_ROUNDS,
-    sentenceWinners: sentenceWinners,
     _fireSentences: fireSentences,
     MODES: MODES,
     SETS: SETS,
