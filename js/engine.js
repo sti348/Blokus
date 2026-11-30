@@ -113,12 +113,13 @@
   // 「颜色 IS」连在一起的棋子：把 IS 那头对准场上任何人的效果字，一步就给自己成句；
   // 「IS STOP」连在一起的棋子：把 IS 那头对准对手的颜色，一步就让他停一回合
   var WORD_LETTERS = { N: NOUN, I: IS, S: STOP, M: MORE, F: FREE, T: NOT, '.': 0 };
+  // 自对弈调出来的排布：效果字用过就失效，所以每种效果字的个数大致就是它一局能触发的次数
+  // （MORE 两个：多了会人人连走、先手占便宜；FREE 四个；STOP 十个，三块「IS STOP」组合；NOT 五个）
   var WORD_LAYOUT = {
-    I1: 'N', I2: 'NI', I3: 'MTF', V3: '.N.', I4: 'IS..', L4: '.S..', T4: '.F..', S4: 'N..I', O4: 'M...',
-    F5: 'MSFTF', I5: 'F...F', L5: 'IS...', N5: 'N....', P5: '....N', T5: '....F', U5: 'NN...', V5: 'T...T',
+    I1: 'N', I2: 'NI', I3: 'STF', V3: '.N.', I4: 'IS..', L4: '.S..', T4: '.F..', S4: 'N..I', O4: 'M...',
+    F5: 'FSTTS', I5: 'T...T', L5: 'IS...', N5: 'IS...', P5: '....N', T5: '....F', U5: 'NN...', V5: 'S...S',
     W5: '..N..', X5: 'M....', Y5: '.I..N', Z5: '..S..'
   };
-  if (typeof process !== 'undefined' && process.env && process.env.WORDS) WORD_LAYOUT = JSON.parse(process.env.WORDS);
   var WORD_ARRAYS = {};
   Object.keys(WORD_LAYOUT).forEach(function (id) { WORD_ARRAYS[id] = WORD_LAYOUT[id].split('').map(function (ch) { return WORD_LETTERS[ch]; }); });
   var WORD_SET = Pieces.wordSet(WORD_ARRAYS);
@@ -149,7 +150,8 @@
   // 而放 STOP 几乎没有代价；补上 FREE 后回到两到三成，被围住的人也能跳出去）
   var STOP_TURNS = 1;
   // 效果字（STOP / MORE / FREE / NOT）成过一次句就用掉了；颜色和 IS 可以反复用
-  var SPEND = !(typeof process !== 'undefined' && process.env && process.env.SPEND === '0');
+  // （试玩：不用掉时，场上一个 MORE 四面八方人人都能接，一局多走九回合）
+  var SPEND = true;
   // 护盾「颜色 IS NOT」只管两轮（试玩：整局有效时人人在家门口先上护盾，STOP 再也打不进去）
   var SHIELD_ROUNDS = 2;
   // 开局摆好、不属于任何人的 IS（绕中心转 90° 对称，每个座位面对的局面相同）：

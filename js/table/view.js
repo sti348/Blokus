@@ -467,8 +467,11 @@ export function createTableView(host, api) {
     const c = document.createElement('canvas');
     c.width = c.height = 128;
     const g = c.getContext('2d');
-    let size = Math.min(56, 170 / Math.max(2.2, text.length * 0.62));
+    let size = 56;
     g.font = '800 ' + size + 'px Rubik, system-ui, sans-serif';
+    // 量实际宽度缩到格子里（字贴在 0.9 格宽的面上，左右各留一点边）
+    const mw = g.measureText(text).width;
+    if (mw > 104) { size = Math.floor(size * 104 / mw); g.font = '800 ' + size + 'px Rubik, system-ui, sans-serif'; }
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.lineJoin = 'round';
