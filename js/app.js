@@ -1816,11 +1816,12 @@
     var took = {}, grey = {}, out = [];
     changes.forEach(function (c) {
       if (c.to >= 0) { var key = c.to + '>' + c.from; took[key] = (took[key] || 0) + c.size; }
-      else grey[c.from] = (grey[c.from] || 0) + c.size;
+      else if (c.from >= 0) grey[c.from] = (grey[c.from] || 0) + c.size;
     });
     Object.keys(took).forEach(function (key) {
-      var ab = key.split('>');
-      out.push(t('infect.took', { name: nameOf(st.players[+ab[0]]), victim: nameOf(st.players[+ab[1]]), n: took[key] }));
+      var ab = key.split('>'), who = nameOf(st.players[+ab[0]]);
+      out.push(+ab[1] === Engine.GREY ? t('infect.tookGrey', { name: who, n: took[key] }) :
+        t('infect.took', { name: who, victim: nameOf(st.players[+ab[1]]), n: took[key] }));
     });
     var gs = Object.keys(grey);
     if (gs.length) out.push(t('infect.grey', { names: gs.map(function (q) { return nameOf(st.players[+q]); }).join(t('list.sep')), n: grey[gs[0]] }));

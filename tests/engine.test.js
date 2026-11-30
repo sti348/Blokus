@@ -789,3 +789,24 @@ test('侵占电脑：能吞掉对手的棋子时去吞，不主动一换一', ()
     assert.ok(st.events.some((e) => e.type === 'infect' && e.changes.some((c) => c.to === BLUE)), level + ' 应当吞掉红方三格');
   }
 });
+
+test('侵占：灰色的棋子会被感染——一样大或更大的棋子碰到就收编，并顺着相连的灰块传下去；更小的碰不动', () => {
+  const BLUE = 0, G = Engine.GREY;
+  let st = infectGame();
+  const g5 = infectPut(st, G, [[5, 5], [6, 5], [7, 5], [8, 5], [9, 5]]);
+  const g3 = infectPut(st, G, [[10, 6], [11, 6], [12, 6]]);          // 和 g5 角对角相连
+  const g5b = infectPut(st, G, [[4, 6], [4, 7], [4, 8], [4, 9], [4, 10]]); // 和 g5 角对角相连的五格：一样大，也一起收编
+  let k = infectPut(st, BLUE, [[5, 4], [6, 4], [7, 4], [8, 4], [9, 4]]);
+  const changes = Engine._spread(st, k);
+  assert.equal(st.pieces[g5].owner, BLUE, '一样大的灰块被收编');
+  assert.equal(st.pieces[g3].owner, BLUE, '传导到相连的小灰块');
+  assert.equal(st.pieces[g5b].owner, BLUE, '相连的同样大小的灰块也收编');
+  assert.equal(st.pieces[k].owner, BLUE, '碰灰块不会同归于尽');
+  assert.ok(changes.every((c) => c.from === G && c.to === BLUE));
+  // 更小的棋子碰灰块：没事
+  st = infectGame();
+  const g4 = infectPut(st, G, [[5, 5], [6, 5], [7, 5], [8, 5]]);
+  k = infectPut(st, BLUE, [[5, 4], [6, 4], [7, 4]]);
+  assert.equal(Engine._spread(st, k).length, 0);
+  assert.equal(st.pieces[g4].owner, G);
+});

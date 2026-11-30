@@ -442,7 +442,7 @@
       var sz = c.size;
       if (c.piece < 0) { r.grey = true; r.lost += sz; if (c.to >= 0) r.fed += sz; return; }
       if (c.from === p) { r.lost += sz; if (c.to >= 0) r.fed += sz; return; }
-      r.opp += sz; r.oppBy[c.from] = (r.oppBy[c.from] || 0) + sz;
+      if (c.from >= 0) { r.opp += sz; r.oppBy[c.from] = (r.oppBy[c.from] || 0) + sz; }
       if (c.to === p) r.gain += sz;
     });
     return r;

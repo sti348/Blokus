@@ -274,6 +274,8 @@
   //   一样大时一换一（同时碰到几块一样大的、全都变灰时，一块五格换对手三块五格，棋盘三成是灰的）；
   //   传导顺着被吞那方自己的棋子往下走（只让被染色的棋子再去碰别人时，一局连锁不到 0.1 次）
   var GREY_ONE = true;
+  // 灰色的棋子没有主人、不会反抗：一样大或更大的棋子碰到就收编（只许更大时几乎收不回来——灰块多是五格对五格留下的）
+  var GREY_EQUAL = true;
   // 和第 k 块棋子边贴边的其他棋子（下标）
   function touchingPieces(state, k) {
     var topo = state.topo, cells = state.pieces[k].cells, seen = {}, out = [];
@@ -316,8 +318,10 @@
       var owner = X.owner, greyed = false;
       touchingPieces(state, x).forEach(function (q) {
         var Q = state.pieces[q];
-        if (Q.owner < 0 || Q.owner === owner) return;
-        if (X.size > Q.size) {
+        if (Q.owner === owner) return;
+        // 灰色的棋子谁都能感染：一样大或更大就收编（不会再同归于尽）
+        if (Q.owner === GREY && !(X.size > Q.size || (GREY_EQUAL && X.size === Q.size))) return;
+        if (X.size > Q.size || Q.owner === GREY) {
           var victim = Q.owner;
           changes.push({ piece: q, from: victim, to: owner, by: x });
           recolor(state, q, owner);
@@ -328,7 +332,7 @@
               var y = front.shift();
               linkedPieces(state, y, victim).forEach(function (r) {
                 var R = state.pieces[r];
-                if (R.owner !== victim || R.size >= X.size) return;
+                if (R.owner !== victim || R.size >= X.size + (victim === GREY && GREY_EQUAL ? 1 : 0)) return;
                 changes.push({ piece: r, from: victim, to: owner, by: y });
                 recolor(state, r, owner);
                 front.push(r);
