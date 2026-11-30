@@ -664,7 +664,7 @@ test('成句：开局 8 个中立 IS 绕中心转 90° 对称，谁都不能压�
   assert.equal(Engine.sentencesWith(st, y * cols + x + 1).length, 1);
 });
 
-/* ================= 侵占（颜色传导） ================= */
+/* ================= 侵占（外圈过半就归你） ================= */
 
 function infectGame() {
   return Engine.createGame(Engine.buildConfig('infect', [0, 1, 2, 3].map((i) => ({ seat: i }))));
@@ -676,78 +676,59 @@ function infectPut(st, p, cells) {
   idx.forEach((i) => { st.board[i] = p; st.pieceAt[i] = k; });
   return k;
 }
-const ID = (st, id) => st.set.pieces.findIndex((pc) => pc.id === id);
 
-test('侵占：新放的棋子碰到更小的对手棋子就染成自己的颜色，一样大两块都变灰，碰到更大的没事', () => {
-  const BLUE = 0, RED = 2, GREEN = 3;
-  // 红方四格直条 (5..8,5)；绿方五格直条从 (4,6) 放到 (8,6)，边贴边 → 红方那块变绿
-  let st = infectGame();
-  const red4 = infectPut(st, RED, [[5, 5], [6, 5], [7, 5], [8, 5]]);
-  st.board[3 * 20 + 3] = GREEN; st.players[GREEN].placed = 1;
-  infectPut(st, GREEN, [[3, 3]]);
-  st.current = GREEN;
-  const i5 = ID(st, 'I5'), horiz = st.set.pieces[i5].orients.findIndex((o) => o.flat.join() === '0,0,1,0,2,0,3,0,4,0');
-  assert.equal(Engine.applyAction(st, { type: 'place', piece: i5, orient: horiz, x: 4, y: 4 }), null);
-  assert.equal(st.pieces[red4].owner, GREEN);
-  assert.equal(st.board[5 * 20 + 6], GREEN);
-  const ev = st.events.find((e) => e.type === 'infect');
-  assert.ok(ev && ev.changes.some((c) => c.piece === red4 && c.from === RED && c.to === GREEN));
-  // 一样大：五格碰五格，两块都变灰
-  st = infectGame();
-  const red5 = infectPut(st, RED, [[5, 5], [6, 5], [7, 5], [8, 5], [9, 5]]);
-  infectPut(st, BLUE, [[3, 3]]); st.players[BLUE].placed = 1;
-  st.current = BLUE;
-  assert.equal(Engine.applyAction(st, { type: 'place', piece: i5, orient: horiz, x: 4, y: 4 }), null);
-  const blue5 = st.pieces.length - 1;
-  assert.equal(st.pieces[red5].owner, Engine.GREY);
-  assert.equal(st.pieces[blue5].owner, Engine.GREY);
-  assert.equal(st.board[4 * 20 + 6], Engine.GREY);
-  // 碰到更大的：什么都不变
-  st = infectGame();
-  const red5b = infectPut(st, RED, [[5, 5], [6, 5], [7, 5], [8, 5], [9, 5]]);
-  infectPut(st, BLUE, [[3, 3]]); st.players[BLUE].placed = 1;
-  st.current = BLUE;
-  const i4 = ID(st, 'I4'), h4 = st.set.pieces[i4].orients.findIndex((o) => o.flat.join() === '0,0,1,0,2,0,3,0');
-  assert.equal(Engine.applyAction(st, { type: 'place', piece: i4, orient: h4, x: 4, y: 4 }), null);
-  assert.equal(st.pieces[red5b].owner, RED);
-  assert.equal(st.pieces[st.pieces.length - 1].owner, BLUE);
+test('侵占：放下棋子后，它碰到的对手棋子外圈一半以上是你的颜色，就变成你的；不到一半不变', () => {
+  const BLUE = 0, RED = 2;
+  // 红方单格在 (5,5)，外圈 4 格。蓝方先占上、左两格（2/4，不过半），再放一块占右边 → 3/4 过半
+  const st = infectGame();
+  const red = infectPut(st, RED, [[5, 5]]);
+  let k = infectPut(st, BLUE, [[5, 4], [4, 4], [4, 5]]);   // 盖住上、左
+  assert.deepEqual(Engine.rimShare(st, red, BLUE), { mine: 2, total: 4 });
+  assert.equal(Engine._spread(st, k).length, 0, '一半不算过半');
+  k = infectPut(st, BLUE, [[6, 5], [7, 5]]);
+  const ch = Engine._spread(st, k);
+  assert.deepEqual(ch.map((c) => [c.piece, c.from, c.to]), [[red, RED, BLUE]]);
+  assert.equal(st.board[5 * 20 + 5], BLUE);
+  assert.equal(st.pieces[red].owner, BLUE);
 });
 
-test('侵占：同时碰到几块一样大的，只和最早放下的那块同归于尽；更小的照样被染色', () => {
+test('侵占：大棋子外圈长，要包住更多格才吃得下；棋盘边不算外圈（靠边的棋子更容易被包住）', () => {
+  const BLUE = 0, RED = 2;
+  // 红方直五在 (5..9, 5)，外圈 12 格；蓝方占上面 5 格 + 左 1 格 = 6/12，不过半
+  let st = infectGame();
+  const red5 = infectPut(st, RED, [[5, 5], [6, 5], [7, 5], [8, 5], [9, 5]]);
+  infectPut(st, BLUE, [[4, 5]]);
+  const k = infectPut(st, BLUE, [[5, 4], [6, 4], [7, 4], [8, 4], [9, 4]]);
+  assert.deepEqual(Engine.rimShare(st, red5, BLUE), { mine: 6, total: 12 });
+  assert.equal(Engine._spread(st, k).length, 0);
+  // 贴着上边的红方直五：外圈只有 7 格（下面 5 + 左右 2），蓝方占下面 4 格就过半
+  st = infectGame();
+  const top = infectPut(st, RED, [[5, 0], [6, 0], [7, 0], [8, 0], [9, 0]]);
+  const k2 = infectPut(st, BLUE, [[5, 1], [6, 1], [7, 1], [8, 1]]);
+  assert.deepEqual(Engine.rimShare(st, top, BLUE), { mine: 4, total: 7 });
+  assert.equal(Engine._spread(st, k2).length, 1);
+  assert.equal(st.pieces[top].owner, BLUE);
+});
+
+test('侵占：只有刚落子的人能吃子——新棋子自己钻进对手包围里不会被吃；别人的颜色不算你的', () => {
   const BLUE = 0, YELLOW = 1, RED = 2;
   const st = infectGame();
-  const r5 = infectPut(st, RED, [[3, 5], [4, 5], [5, 5], [6, 5], [7, 5]]);      // 先放
-  const y5 = infectPut(st, YELLOW, [[8, 5], [9, 5], [10, 5], [11, 5], [12, 5]]);
-  const y3 = infectPut(st, YELLOW, [[3, 3], [4, 3], [5, 3]]);
-  const k = infectPut(st, BLUE, [[3, 4], [4, 4], [5, 4], [6, 4], [7, 4]]);
-  // 直接结算这块蓝色五格（落子合法性不在这里测）
-  const changes = Engine._spread(st, k);
-  assert.equal(st.pieces[r5].owner, Engine.GREY, '和最早放下的红色五格同归于尽');
-  assert.equal(st.pieces[y5].owner, YELLOW, '黄色五格没碰到，不受影响');
-  assert.equal(st.pieces[y3].owner, BLUE, '三格的黄色被染成蓝色');
-  assert.equal(st.pieces[k].owner, Engine.GREY);
-  assert.ok(changes.length === 3);
+  infectPut(st, RED, [[4, 5]]); infectPut(st, RED, [[6, 5]]); infectPut(st, RED, [[5, 4]]);
+  const k = infectPut(st, BLUE, [[5, 5]]);                 // 三面都是红方
+  assert.equal(Engine._spread(st, k).length, 0);
+  assert.equal(st.pieces[k].owner, BLUE);
+  // 黄方单格：外圈两格是红、两格是蓝，蓝方放下后蓝只有 2/4，不过半（红方的格子不算蓝方的）
+  const y = infectPut(st, YELLOW, [[10, 10]]);
+  infectPut(st, RED, [[10, 9]]); infectPut(st, RED, [[9, 10]]);
+  const k2 = infectPut(st, BLUE, [[11, 10], [11, 11], [10, 11]]);
+  assert.equal(Engine.rimShare(st, y, BLUE).mine, 2);
+  assert.equal(Engine._spread(st, k2).length, 0);
+  assert.equal(st.pieces[y].owner, YELLOW);
 });
 
-test('侵占：传导——被吞的那方自己角或边相连、比进攻棋子小的棋子一路被染色，一样大或更大的挡住', () => {
-  const GREEN = 3, RED = 2;
-  const st = infectGame();
-  const a = infectPut(st, RED, [[5, 5], [6, 5], [7, 5], [8, 5]]);   // 四格，会被直接碰到
-  const b = infectPut(st, RED, [[9, 6], [10, 6], [11, 6]]);         // 和 a 角对角相连的三格
-  const c = infectPut(st, RED, [[12, 7], [13, 7]]);                 // 和 b 角对角相连的二格
-  const wall = infectPut(st, RED, [[4, 6], [4, 7], [4, 8], [4, 9], [4, 10]]); // 和 a 角相连的五格：挡住
-  const far = infectPut(st, RED, [[3, 11], [3, 12]]);               // 只和五格相连：传不过去
-  const k = infectPut(st, GREEN, [[5, 4], [6, 4], [7, 4], [8, 4], [9, 4]]);
-  Engine._spread(st, k);
-  assert.equal(st.pieces[a].owner, GREEN);
-  assert.equal(st.pieces[b].owner, GREEN);
-  assert.equal(st.pieces[c].owner, GREEN);
-  assert.equal(st.pieces[wall].owner, RED);
-  assert.equal(st.pieces[far].owner, RED);
-});
-
-test('侵占：随机对局能下完，按棋盘上占的格子排名，重放一致；电脑整局能下完', () => {
+test('侵占：真实落子会报告吃子事件、改变格子颜色；随机对局按棋盘格子排名，重放一致；电脑整局能下完', () => {
   const cfg = Engine.buildConfig('infect', [0, 1, 2, 3].map((i) => ({ seat: i })));
+  let total = 0;
   for (let seed0 = 1; seed0 <= 4; seed0++) {
     const st = Engine.createGame(cfg);
     let seed = seed0;
@@ -756,14 +737,15 @@ test('侵占：随机对局能下完，按棋盘上占的格子排名，重放�
       const moves = Engine.legalMoves(st, st.current);
       assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, moves[Math.floor(rnd() * moves.length)])), null);
     }
+    total += st.events.filter((e) => e.type === 'infect').length;
     const again = Engine.replay(cfg, st.actions);
     assert.deepEqual([...again.board], [...st.board]);
     const rows = Engine.standings(st);
-    rows.forEach((r) => assert.equal(r.score, [...st.board].filter((v) => v === r.index).length + r.winBonus));
+    rows.forEach((r) => assert.equal(r.score, [...st.board].filter((v) => v === r.index).length));
     for (let k = 1; k < rows.length; k++) assert.ok(rows[k - 1].score >= rows[k].score);
-    // 每块棋子的格子颜色和它的主人一致
     st.pieces.forEach((pc) => pc.cells.forEach((i) => assert.equal(st.board[i], pc.owner)));
   }
+  assert.ok(total > 0, '随机对局里也会吃子');
   let seed = 7;
   const rng = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
   const st = Engine.createGame(cfg);
@@ -777,125 +759,16 @@ test('侵占：随机对局能下完，按棋盘上占的格子排名，重放�
   assert.ok(st.over);
 });
 
-test('侵占电脑：能吞掉对手的棋子时去吞，不主动一换一', () => {
+test('侵占电脑：能把对手棋子包过半时去吃', () => {
   const BLUE = 0, RED = 2;
   for (const level of ['normal', 'hard']) {
     const st = infectGame();
-    infectPut(st, RED, [[5, 5], [6, 5], [7, 5]]);              // 红方三格
-    infectPut(st, BLUE, [[4, 3]]); st.players[BLUE].placed = 1;  // 蓝方的角接点在 (5,4)
+    infectPut(st, RED, [[5, 5], [6, 5], [7, 5]]);                  // 红方三连，外圈 8 格
+    infectPut(st, BLUE, [[4, 4], [5, 4], [6, 4], [7, 4], [4, 5]]);  // 蓝方已占 4 格（正好一半）；(8,5) 是角接点，补上就过半
+    st.players[BLUE].placed = 1;
     st.current = BLUE;
     const m = AI.chooseMove(st, level, { rng: () => 0.3 });
     assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null);
-    assert.ok(st.events.some((e) => e.type === 'infect' && e.changes.some((c) => c.to === BLUE)), level + ' 应当吞掉红方三格');
+    assert.ok(st.events.some((e) => e.type === 'infect' && e.changes.some((c) => c.to === BLUE)), level + ' 应当吃掉红方三连');
   }
-});
-
-test('侵占：灰色的棋子会被感染——一样大或更大的棋子碰到就收编，并顺着相连的灰块传下去；更小的碰不动', () => {
-  const BLUE = 0, G = Engine.GREY;
-  let st = infectGame();
-  const g5 = infectPut(st, G, [[5, 5], [6, 5], [7, 5], [8, 5], [9, 5]]);
-  const g3 = infectPut(st, G, [[10, 6], [11, 6], [12, 6]]);          // 和 g5 角对角相连
-  const g5b = infectPut(st, G, [[4, 6], [4, 7], [4, 8], [4, 9], [4, 10]]); // 和 g5 角对角相连的五格：一样大，也一起收编
-  let k = infectPut(st, BLUE, [[5, 4], [6, 4], [7, 4], [8, 4], [9, 4]]);
-  const changes = Engine._spread(st, k);
-  assert.equal(st.pieces[g5].owner, BLUE, '一样大的灰块被收编');
-  assert.equal(st.pieces[g3].owner, BLUE, '传导到相连的小灰块');
-  assert.equal(st.pieces[g5b].owner, BLUE, '相连的同样大小的灰块也收编');
-  assert.equal(st.pieces[k].owner, BLUE, '碰灰块不会同归于尽');
-  assert.ok(changes.every((c) => c.from === G && c.to === BLUE));
-  // 更小的棋子碰灰块：没事
-  st = infectGame();
-  const g4 = infectPut(st, G, [[5, 5], [6, 5], [7, 5], [8, 5]]);
-  k = infectPut(st, BLUE, [[5, 4], [6, 4], [7, 4]]);
-  assert.equal(Engine._spread(st, k).length, 0);
-  assert.equal(st.pieces[g4].owner, G);
-});
-
-test('侵占规则：颜色 IS 属性 常驻；吞掉颜色字就偷到句子；STRONG/WEAK 只在被攻击时算；SINK 同归于尽；STOP 不吞也不被吞', () => {
-  const BLUE = 0, RED = 2, GREEN = 3, K = Engine.WORD, G = Engine.GREY;
-  const put = (st, p, cells, words) => {
-    const k = infectPut(st, p, cells);
-    (words || []).forEach((w, i) => { if (w) { const c = cells[i][1] * 20 + cells[i][0]; st.wordKind[c] = w; st.wordOwner[c] = p; } });
-    return k;
-  };
-  // 红方：RED(2,2) + 中立 IS(3,2) + 红方 STRONG(4,2) → RED IS STRONG
-  let st = infectGame();
-  st.board[2 * 20 + 3] = Engine.BLOCKED; st.wordKind[2 * 20 + 3] = K.IS; st.wordOwner[2 * 20 + 3] = -1;
-  const noun = put(st, RED, [[2, 2]], [K.NOUN]);
-  put(st, RED, [[4, 2], [5, 2], [6, 2], [7, 2]], [K.STRONG]);
-  let laws = Engine.infectLaws(st);
-  assert.deepEqual(laws.map((l) => [l.target, l.prop]), [[RED, K.STRONG]]);
-  st.laws = laws;
-  // 红方四格被五格攻击：被攻击时算 5 格，一样大 → 两块都变灰（没有 STRONG 时会被吞）
-  const red4 = put(st, RED, [[10, 10], [11, 10], [12, 10], [13, 10]]);
-  let k = put(st, GREEN, [[10, 11], [11, 11], [12, 11], [13, 11], [14, 11]]);
-  Engine._spread(st, k);
-  assert.equal(st.pieces[red4].owner, G);
-  // 红方的四格去攻击绿方四格：进攻方不加 STRONG，一样大 → 变灰
-  const g4 = put(st, GREEN, [[10, 15], [11, 15], [12, 15], [13, 15]]);
-  k = put(st, RED, [[10, 16], [11, 16], [12, 16], [13, 16]]);
-  Engine._spread(st, k);
-  assert.equal(st.pieces[g4].owner, G);
-  // 绿方用三格吞掉印着 RED 的单格（STRONG 让它被攻击时算 2 格）→ 句子变成 GREEN IS STRONG（偷规则）
-  k = put(st, GREEN, [[1, 1], [1, 2], [1, 3]]);
-  Engine._spread(st, k);
-  assert.equal(st.pieces[noun].owner, GREEN);
-  assert.equal(st.wordOwner[2 * 20 + 2], GREEN, '颜色字跟着换主人');
-  assert.deepEqual(Engine.infectLaws(st).map((l) => [l.target, l.prop]), [[GREEN, K.STRONG]]);
-
-  // WEAK：被攻击时少算 1 格，一样大的就能吞
-  st = infectGame();
-  st.laws = [{ target: RED, prop: K.WEAK, cells: [] }];
-  st.wordKind[0] = K.NOUN; st.wordOwner[0] = RED; st.wordKind[1] = K.IS; st.wordKind[2] = K.WEAK; st.wordOwner[2] = BLUE;
-  const r5 = put(st, RED, [[5, 9], [6, 9], [7, 9], [8, 9], [9, 9]]);
-  k = put(st, BLUE, [[5, 10], [6, 10], [7, 10], [8, 10], [9, 10]]);
-  Engine._spread(st, k);
-  assert.equal(st.pieces[r5].owner, BLUE);
-
-  // SINK：碰到就同归于尽，不论大小
-  st = infectGame();
-  st.wordKind[0] = K.NOUN; st.wordOwner[0] = RED; st.wordKind[1] = K.IS; st.wordKind[2] = K.SINK; st.wordOwner[2] = RED;
-  const r1 = put(st, RED, [[5, 9]]);
-  k = put(st, BLUE, [[5, 10], [6, 10], [7, 10], [8, 10], [9, 10]]);
-  Engine._spread(st, k);
-  assert.equal(st.pieces[r1].owner, G);
-  assert.equal(st.pieces[k].owner, G);
-
-  // WIN：中央 2×2 是 WIN，8 个 IS 围着；颜色字放进空位就握住 WIN，终局多算 WIN_BONUS 格
-  st = infectGame();
-  const tiles = Engine.INFECT_TILES.map(([x, y, w]) => [x, y, w || 'I']);
-  assert.ok(tiles.filter((t) => t[2] === 'V').length === 4);
-  const keys = new Set(tiles.map((t) => t.join()));
-  for (const [x, y, w] of tiles) {
-    assert.ok(keys.has([19 - y, x, w].join()), '转 90° 对称');
-    assert.ok(keys.has([19 - x, y, w].join()), '左右对称');
-  }
-  st.laws = Engine.infectLaws(st);
-  assert.equal(st.laws.length, 0);
-  const slot = 7 * 20 + 9;           // (9,7)：往下读 (9,8) IS、(9,9) WIN
-  st.wordKind[slot] = K.NOUN; st.wordOwner[slot] = RED;
-  st.laws = Engine.infectLaws(st);
-  assert.deepEqual(st.laws.map((l) => [l.target, l.prop]), [[RED, K.WIN]]);
-  assert.ok(Engine.holdsWin(st, RED));
-  const rows = Engine.standings(st), red = rows.find((r) => r.index === RED);
-  assert.equal(red.winBonus, Engine.WIN_BONUS);
-  assert.equal(red.score, red.territory + Engine.WIN_BONUS);
-});
-
-test('侵占规则：真实落子后报告句子成立 / 失效，重放一致', () => {
-  const cfg = Engine.buildConfig('infect', [0, 1, 2, 3].map((i) => ({ seat: i })));
-  let seed = 11, laws = 0;
-  const rng = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-  for (let g = 0; g < 3; g++) {
-    const st = Engine.createGame(cfg);
-    while (!st.over) {
-      const m = AI.chooseMove(st, 'normal', { rng });
-      assert.equal(Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' }), null);
-    }
-    laws += st.events.filter((e) => e.type === 'law').length;
-    assert.deepEqual(Engine.infectLaws(st).map((l) => l.target + ':' + l.prop), st.laws.map((l) => l.target + ':' + l.prop));
-    const again = Engine.replay(cfg, st.actions);
-    assert.deepEqual([...again.wordOwner], [...st.wordOwner]);
-  }
-  assert.ok(laws > 0, '三局里至少有句子成立');
 });

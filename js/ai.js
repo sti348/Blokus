@@ -192,15 +192,17 @@
 
   function chooseHard(state, p, moves, rng, opts) {
     var ctx = makeContext(state, p);
+    var bonus = opts && opts.bonus, bw = (opts && opts.bonusW) || 0;
     var scored = moves.map(function (m) {
-      return { move: m, quick: quickScore(state, p, m, ctx, HARD_QUICK_W) };
+      // 侵占：把吃子 / 被吃的估值也算进来（推演本身只看地盘和机动性）
+      return { move: m, quick: quickScore(state, p, m, ctx, HARD_QUICK_W) + (bonus ? bw * (bonus.get(m) || 0) : 0) };
     });
     scored.sort(function (a, b) { return b.quick - a.quick; });
     var limit = (opts && opts.candidates) || (state.topo.kind === 'tri' ? 20 : 28);
     var top = scored.slice(0, limit);
     var best = null, bestScore = -Infinity;
     for (var i = 0; i < top.length; i++) {
-      var s = deepScore(state, p, top[i].move, HARD_DEEP_W) + top[i].quick * 0.05 + rng() * 0.05;
+      var s = deepScore(state, p, top[i].move, HARD_DEEP_W) + top[i].quick * 0.05 + (bonus ? bw * (bonus.get(top[i].move) || 0) : 0) + rng() * 0.05;
       if (s > bestScore) { bestScore = s; best = top[i].move; }
     }
     return best;
@@ -436,152 +438,53 @@
     return { moves: ok.length ? ok : safe };
   }
 
-  /* ---------- 侵占：碰到更小的对手棋子就染成自己的颜色 ---------- */
-
-  // 试放一步，返回颜色变化（不改变局面）：{ gain（自己多出的格子，不算棋子本身）, lost（自己变灰的格子）, opp（对手少掉的格子）, grey（这块自己变灰） }
-  // 句子对 p 值多少（按格子折算）：自己 STRONG / 对手 WEAK 是好事，反过来是坏事
-  var LAW_VALUE = { self: {}, opp: {} };
-  (function () {
-    var K = Engine.WORD;
-    LAW_VALUE.self[K.STRONG] = 4; LAW_VALUE.opp[K.STRONG] = -2;
-    LAW_VALUE.self[K.WEAK] = -8; LAW_VALUE.opp[K.WEAK] = 4;
-    // WIN 终局才算分：握着它值奖杯的八成，别人握着要去抢
-    LAW_VALUE.self[K.WIN] = Engine.WIN_BONUS * 0.8; LAW_VALUE.opp[K.WIN] = -Engine.WIN_BONUS * 0.4;
-    LAW_VALUE.self[K.SINK] = -10; LAW_VALUE.opp[K.SINK] = 1;   // 自己 SINK：碰谁都同归于尽，自对弈里胜率只有 4–7%（吞到别人的 SINK 句子等于吞了毒药）
-  })();
-  function lawsValue(state, p, laws) {
-    var seen = {}, v = 0;
-    laws.forEach(function (l) {
-      var key = l.target + ':' + l.prop;
-      if (seen[key]) return;
-      seen[key] = true;
-      if (l.target === p) v += LAW_VALUE.self[l.prop] || 0;
-      else if (l.target >= 0 && !state.players[l.target].done) v += LAW_VALUE.opp[l.prop] || 0;
-    });
-    return v;
-  }
-
-  // 「再放一个字就成句」的空位对 p 的价值：自己能补上的好句子算一半，对手能往自己身上补 WEAK 的算风险
-  // 空位只是可能，按一半算（自对弈：按全额算时电脑忙着摆句子，困难对三个普通的胜率从 45% 掉到 29%）
-  var SLOT_W = 0.5;
-  function lawSlots(state, p) {
-    var K = Engine.WORD, kind = state.wordKind, owner = state.wordOwner, board = state.board;
-    var cols = state.topo.cols, rows = state.topo.rows, n = state.players.length, v = 0;
-    function free(i) { return i >= 0 && board[i] === EMPTY; }
-    function at(x, y) { return x >= 0 && y >= 0 && x < cols && y < rows ? y * cols + x : -1; }
-    var oppWeak = false, oppNoun = false, iStrong = holdsWord(state, p, K.STRONG), iNoun = holdsWord(state, p, K.NOUN);
-    var winV = Engine.WIN_BONUS * 0.5;
-    for (var o = 0; o < n; o++) {
-      if (o === p) continue;
-      if (holdsWord(state, o, K.WEAK)) oppWeak = true;
-      if (holdsWord(state, o, K.NOUN)) oppNoun = true;
-    }
-    for (var i = 0; i < kind.length; i++) {
-      if (kind[i] !== K.IS) continue;
-      var x = i % cols, y = (i - x) / cols;
-      for (var d = 0; d < 4; d++) {
-        var dx = Engine.READ_DIRS[d][0], dy = Engine.READ_DIRS[d][1];
-        var a = at(x - dx, y - dy), c = at(x + dx, y + dy);
-        if (a < 0 || c < 0) continue;
-        var c2 = at(x + 2 * dx, y + 2 * dy);
-        if (kind[a] === K.NOUN && free(c)) {
-          if (owner[a] === p) {
-            if (iStrong) v += 4;
-            if (oppWeak) v -= 4;
-          } else if (owner[a] >= 0 && holdsWord(state, p, K.WEAK)) v += 1.5;
-        } else if (free(a) && Engine.INFECT_PROPS.indexOf(kind[c]) >= 0) {
-          if (kind[c] === K.STRONG) { if (iNoun) v += 3; if (oppNoun) v -= 1.5; }
-          if (kind[c] === K.WIN) { if (iNoun) v += winV; if (oppNoun) v -= winV * 0.5; }
-        }
-      }
-    }
-    // 组合棋子：颜色旁边连着两个空格，对手拿着「IS WEAK」就能一步补上；两个空格挨着 STRONG，拿着「颜色 IS」就能一步给自己成句
-    var iIW = holdsPair(state, p, K.IS, K.WEAK, false), iNI = holdsPair(state, p, K.NOUN, K.IS, true), oIW = false, oNI = false;
-    for (o = 0; o < n; o++) if (o !== p) { if (holdsPair(state, o, K.IS, K.WEAK, false)) oIW = true; if (holdsPair(state, o, K.NOUN, K.IS, true)) oNI = true; }
-    for (i = 0; i < kind.length; i++) {
-      var k = kind[i];
-      if (k !== K.NOUN && k !== K.STRONG && k !== K.WIN) continue;
-      var x0 = i % cols, y0 = (i - x0) / cols;
-      for (d = 0; d < 4; d++) {
-        var b1 = at(x0 + Engine.READ_DIRS[d][0], y0 + Engine.READ_DIRS[d][1]), b2 = at(x0 + 2 * Engine.READ_DIRS[d][0], y0 + 2 * Engine.READ_DIRS[d][1]);
-        if (!free(b1) || !free(b2)) continue;
-        if (k === K.NOUN && owner[i] === p && oIW) v -= 1.5;
-        if (k === K.NOUN && owner[i] >= 0 && owner[i] !== p && iIW) v += 1;
-        if (k === K.STRONG) { if (iNI) v += 1.5; if (oNI) v -= 0.8; }
-        if (k === K.WIN) { if (iNI) v += winV * 0.5; if (oNI) v -= winV * 0.3; }
-      }
-    }
-    return v;
-  }
-
-  function trySpread(state, p, m, cells) {
-    var r = { gain: 0, lost: 0, opp: 0, fed: 0, grey: false, oppBy: {}, laws: 0 };
-    var laws = state.laws ? [] : null;
-    var words = state.laws ? Engine.wordCellsOf(state, m.piece, m.orient, m.x, m.y) : null;
-    var slots1 = 0;
-    var changes = Engine.previewSpread(state, p, cells, words, laws, laws ? function (s1) {
-      s1.players[p].remaining[m.piece] = false;
-      slots1 = lawSlots(s1, p);
-      s1.players[p].remaining[m.piece] = true;
-    } : null);
-    if (laws) r.laws = lawsValue(state, p, laws) - lawsValue(state, p, state.laws) + SLOT_W * (slots1 - (state._slots0 || 0));
-    changes.forEach(function (c) {
-      var sz = c.size;
-      if (c.piece < 0) { r.grey = true; r.lost += sz; if (c.to >= 0) r.fed += sz; return; }
-      if (c.from === p) { r.lost += sz; if (c.to >= 0) r.fed += sz; return; }
-      if (c.from >= 0) { r.opp += sz; r.oppBy[c.from] = (r.oppBy[c.from] || 0) + sz; }
-      if (c.to === p) r.gain += sz;
-    });
-    return r;
-  }
-
-  // 对手 o 手里最大的棋子有几格
-  function biggestLeft(state, o) {
-    var pl = state.players[o], best = 0;
-    if (!pl || pl.done || pl.resigned) return 0;
-    for (var pi = 0; pi < pl.remaining.length; pi++) if (pl.remaining[pi]) best = Math.max(best, state.set.pieces[pi].size);
-    return best;
-  }
+  /* ---------- 侵占：外圈过半被包住的对手棋子归你 ---------- */
 
   /**
-   * 侵占模式下先看颜色传导：每步算「吞掉的格子 + 对手少掉的格子 − 自己变灰的格子 − 下一轮被更大的棋子吞掉的风险」，
-   * 明显有利的直接在这些里选，明显吃亏的不下。返回缩小后的 { moves }；不是侵占模式返回 null
+   * 侵占模式下先看包围：每步算「吃到的格子 + 对手少掉的格子 − 下一轮被对手包住的风险」，
+   * 明显有利的只在这些里选，明显吃亏的不下。返回缩小后的 { moves }；不是侵占模式返回 null
    */
   function infectPlan(state, p, moves, level, rng) {
     if (!state.pieceAt || !moves.length || level === 'easy') return null;
-    var n = state.players.length, topo = state.topo;
-    // 对手现在的角点：新棋子旁边的空格要是对手够得着、他手里又有更大的棋子，就有被吞的风险
+    var n = state.players.length, topo = state.topo, board = state.board;
+    // 对手现在的角点：新棋子外圈的空格要是对手够得着，下一步就可能被他包住
     var opp = [];
     for (var o = 0; o < n; o++) {
       if (o === p || state.players[o].done) continue;
-      var forb = Engine._forbiddenMask(state.board, topo, o);
-      opp.push({ o: o, big: biggestLeft(state, o), mark: Engine._anchorMask(state.board, topo, o, state.players[o], forb).mark });
+      var forb = Engine._forbiddenMask(board, topo, o);
+      opp.push({ o: o, mark: Engine._anchorMask(board, topo, o, state.players[o], forb).mark });
     }
     var lead = [];
     for (o = 0; o < n; o++) lead[o] = Engine.territory(state, o);
-    state._slots0 = state.laws ? lawSlots(state, p) : 0;
     var myT = lead[p], scored = [];
     for (var i = 0; i < moves.length; i++) {
-      var m = moves[i], cells = moveIndices(state, m);
-      var r = trySpread(state, p, m, cells);
-      // 打压领先的对手更值
-      var hurt = 0;
-      for (var q in r.oppBy) hurt += r.oppBy[q] * (lead[q] > myT ? 0.7 : 0.4);
-      // 同归于尽：四人局里两败俱伤等于便宜了另外两家，自己变灰的格子按 1.6 倍扣
-      var bonus = r.gain * 1.0 + hurt - r.lost * 1.6 - r.fed * 0.4 + r.laws;
-      if (!r.grey) {
-        var risk = 0;
-        for (var a = 0; a < opp.length && !risk; a++) {
-          if (opp[a].big <= cells.length) continue;
-          for (var c = 0; c < cells.length && !risk; c++) {
-            var e = topo.edges[cells[c]];
-            for (var j = 0; j < e.length; j++) if (state.board[e[j]] === EMPTY && opp[a].mark[e[j]] && cells.indexOf(e[j]) < 0) { risk = cells.length * 0.6; break; }
-          }
-        }
-        bonus -= risk;
+      var m = moves[i], cells = moveIndices(state, m), k;
+      var gain = 0, hurt = 0;
+      Engine.previewSpread(state, p, cells).forEach(function (c) {
+        gain += c.size;
+        hurt += c.size * (lead[c.from] > myT ? 0.7 : 0.4);    // 打压领先的对手更值
+      });
+      // 风险：新棋子的外圈里，某个对手已占的格子 + 他下一步最多能补的格子（够得着的空格，最多 4 格）过半
+      var risk = 0, own = {}, rim = [], seen = {};
+      for (k = 0; k < cells.length; k++) own[cells[k]] = true;
+      for (k = 0; k < cells.length; k++) {
+        var e = topo.edges[cells[k]];
+        for (var j = 0; j < e.length; j++) if (!own[e[j]] && !seen[e[j]]) { seen[e[j]] = true; rim.push(e[j]); }
       }
-      scored.push({ m: m, bonus: bonus });
+      for (var a = 0; a < opp.length && !risk; a++) {
+        var has = 0, reach = 0;
+        for (k = 0; k < rim.length; k++) {
+          if (board[rim[k]] === opp[a].o) has++;
+          else if (board[rim[k]] === EMPTY && opp[a].mark[rim[k]]) reach++;
+        }
+        if ((has + Math.min(reach, 4)) * 2 > rim.length && has > 0) risk = cells.length * 0.6;
+      }
+      scored.push({ m: m, bonus: gain + hurt - risk });
     }
+    var bonusMap = new Map();
+    scored.forEach(function (x) { bonusMap.set(x.m, x.bonus); });
+    // 困难及以上：不筛走法，把估值交给推演一起算
+    if (level === 'hard' || level === 'expert') return { moves: moves, bonus: bonusMap };
     var best = scored.reduce(function (x, y) { return y.bonus > x.bonus ? y : x; });
     if (best.bonus >= 3 && (level !== 'normal' || rng() < 0.7)) {
       return { moves: scored.filter(function (s) { return s.bonus >= best.bonus - 1; }).map(function (s) { return s.m; }) };
@@ -662,7 +565,17 @@
     this.rng = o.rng || Math.random;
     var all = Engine.legalMoves(state, this.p);
     var plan = wordPlan(state, this.p, all, 'expert', this.rng) || infectPlan(state, this.p, all, 'expert', this.rng);
-    this.ranked = plan && plan.move ? rankMoves(state, 1, [plan.move]) : rankMoves(state, o.width, plan && plan.moves);
+    if (plan && plan.bonus) {
+      // 侵占：推演不模拟吃子——先给所有走法打分、加上吃子 / 被吃的估值，再挑前几步去推演
+      var byKey = {};
+      all.forEach(function (m) { byKey[m.piece + ':' + m.orient + ':' + m.x + ':' + m.y] = plan.bonus.get(m) || 0; });
+      this.ranked = rankMoves(state, all.length, all);
+      this.ranked.forEach(function (c) { c.score += INFECT_W * (byKey[c.move.piece + ':' + c.move.orient + ':' + c.move.x + ':' + c.move.y] || 0); });
+      this.ranked.sort(function (a, b) { return b.score - a.score; });
+      this.ranked = this.ranked.slice(0, o.width);
+    } else {
+      this.ranked = plan && plan.move ? rankMoves(state, 1, [plan.move]) : rankMoves(state, o.width, plan && plan.moves);
+    }
     var n = state.players.length;
     this.seq = [];
     for (var i = 1; i <= o.rounds * n - 1; i++) this.seq.push((this.p + i) % n);
@@ -755,6 +668,8 @@
    * 为当前玩家选择一步棋。无合法落子时返回 null。
    * opts.rng 可替换随机数源（用于测试）。
    */
+  // 侵占：吃子估值在推演里的权重（自对弈：0.5–1 时困难和普通差不多，3 时困难对三个普通胜率 44%）
+  var INFECT_W = 3;
   function chooseMove(state, level, opts) {
     opts = opts || {};
     var rng = opts.rng || Math.random;
@@ -765,6 +680,7 @@
     var plan = wordPlan(state, p, moves, level, rng) || infectPlan(state, p, moves, level, rng);
     if (plan) {
       if (plan.move) return plan.move;
+      if (plan.bonus) opts = Object.assign({}, opts, { bonus: plan.bonus, bonusW: INFECT_W });
       // 字限制了可选的走法时，大师也只在这些走法里比较
       if (plan.moves.length < moves.length && level === 'expert') return chooseHard(state, p, plan.moves, rng, opts);
       moves = plan.moves;

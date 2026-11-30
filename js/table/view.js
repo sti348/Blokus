@@ -432,11 +432,10 @@ export function createTableView(host, api) {
     // 成句：开局就在棋盘上的中立 IS
     if (st.wordKind && B.kind === 'square') {
       const neutralMat = new THREE.MeshStandardMaterial({ color: '#8b8f98', roughness: 0.5 });
-      const winMat = new THREE.MeshStandardMaterial({ color: '#6a4bc4', roughness: 0.35, metalness: 0.2 });   // 侵占：中央的 WIN 奖杯（紫色，不和黄方混淆）
       st.wordKind.forEach((k, i) => {
-        if (!k || st.wordOwner[i] !== -1) return;
+        if (!k || st.wordOwner[i] >= 0) return;
         const poly = B.cellPoly(i), c = B.cellCenter(i);
-        const block = new THREE.Mesh(cellGeometry(poly, frameTop + 0.03, B.pieceH, 0.9, 0.06), k === Engine.WORD.WIN ? winMat : neutralMat);
+        const block = new THREE.Mesh(cellGeometry(poly, frameTop + 0.03, B.pieceH, 0.9, 0.06), neutralMat);
         block.castShadow = true; block.receiveShadow = true;
         const label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(wordText(k)), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
         label.userData.sharedGeo = true;
@@ -488,7 +487,7 @@ export function createTableView(host, api) {
     return tex;
   }
   const labelGeo = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
-  const WORD_NAMES = { 2: 'IS', 3: 'WIN', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK', 10: 'SINK' };
+  const WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE' };
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
@@ -505,9 +504,7 @@ export function createTableView(host, api) {
     const shape = Geom.orientShape(st.set, pc.piece, orient);
     o.words.forEach((w, k) => {
       if (!w) return;
-      // 侵占：颜色字跟着棋子现在的主人（灰了是 GREY）
-      const own = pc.ownerNow === undefined ? pc.player : pc.ownerNow;
-      const col = own === Engine.GREY ? 'grey' : st.players[own] ? st.players[own].color : '';
+      const col = st.players[pc.player].color;
       const m = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(wordText(w, col)), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
       m.userData.sharedGeo = true;
       m.raycast = () => {};
@@ -666,19 +663,17 @@ export function createTableView(host, api) {
         V.heldOrient = -1;
       }
     }
-    // 侵占：棋子的颜色跟着现在的主人走（被吞的染成对方的颜色，同归于尽的变灰）
+    // 侵占：棋子的颜色跟着现在的主人走（被吃掉的染成对方的颜色）
     if (st.pieceAt) {
       const ownerOf = {};
       st.pieces.forEach((pc) => { ownerOf[pc.player + ':' + pc.piece] = pc.owner; });
       V.P.forEach((list) => list.forEach((pc) => {
         const key = pc.player + ':' + pc.piece, o = key in ownerOf ? ownerOf[key] : pc.player;
-        const hex = o >= 0 ? (COLORS[st.players[o].color] || '#888888') : '#9aa0a8';
+        const hex = COLORS[st.players[o].color] || '#888888';
         if (pc.colorHex === hex) return;
         pc.colorHex = hex;
         pc.mat.color.set(hex); pc.mat.emissive.set(hex);
         if (pc.lineMat && pc.lineMat.color) pc.lineMat.color.set(hex).multiplyScalar(0.45);
-        // 颜色字也换成新主人的颜色
-        if (pc.ownerNow !== o) { pc.ownerNow = o; if (pc.labels && pc.labels.length) { pc.labelKey = null; applyLabel(pc, pc.action ? pc.action.orient : pc.orient); } }
       }));
     }
     // 成句：用过的效果字变淡

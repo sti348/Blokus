@@ -520,12 +520,10 @@
     var board = state.board;
     topo.cells.forEach(function (i) {
       var v = board[i];
-      if (animSet && animSet[i]) return;
-      if (v === Engine.GREY) { self.drawCell(L, i, GREY_COLOR); return; }   // 侵占：同归于尽的棋子
-      if (v < 0) return;
+      if (v < 0 || (animSet && animSet[i])) return;
       self.drawCell(L, i, colorOf(v));
     });
-    // 侵占：上一步被染色 / 变灰的棋子描一圈亮边
+    // 侵占：上一步被吃掉的棋子描一圈亮边
     if (state.pieceAt && state.lastMove && state.lastMove.changes && !(anim && animT < 1)) {
       var g0 = this.ctx;
       g0.save();
@@ -543,15 +541,13 @@
     if (state.wordKind) {
       var hotWords = {};
       if (state.lastMove && state.lastMove.rules) state.lastMove.rules.forEach(function (r) { r.cells.forEach(function (c) { hotWords[c] = true; }); });
-      // 侵占：现在成立的句子一直描金边
-      if (state.laws) state.laws.forEach(function (r) { r.cells.forEach(function (c) { hotWords[c] = true; }); });
       topo.cells.forEach(function (i) {
         var k = state.wordKind[i];
         if (!k || (animSet && animSet[i])) return;
         var o = state.wordOwner[i];
-        if (o === -1) self.drawCell(L, i, k === Engine.WORD.WIN ? WIN_TILE_COLOR : NEUTRAL_WORD_COLOR);     // 中立的 IS / 中央的 WIN 奖杯
+        if (o === -1) self.drawCell(L, i, NEUTRAL_WORD_COLOR);     // 中立的 IS
         // 用过的效果字变淡
-        self.drawWord(L, i, wordText(k, o === Engine.GREY ? 'grey' : o >= 0 ? state.players[o].color : ''), !!(hotWords && hotWords[i]), state.wordSpent && state.wordSpent[i] ? 0.38 : 1);
+        self.drawWord(L, i, wordText(k, o >= 0 ? state.players[o].color : ''), !!(hotWords && hotWords[i]), state.wordSpent && state.wordSpent[i] ? 0.38 : 1);
       });
     }
     // 上一步高亮
@@ -839,9 +835,9 @@
     cube: '<path d="M12 3.5l8 4.2-8 4.3-8-4.3z" fill="var(--p-blue)"/><path d="M4 7.7l8 4.3v8.5l-8-4.3z" fill="var(--p-blue)" opacity=".72"/><path d="M20 7.7L12 12v8.5l8-4.3z" fill="var(--p-blue)" opacity=".5"/>',
     prism: '<path d="M6 7l12-2 3 5.5-12 2z" fill="var(--p-red)"/><path d="M6 7l3 5.5v8L6 15z" fill="var(--p-red)" opacity=".72"/><path d="M9 12.5l12-2v8l-12 2z" fill="var(--p-red)" opacity=".5"/>',
     // 成句：三块印着字的方块连成一句
-    infect: '<rect x="2" y="3" width="9" height="9" rx="1.6" fill="var(--p-green)"/><rect x="13" y="3" width="9" height="9" rx="1.6" fill="var(--p-green)" opacity=".55"/>' +
-      '<rect x="2" y="13" width="9" height="9" rx="1.6" fill="var(--p-red)"/><rect x="13" y="13" width="9" height="9" rx="1.6" fill="#9aa0a8"/>' +
-      '<path d="M8.5 7.5h6m-2-2 2 2-2 2" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+    infect: '<rect x="8.5" y="1.5" width="7" height="7" rx="1.4" fill="var(--p-green)"/><rect x="1.5" y="8.5" width="7" height="7" rx="1.4" fill="var(--p-green)"/>' +
+      '<rect x="15.5" y="8.5" width="7" height="7" rx="1.4" fill="var(--p-green)"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.4" fill="var(--p-red)"/>' +
+      '<rect x="8.5" y="15.5" width="7" height="7" rx="1.4" fill="none" stroke="var(--p-red)" stroke-width="1.2" stroke-dasharray="2 1.6"/>',
     words: '<rect x="1.5" y="8" width="7" height="7" rx="1.4" fill="var(--p-red)"/><rect x="8.5" y="8" width="7" height="7" rx="1.4" fill="var(--p-blue)"/><rect x="15.5" y="8" width="7" height="7" rx="1.4" fill="var(--p-red)"/>' +
       '<text x="5" y="13.3" font-size="4.6" font-weight="800" text-anchor="middle" fill="#fff" font-family="Rubik,system-ui,sans-serif">R</text>' +
       '<text x="12" y="13.3" font-size="4.6" font-weight="800" text-anchor="middle" fill="#fff" font-family="Rubik,system-ui,sans-serif">IS</text>' +
@@ -851,17 +847,11 @@
   /* ---------- 成句：棋子上印的字 ---------- */
 
   // 字在所有语言里都用英文大写（颜色、IS、NOT、STOP、MORE、FREE）
-  var WORD_NAMES = { 2: 'IS', 3: 'WIN', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK', 10: 'SINK' };
+  var WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE' };
   var NEUTRAL_WORD_COLOR = '#8b8f98';
-  var GREY_COLOR = '#9aa0a8';
-  var WIN_TILE_COLOR = '#6a4bc4';   // 紫色：四方棋盘里没有这个玩家颜色，不会和黄方混淆
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
-  // 侵占：字的主人（颜色字显示现在主人的颜色，灰了就是 GREY）
-  function ownerColor(st, o) { return o === Engine.GREY ? 'grey' : o >= 0 ? st.players[o].color : ''; }
-  // 侵占：一句话的文字，例如「BLUE IS STRONG」
-  function lawText(st, l) { return wordText(Engine.WORD.NOUN, ownerColor(st, l.target)) + ' IS ' + wordText(l.prop); }
   // 这块棋子这个朝向印的字：[{ cell（第几格）, text, noun }]；不印字返回 null（color：棋子主人的颜色；orient 不给就用托盘里的朝向）
   function pieceWordInfo(st, pi, color, orient) {
     if (!st || !st.wordKind) return null;
@@ -1811,36 +1801,20 @@
       else if (ev.type === 'resign') notes.push(t('toast.stopped', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'rule') notes.push(ruleNote(st, ev));
       else if (ev.type === 'infect') notes.push(infectNote(st, ev.changes.map(function (c) { return { from: c.from, to: c.to, size: st.pieces[c.piece].size }; })));
-      else if (ev.type === 'law') notes.push(lawNote(st, ev.on, ev.off));
       else if (ev.type === 'skip') notes.push(t('toast.skip', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'bonus' && ev.player !== st.actions[st.actions.length - 1].player) notes.push(t('toast.bonus', { name: nameOf(st.players[ev.player]) }));
     }
     return notes;
   }
 
-  // 侵占：一步棋染掉 / 变灰的格子，例如「绿方电脑 吞掉红方电脑 4 格」「蓝方、黄方各一块同归于尽」
-  // changes：[{ from, to, size }]
+  // 侵占：一步棋吃掉的格子，例如「绿方电脑 吃掉红方电脑 5 格」；changes：[{ from, to, size }]
   function infectNote(st, changes) {
-    var took = {}, grey = {}, out = [];
-    changes.forEach(function (c) {
-      if (c.to >= 0) { var key = c.to + '>' + c.from; took[key] = (took[key] || 0) + c.size; }
-      else if (c.from >= 0) grey[c.from] = (grey[c.from] || 0) + c.size;
-    });
+    var took = {}, out = [];
+    changes.forEach(function (c) { var key = c.to + '>' + c.from; took[key] = (took[key] || 0) + c.size; });
     Object.keys(took).forEach(function (key) {
-      var ab = key.split('>'), who = nameOf(st.players[+ab[0]]);
-      out.push(+ab[1] === Engine.GREY ? t('infect.tookGrey', { name: who, n: took[key] }) :
-        t('infect.took', { name: who, victim: nameOf(st.players[+ab[1]]), n: took[key] }));
+      var ab = key.split('>');
+      out.push(t('infect.took', { name: nameOf(st.players[+ab[0]]), victim: nameOf(st.players[+ab[1]]), n: took[key] }));
     });
-    var gs = Object.keys(grey);
-    if (gs.length) out.push(t('infect.grey', { names: gs.map(function (q) { return nameOf(st.players[+q]); }).join(t('list.sep')), n: grey[gs[0]] }));
-    return out.join(t('list.sep'));
-  }
-
-  // 侵占：句子成立 / 被拆掉的提示
-  function lawNote(st, on, off) {
-    var out = [];
-    if (on.length) out.push(t('law.on', { s: on.map(function (l) { return lawText(st, l); }).join(t('list.sep')) }));
-    if (off.length) out.push(t('law.off', { s: off.map(function (l) { return lawText(st, l); }).join(t('list.sep')) }));
     return out.join(t('list.sep'));
   }
 
@@ -2436,40 +2410,20 @@
       return ruleNote(st, { target: x.target, prop: x.prop, not: x.not, shielded: shielded });
     }).join(t('list.sep')) });
   }
-  // 侵占：拿着棋子悬停时，说出放在这里会吞掉谁、和谁同归于尽
+  // 侵占：拿着棋子悬停时，说出放在这里会吃掉谁的哪几块
   function infectPreview() {
     var st = game.state;
     if (!st || !st.pieceAt || !canAct() || game.sel.piece < 0) return '';
     var m = ghostMove();
     if (!m || Engine.checkPlacement(st, st.current, m.piece, m.orient, m.x, m.y) !== null) return '';
-    var laws = st.laws ? [] : null;
-    var changes = Engine.previewSpread(st, st.current, Engine.placementIndices(st, m.piece, m.orient, m.x, m.y),
-      st.laws ? Engine.wordCellsOf(st, m.piece, m.orient, m.x, m.y) : null, laws);
-    var parts = [];
-    if (changes.length) parts.push(infectNote(st, changes));
-    if (laws) {
-      var key = function (l) { return l.target + ':' + l.prop; }, before = {}, after = {};
-      st.laws.forEach(function (l) { before[key(l)] = l; });
-      laws.forEach(function (l) { after[key(l)] = l; });
-      var on = laws.filter(function (l) { return !before[key(l)]; }), off = st.laws.filter(function (l) { return !after[key(l)]; });
-      if (on.length || off.length) parts.push(lawNote(st, on, off));
-    }
-    return parts.length ? t('infect.preview', { s: parts.join(t('list.sep')) }) : '';
-  }
-  // 侵占：没在试放时，提示栏列出现在成立的句子
-  function lawsNow() {
-    var st = game.state;
-    if (!st || !st.laws || !st.laws.length) return '';
-    var seen = {};
-    return t('law.now', { s: st.laws.filter(function (l) { var k = l.target + ':' + l.prop; if (seen[k]) return false; seen[k] = true; return true; })
-      .map(function (l) { return lawText(st, l); }).join(t('list.sep')) });
+    var changes = Engine.previewSpread(st, st.current, Engine.placementIndices(st, m.piece, m.orient, m.x, m.y));
+    return changes.length ? t('infect.preview', { s: infectNote(st, changes) }) : '';
   }
 
   function updateWordHint() {
     var el = $('word-hint');
-    var tip = wordPreview() || infectPreview(), text = tip || lawsNow();
+    var text = wordPreview() || infectPreview();
     if (el) { el.textContent = text; el.hidden = !text; }
-    text = tip;   // 立体牌桌的提示条只在试放时换成预览，平时留给操作说明
     if (tableActive()) {
       if (text) { $('th-tip').textContent = text; $('th-tip').classList.add('word-tip'); }
       else if ($('th-tip').classList.contains('word-tip')) { $('th-tip').classList.remove('word-tip'); renderTableHud(); }
@@ -2640,11 +2594,7 @@
       game.leftShown[p] = left;
       var note = lastNote(st, p);
       // 侵占：棋盘上占了多少格
-      if (st.pieceAt) {
-        var lawTags = [th('card.territory', { n: Engine.territory(st, p) })];
-        (st.laws || []).forEach(function (l) { if (l.target === p && lawTags.indexOf(wordText(l.prop)) < 0) lawTags.push(wordText(l.prop)); });
-        stateText += '<span class="pcard-tags">' + lawTags.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
-      }
+      if (st.pieceAt) stateText += '<span class="pcard-tags"><i>' + th('card.territory', { n: Engine.territory(st, p) }) + '</i></span>';
       // 成句：STOP 还剩几回合、FREE、NOT 护盾
       if (st.wordSpent) {
         var tags = [];
@@ -2857,7 +2807,7 @@
       return '<tr style="--i:' + k + '">' +
         '<td><span class="rank' + (r.rank === 1 ? ' first' : '') + '">' + r.rank + '</span></td>' +
         '<td><span class="who" style="--c:' + colorVar(r.player) + '"><i></i><span>' + escapeHtml(nameOf(r.player)) +
-        (tag ? '<span class="bonus">' + th(tag) + '</span>' : '') + (r.winBonus ? '<span class="bonus">WIN +' + r.winBonus + '</span>' : '') + '</span></span></td>' +
+        (tag ? '<span class="bonus">' + th(tag) + '</span>' : '') + '</span></span></td>' +
         '<td class="num left">' + (r.territory != null ? th('end.territory', { n: r.territory }) + '<small>' + th('end.pieces', { n: r.piecesLeft }) + '</small>' :
           th('end.pieces', { n: r.piecesLeft }) + '<small>' + th('end.cells', { n: r.remainingSquares }) + '</small>') + '</td>' +
         '</tr>';
