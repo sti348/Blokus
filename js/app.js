@@ -523,6 +523,19 @@
       if (v < 0 || (animSet && animSet[i])) return;
       self.drawCell(L, i, colorOf(v));
     });
+    // 侵占：句子的名词（IS 前面那一格）描一圈它自己的颜色——规则管的就是这个颜色
+    if (state.laws && state.laws.length) {
+      var gn = this.ctx;
+      gn.save();
+      state.laws.forEach(function (l) {
+        var nc = state.wordTiles[l.tile].noun;
+        gn.strokeStyle = colorOf(l.target);
+        gn.lineWidth = Math.max(2.5, L.box[nc * 4 + 2] * 0.14);
+        pathPoly(gn, cellPolyPx(L, nc));
+        gn.stroke();
+      });
+      gn.restore();
+    }
     // 侵占：上一步被吃掉的棋子描一圈亮边
     if (state.pieceAt && state.lastMove && state.lastMove.changes && !(anim && animT < 1)) {
       var g0 = this.ctx;
@@ -541,6 +554,8 @@
     if (state.wordKind) {
       var hotWords = {};
       if (state.lastMove && state.lastMove.rules) state.lastMove.rules.forEach(function (r) { r.cells.forEach(function (c) { hotWords[c] = true; }); });
+      // 侵占：成立的句子，字块描金边
+      if (state.laws) state.laws.forEach(function (l) { var tl = state.wordTiles[l.tile]; hotWords[tl.is] = hotWords[tl.eff] = true; });
       topo.cells.forEach(function (i) {
         var k = state.wordKind[i];
         if (!k || (animSet && animSet[i])) return;
@@ -847,7 +862,7 @@
   /* ---------- 成句：棋子上印的字 ---------- */
 
   // 字在所有语言里都用英文大写（颜色、IS、NOT、STOP、MORE、FREE）
-  var WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE' };
+  var WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK' };
   var NEUTRAL_WORD_COLOR = '#8b8f98';
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
@@ -1618,7 +1633,7 @@
   }
 
   function prepareView(resetXray) {
-    if (game.trayKind !== game.state.set.kind + (game.state.wordKind ? ':words' : '')) buildTray();
+    if (game.trayKind !== game.state.set.kind + ':' + game.state.mode) buildTray();
     if (!game.view) {
       game.view = new BoardView($('board'), function () { return game.state; }, gameOverlay);
       new ResizeObserver(function () { if (game.view.resize()) game.view.draw(); }).observe($('board'));
@@ -1703,7 +1718,7 @@
     var pl = cur();
     if (canAct()) {
       game.viewPlayer = null;
-      game.perPiece = Engine.movesPerPiece(st, st.current);
+      game.perPiece = Engine.movesPerPiece(st, st.current, true);
       var forb = Engine.forbiddenMask(st.board, st.topo, st.current);
       game.anchors = Engine.anchorMask(st.board, st.topo, st.current, pl, forb);
       game.anchorDots = game.anchors.list;
@@ -1800,11 +1815,29 @@
       if (ev.type === 'blocked') notes.push(t('toast.blocked', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'resign') notes.push(t('toast.stopped', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'rule') notes.push(ruleNote(st, ev));
+      else if (ev.type === 'law') notes.push(lawNote(st, ev.on, ev.off));
       else if (ev.type === 'infect') notes.push(infectNote(st, ev.changes.map(function (c) { return { from: c.from, to: c.to, size: st.pieces[c.piece].size }; })));
       else if (ev.type === 'skip') notes.push(t('toast.skip', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'bonus' && ev.player !== st.actions[st.actions.length - 1].player) notes.push(t('toast.bonus', { name: nameOf(st.players[ev.player]) }));
     }
     return notes;
+  }
+
+  // 侵占：字块写下的句子，例如「RED IS WEAK」（名词是 IS 前面那块棋子现在的颜色）
+  function lawText(st, l) { return wordText(Engine.WORD.NOUN, st.players[l.target].color) + ' IS ' + wordText(l.kind); }
+  function lawNote(st, on, off) {
+    var out = [];
+    if (on.length) out.push(t('law.on', { s: on.map(function (l) { return lawText(st, l); }).join(t('list.sep')) }));
+    if (off.length) out.push(t('law.off', { s: off.map(function (l) { return lawText(st, l); }).join(t('list.sep')) }));
+    return out.join(t('list.sep'));
+  }
+  // 没在试放时，提示栏列出现在成立的句子
+  function lawsNow() {
+    var st = game.state;
+    if (!st || !st.pieceAt || !st.laws || !st.laws.length) return '';
+    var seen = {};
+    return t('law.now', { s: st.laws.filter(function (l) { var k = l.target + ':' + l.kind; if (seen[k]) return false; seen[k] = true; return true; })
+      .map(function (l) { return lawText(st, l); }).join(t('list.sep')) });
   }
 
   // 侵占：一步棋吃掉的格子，例如「绿方电脑 吃掉红方电脑 5 格」；changes：[{ from, to, size }]
@@ -2177,7 +2210,7 @@
   function snapGhostToLegal() {
     var st = game.state, pi = game.sel.piece, oi = currentOrient();
     var filter = st.set.pieces.map(function (p, i) { return i === pi; });
-    var all = Engine.legalMoves(st, st.current, filter);
+    var all = Engine.legalMoves(st, st.current, filter, true);
     if (!all.length || !game.ghost) return;
     // 当前朝向放得下就保持朝向，否则换成放得下的朝向
     var same = all.filter(function (m) { return m.orient === oi; });
@@ -2416,14 +2449,34 @@
     if (!st || !st.pieceAt || !canAct() || game.sel.piece < 0) return '';
     var m = ghostMove();
     if (!m || Engine.checkPlacement(st, st.current, m.piece, m.orient, m.x, m.y) !== null) return '';
-    var changes = Engine.previewSpread(st, st.current, Engine.placementIndices(st, m.piece, m.orient, m.x, m.y));
-    return changes.length ? t('infect.preview', { s: infectNote(st, changes) }) : '';
+    var cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y);
+    if (Engine.WORD_TILE[m.piece]) {
+      // 字块：IS 前面那一格是谁的棋子，就写成谁的句子
+      var o = st.set.pieces[m.piece].orients[m.orient], isK = o.words.indexOf(Engine.WORD.IS);
+      var cols = st.topo.cols, ic = cells[isK], ec = cells[1 - isK];
+      var nx = 2 * (ic % cols) - ec % cols, ny = 2 * Math.floor(ic / cols) - Math.floor(ec / cols);
+      var who = nx >= 0 && ny >= 0 && nx < cols && ny < st.topo.rows ? st.board[ny * cols + nx] : -1;
+      return who >= 0 ? t('infect.preview', { s: lawText(st, { target: who, kind: Engine.WORD_TILE[m.piece] }) }) : t('law.empty');
+    }
+    var laws1 = null;
+    var changes = Engine.previewSpread(st, st.current, cells, function (s1) { laws1 = Engine.infectLaws(s1); });
+    var parts = [];
+    if (changes.length) parts.push(infectNote(st, changes));
+    if (laws1) {
+      var key = function (l) { return l.tile + ':' + l.target; }, before = {}, after = {};
+      st.laws.forEach(function (l) { before[key(l)] = true; });
+      laws1.forEach(function (l) { after[key(l)] = true; });
+      var on = laws1.filter(function (l) { return !before[key(l)]; }), off = st.laws.filter(function (l) { return !after[key(l)]; });
+      if (on.length || off.length) parts.push(lawNote(st, on, off));
+    }
+    return parts.length ? t('infect.preview', { s: parts.join(t('list.sep')) }) : '';
   }
 
   function updateWordHint() {
     var el = $('word-hint');
-    var text = wordPreview() || infectPreview();
+    var tip = wordPreview() || infectPreview(), text = tip || lawsNow();
     if (el) { el.textContent = text; el.hidden = !text; }
+    text = tip;   // 立体牌桌的提示条只在试放时换成预览，平时留给操作说明
     if (tableActive()) {
       if (text) { $('th-tip').textContent = text; $('th-tip').classList.add('word-tip'); }
       else if ($('th-tip').classList.contains('word-tip')) { $('th-tip').classList.remove('word-tip'); renderTableHud(); }
@@ -2594,7 +2647,11 @@
       game.leftShown[p] = left;
       var note = lastNote(st, p);
       // 侵占：棋盘上占了多少格
-      if (st.pieceAt) stateText += '<span class="pcard-tags"><i>' + th('card.territory', { n: Engine.territory(st, p) }) + '</i></span>';
+      if (st.pieceAt) {
+        var tagsI = [th('card.territory', { n: Engine.territory(st, p) })];
+        (st.laws || []).forEach(function (l) { var w = wordText(l.kind); if (l.target === p && tagsI.indexOf(w) < 0) tagsI.push(w); });
+        stateText += '<span class="pcard-tags">' + tagsI.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
+      }
       // 成句：STOP 还剩几回合、FREE、NOT 护盾
       if (st.wordSpent) {
         var tags = [];
@@ -2624,7 +2681,7 @@
 
   function buildTray() {
     var set = game.state.set;
-    game.trayKind = set.kind + (game.state.wordKind ? ':words' : '');
+    game.trayKind = set.kind + ':' + game.state.mode;
     var order = trayOrder(set);
     var tray = $('tray');
     tray.innerHTML = '';

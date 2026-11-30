@@ -1085,9 +1085,9 @@
   }
 
   // 每块剩余棋子当前可落子的数量
-  function movesPerPiece(state, p) {
+  function movesPerPiece(state, p, withWords) {
     var counts = new Array(state.set.count).fill(0);
-    forEachMove(state, p, function (piece) { counts[piece]++; });
+    forEachMove(state, p, function (piece) { counts[piece]++; }, null, withWords);
     return counts;
   }
 
