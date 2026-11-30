@@ -350,6 +350,24 @@
     return changes;
   }
 
+  // 试放一块棋子会染掉哪些棋子（局面不变）：返回 [{ piece（-1 = 这块新棋子）, from, to, size }]
+  function previewSpread(state, p, cells) {
+    var k = state.pieces.length, i;
+    state.pieces.push({ owner: p, player: p, piece: -1, size: cells.length, cells: cells });
+    for (i = 0; i < cells.length; i++) { state.board[cells[i]] = p; state.pieceAt[cells[i]] = k; }
+    var changes = spread(state, k);
+    for (i = changes.length - 1; i >= 0; i--) {
+      var c = changes[i], pc = state.pieces[c.piece];
+      pc.owner = c.from;
+      for (var j = 0; j < pc.cells.length; j++) state.board[pc.cells[j]] = c.from;
+    }
+    for (i = 0; i < cells.length; i++) { state.board[cells[i]] = EMPTY; state.pieceAt[cells[i]] = -1; }
+    state.pieces.pop();
+    return changes.map(function (c) {
+      return { piece: c.piece === k ? -1 : c.piece, from: c.from, to: c.to, size: c.piece === k ? cells.length : state.pieces[c.piece].size };
+    });
+  }
+
   // 侵占模式的得分：棋盘上属于自己的格子数
   function territory(state, p) {
     var n = 0, b = state.board;
@@ -1256,6 +1274,7 @@
     territory: territory,
     touchingPieces: touchingPieces,
     _spread: spread,
+    previewSpread: previewSpread,
     _forbiddenMask: forbiddenMask,
     _anchorMask: anchorMask,
     WORD: { NOUN: NOUN, IS: IS, NOT: NOT, STOP: STOP, MORE: MORE, FREE: FREE },

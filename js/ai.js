@@ -437,26 +437,14 @@
 
   // 试放一步，返回颜色变化（不改变局面）：{ gain（自己多出的格子，不算棋子本身）, lost（自己变灰的格子）, opp（对手少掉的格子）, grey（这块自己变灰） }
   function trySpread(state, p, m, cells) {
-    var k = state.pieces.length, i;
-    state.pieces.push({ owner: p, player: p, piece: m.piece, size: cells.length, cells: cells });
-    for (i = 0; i < cells.length; i++) { state.board[cells[i]] = p; state.pieceAt[cells[i]] = k; }
-    var changes = Engine._spread(state, k);
     var r = { gain: 0, lost: 0, opp: 0, fed: 0, grey: false, oppBy: {} };
-    changes.forEach(function (c) {
-      var sz = state.pieces[c.piece].size;
-      if (c.piece === k) { r.grey = true; r.lost += sz; if (c.to >= 0) r.fed += sz; return; }
+    Engine.previewSpread(state, p, cells).forEach(function (c) {
+      var sz = c.size;
+      if (c.piece < 0) { r.grey = true; r.lost += sz; if (c.to >= 0) r.fed += sz; return; }
       if (c.from === p) { r.lost += sz; if (c.to >= 0) r.fed += sz; return; }
-      else { r.opp += sz; r.oppBy[c.from] = (r.oppBy[c.from] || 0) + sz; }
+      r.opp += sz; r.oppBy[c.from] = (r.oppBy[c.from] || 0) + sz;
       if (c.to === p) r.gain += sz;
     });
-    // 还原
-    for (i = changes.length - 1; i >= 0; i--) {
-      var c = changes[i], pc = state.pieces[c.piece];
-      pc.owner = c.from;
-      for (var j = 0; j < pc.cells.length; j++) state.board[pc.cells[j]] = c.from;
-    }
-    for (i = 0; i < cells.length; i++) { state.board[cells[i]] = EMPTY; state.pieceAt[cells[i]] = -1; }
-    state.pieces.pop();
     return r;
   }
 

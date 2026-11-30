@@ -662,6 +662,19 @@ export function createTableView(host, api) {
         V.heldOrient = -1;
       }
     }
+    // 侵占：棋子的颜色跟着现在的主人走（被吞的染成对方的颜色，同归于尽的变灰）
+    if (st.pieceAt) {
+      const ownerOf = {};
+      st.pieces.forEach((pc) => { ownerOf[pc.player + ':' + pc.piece] = pc.owner; });
+      V.P.forEach((list) => list.forEach((pc) => {
+        const key = pc.player + ':' + pc.piece, o = key in ownerOf ? ownerOf[key] : pc.player;
+        const hex = o >= 0 ? (COLORS[st.players[o].color] || '#888888') : '#9aa0a8';
+        if (pc.colorHex === hex) return;
+        pc.colorHex = hex;
+        pc.mat.color.set(hex); pc.mat.emissive.set(hex);
+        if (pc.lineMat && pc.lineMat.color) pc.lineMat.color.set(hex).multiplyScalar(0.45);
+      }));
+    }
     // 成句：用过的效果字变淡
     if (st.wordSpent) {
       V.P.forEach((list) => list.forEach((pc) => {
