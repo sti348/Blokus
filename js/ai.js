@@ -446,7 +446,7 @@
     LAW_VALUE.self[K.STRONG] = 4; LAW_VALUE.opp[K.STRONG] = -2;
     LAW_VALUE.self[K.WEAK] = -8; LAW_VALUE.opp[K.WEAK] = 4;
     LAW_VALUE.self[K.STOP] = 3; LAW_VALUE.opp[K.STOP] = -1;
-    LAW_VALUE.self[K.SINK] = -3; LAW_VALUE.opp[K.SINK] = 0;   // 自己 SINK：碰谁都同归于尽，自对弈里胜率只有 7%
+    LAW_VALUE.self[K.SINK] = -10; LAW_VALUE.opp[K.SINK] = 1;   // 自己 SINK：碰谁都同归于尽，自对弈里胜率只有 4–7%（吞到别人的 SINK 句子等于吞了毒药）
   })();
   function lawsValue(state, p, laws) {
     var seen = {}, v = 0;
@@ -461,6 +461,8 @@
   }
 
   // 「再放一个字就成句」的空位对 p 的价值：自己能补上的好句子算一半，对手能往自己身上补 WEAK 的算风险
+  // 空位只是可能，按一半算（自对弈：按全额算时电脑忙着摆句子，困难对三个普通的胜率从 45% 掉到 29%）
+  var SLOT_W = 0.5;
   function lawSlots(state, p) {
     var K = Engine.WORD, kind = state.wordKind, owner = state.wordOwner, board = state.board;
     var cols = state.topo.cols, rows = state.topo.rows, n = state.players.length, v = 0;
@@ -518,7 +520,7 @@
       slots1 = lawSlots(s1, p);
       s1.players[p].remaining[m.piece] = true;
     } : null);
-    if (laws) r.laws = lawsValue(state, p, laws) - lawsValue(state, p, state.laws) + (slots1 - (state._slots0 || 0));
+    if (laws) r.laws = lawsValue(state, p, laws) - lawsValue(state, p, state.laws) + SLOT_W * (slots1 - (state._slots0 || 0));
     changes.forEach(function (c) {
       var sz = c.size;
       if (c.piece < 0) { r.grey = true; r.lost += sz; if (c.to >= 0) r.fed += sz; return; }

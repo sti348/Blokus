@@ -543,13 +543,15 @@
     if (state.wordKind) {
       var hotWords = {};
       if (state.lastMove && state.lastMove.rules) state.lastMove.rules.forEach(function (r) { r.cells.forEach(function (c) { hotWords[c] = true; }); });
+      // 侵占：现在成立的句子一直描金边
+      if (state.laws) state.laws.forEach(function (r) { r.cells.forEach(function (c) { hotWords[c] = true; }); });
       topo.cells.forEach(function (i) {
         var k = state.wordKind[i];
         if (!k || (animSet && animSet[i])) return;
         var o = state.wordOwner[i];
-        if (o < 0) self.drawCell(L, i, NEUTRAL_WORD_COLOR);     // 中立的 IS
+        if (o === -1) self.drawCell(L, i, NEUTRAL_WORD_COLOR);     // 中立的 IS
         // 用过的效果字变淡
-        self.drawWord(L, i, wordText(k, o >= 0 ? state.players[o].color : ''), !!(hotWords && hotWords[i]), state.wordSpent && state.wordSpent[i] ? 0.38 : 1);
+        self.drawWord(L, i, wordText(k, o === Engine.GREY ? 'grey' : o >= 0 ? state.players[o].color : ''), !!(hotWords && hotWords[i]), state.wordSpent && state.wordSpent[i] ? 0.38 : 1);
       });
     }
     // 上一步高亮
@@ -849,12 +851,16 @@
   /* ---------- 成句：棋子上印的字 ---------- */
 
   // 字在所有语言里都用英文大写（颜色、IS、NOT、STOP、MORE、FREE）
-  var WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE' };
+  var WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK', 10: 'SINK' };
   var NEUTRAL_WORD_COLOR = '#8b8f98';
   var GREY_COLOR = '#9aa0a8';
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
+  // 侵占：字的主人（颜色字显示现在主人的颜色，灰了就是 GREY）
+  function ownerColor(st, o) { return o === Engine.GREY ? 'grey' : o >= 0 ? st.players[o].color : ''; }
+  // 侵占：一句话的文字，例如「BLUE IS STRONG」
+  function lawText(st, l) { return wordText(Engine.WORD.NOUN, ownerColor(st, l.target)) + ' IS ' + wordText(l.prop); }
   // 这块棋子这个朝向印的字：[{ cell（第几格）, text, noun }]；不印字返回 null（color：棋子主人的颜色；orient 不给就用托盘里的朝向）
   function pieceWordInfo(st, pi, color, orient) {
     if (!st || !st.wordKind) return null;
@@ -1804,6 +1810,7 @@
       else if (ev.type === 'resign') notes.push(t('toast.stopped', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'rule') notes.push(ruleNote(st, ev));
       else if (ev.type === 'infect') notes.push(infectNote(st, ev.changes.map(function (c) { return { from: c.from, to: c.to, size: st.pieces[c.piece].size }; })));
+      else if (ev.type === 'law') notes.push(lawNote(st, ev.on, ev.off));
       else if (ev.type === 'skip') notes.push(t('toast.skip', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'bonus' && ev.player !== st.actions[st.actions.length - 1].player) notes.push(t('toast.bonus', { name: nameOf(st.players[ev.player]) }));
     }
@@ -1825,6 +1832,14 @@
     });
     var gs = Object.keys(grey);
     if (gs.length) out.push(t('infect.grey', { names: gs.map(function (q) { return nameOf(st.players[+q]); }).join(t('list.sep')), n: grey[gs[0]] }));
+    return out.join(t('list.sep'));
+  }
+
+  // 侵占：句子成立 / 被拆掉的提示
+  function lawNote(st, on, off) {
+    var out = [];
+    if (on.length) out.push(t('law.on', { s: on.map(function (l) { return lawText(st, l); }).join(t('list.sep')) }));
+    if (off.length) out.push(t('law.off', { s: off.map(function (l) { return lawText(st, l); }).join(t('list.sep')) }));
     return out.join(t('list.sep'));
   }
 
@@ -2406,7 +2421,7 @@
   // 成句：拿着印字的棋子悬停时，说出放在这里会成什么句子、有什么效果
   function wordPreview() {
     var st = game.state;
-    if (!st || !st.wordKind || !canAct() || game.sel.piece < 0) return '';
+    if (!st || !st.wordSpent || !canAct() || game.sel.piece < 0) return '';
     var m = ghostMove();
     if (!m || Engine.checkPlacement(st, st.current, m.piece, m.orient, m.x, m.y) !== null) return '';
     var words = Engine.wordCellsOf(st, m.piece, m.orient, m.x, m.y);
@@ -2426,14 +2441,34 @@
     if (!st || !st.pieceAt || !canAct() || game.sel.piece < 0) return '';
     var m = ghostMove();
     if (!m || Engine.checkPlacement(st, st.current, m.piece, m.orient, m.x, m.y) !== null) return '';
-    var changes = Engine.previewSpread(st, st.current, Engine.placementIndices(st, m.piece, m.orient, m.x, m.y));
-    return changes.length ? t('infect.preview', { s: infectNote(st, changes) }) : '';
+    var laws = st.laws ? [] : null;
+    var changes = Engine.previewSpread(st, st.current, Engine.placementIndices(st, m.piece, m.orient, m.x, m.y),
+      st.laws ? Engine.wordCellsOf(st, m.piece, m.orient, m.x, m.y) : null, laws);
+    var parts = [];
+    if (changes.length) parts.push(infectNote(st, changes));
+    if (laws) {
+      var key = function (l) { return l.target + ':' + l.prop; }, before = {}, after = {};
+      st.laws.forEach(function (l) { before[key(l)] = l; });
+      laws.forEach(function (l) { after[key(l)] = l; });
+      var on = laws.filter(function (l) { return !before[key(l)]; }), off = st.laws.filter(function (l) { return !after[key(l)]; });
+      if (on.length || off.length) parts.push(lawNote(st, on, off));
+    }
+    return parts.length ? t('infect.preview', { s: parts.join(t('list.sep')) }) : '';
+  }
+  // 侵占：没在试放时，提示栏列出现在成立的句子
+  function lawsNow() {
+    var st = game.state;
+    if (!st || !st.laws || !st.laws.length) return '';
+    var seen = {};
+    return t('law.now', { s: st.laws.filter(function (l) { var k = l.target + ':' + l.prop; if (seen[k]) return false; seen[k] = true; return true; })
+      .map(function (l) { return lawText(st, l); }).join(t('list.sep')) });
   }
 
   function updateWordHint() {
     var el = $('word-hint');
-    var text = wordPreview() || infectPreview();
+    var tip = wordPreview() || infectPreview(), text = tip || lawsNow();
     if (el) { el.textContent = text; el.hidden = !text; }
+    text = tip;   // 立体牌桌的提示条只在试放时换成预览，平时留给操作说明
     if (tableActive()) {
       if (text) { $('th-tip').textContent = text; $('th-tip').classList.add('word-tip'); }
       else if ($('th-tip').classList.contains('word-tip')) { $('th-tip').classList.remove('word-tip'); renderTableHud(); }
@@ -2604,9 +2639,13 @@
       game.leftShown[p] = left;
       var note = lastNote(st, p);
       // 侵占：棋盘上占了多少格
-      if (st.pieceAt) stateText += '<span class="pcard-tags"><i>' + th('card.territory', { n: Engine.territory(st, p) }) + '</i></span>';
+      if (st.pieceAt) {
+        var lawTags = [th('card.territory', { n: Engine.territory(st, p) })];
+        (st.laws || []).forEach(function (l) { if (l.target === p && lawTags.indexOf(wordText(l.prop)) < 0) lawTags.push(wordText(l.prop)); });
+        stateText += '<span class="pcard-tags">' + lawTags.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
+      }
       // 成句：STOP 还剩几回合、FREE、NOT 护盾
-      if (st.wordKind) {
+      if (st.wordSpent) {
         var tags = [];
         if (pl.skip > 0) tags.push('STOP ×' + pl.skip);
         if (pl.free > 0) tags.push('FREE');

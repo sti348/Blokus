@@ -789,7 +789,7 @@ input[type="text"]:disabled { color: var(--ink-soft); background: var(--surface)
 .rp-what { color: var(--ink-soft); white-space: nowrap; }
 .rp-note { grid-column: 3 / -1; font-size: 12px; font-weight: 400; color: var(--ink-soft); }
 
-.rules ol { padding-left: 1.4em; margin: 0 0 12px; display: grid; gap: 4px; }
+.rules ol, .rules ul { padding-left: 1.4em; margin: 0 0 12px; display: grid; gap: 4px; }
 .rules p { max-width: 65ch; }
 
 /* 立体视角按钮 */

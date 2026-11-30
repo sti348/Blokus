@@ -810,3 +810,84 @@ test('侵占：灰色的棋子会被感染——一样大或更大的棋子碰�
   assert.equal(Engine._spread(st, k).length, 0);
   assert.equal(st.pieces[g4].owner, G);
 });
+
+test('侵占规则：颜色 IS 属性 常驻；吞掉颜色字就偷到句子；STRONG/WEAK 只在被攻击时算；SINK 同归于尽；STOP 不吞也不被吞', () => {
+  const BLUE = 0, RED = 2, GREEN = 3, K = Engine.WORD, G = Engine.GREY;
+  const put = (st, p, cells, words) => {
+    const k = infectPut(st, p, cells);
+    (words || []).forEach((w, i) => { if (w) { const c = cells[i][1] * 20 + cells[i][0]; st.wordKind[c] = w; st.wordOwner[c] = p; } });
+    return k;
+  };
+  // 红方：RED(2,2) + 中立 IS(3,2) + 红方 STRONG(4,2) → RED IS STRONG
+  let st = infectGame();
+  st.board[2 * 20 + 3] = Engine.BLOCKED; st.wordKind[2 * 20 + 3] = K.IS; st.wordOwner[2 * 20 + 3] = -1;
+  const noun = put(st, RED, [[2, 2]], [K.NOUN]);
+  put(st, RED, [[4, 2], [5, 2], [6, 2], [7, 2]], [K.STRONG]);
+  let laws = Engine.infectLaws(st);
+  assert.deepEqual(laws.map((l) => [l.target, l.prop]), [[RED, K.STRONG]]);
+  st.laws = laws;
+  // 红方四格被五格攻击：被攻击时算 5 格，一样大 → 两块都变灰（没有 STRONG 时会被吞）
+  const red4 = put(st, RED, [[10, 10], [11, 10], [12, 10], [13, 10]]);
+  let k = put(st, GREEN, [[10, 11], [11, 11], [12, 11], [13, 11], [14, 11]]);
+  Engine._spread(st, k);
+  assert.equal(st.pieces[red4].owner, G);
+  // 红方的四格去攻击绿方四格：进攻方不加 STRONG，一样大 → 变灰
+  const g4 = put(st, GREEN, [[10, 15], [11, 15], [12, 15], [13, 15]]);
+  k = put(st, RED, [[10, 16], [11, 16], [12, 16], [13, 16]]);
+  Engine._spread(st, k);
+  assert.equal(st.pieces[g4].owner, G);
+  // 绿方用三格吞掉印着 RED 的单格（STRONG 让它被攻击时算 2 格）→ 句子变成 GREEN IS STRONG（偷规则）
+  k = put(st, GREEN, [[1, 1], [1, 2], [1, 3]]);
+  Engine._spread(st, k);
+  assert.equal(st.pieces[noun].owner, GREEN);
+  assert.equal(st.wordOwner[2 * 20 + 2], GREEN, '颜色字跟着换主人');
+  assert.deepEqual(Engine.infectLaws(st).map((l) => [l.target, l.prop]), [[GREEN, K.STRONG]]);
+
+  // WEAK：被攻击时少算 1 格，一样大的就能吞
+  st = infectGame();
+  st.laws = [{ target: RED, prop: K.WEAK, cells: [] }];
+  st.wordKind[0] = K.NOUN; st.wordOwner[0] = RED; st.wordKind[1] = K.IS; st.wordKind[2] = K.WEAK; st.wordOwner[2] = BLUE;
+  const r5 = put(st, RED, [[5, 9], [6, 9], [7, 9], [8, 9], [9, 9]]);
+  k = put(st, BLUE, [[5, 10], [6, 10], [7, 10], [8, 10], [9, 10]]);
+  Engine._spread(st, k);
+  assert.equal(st.pieces[r5].owner, BLUE);
+
+  // SINK：碰到就同归于尽，不论大小
+  st = infectGame();
+  st.wordKind[0] = K.NOUN; st.wordOwner[0] = RED; st.wordKind[1] = K.IS; st.wordKind[2] = K.SINK; st.wordOwner[2] = RED;
+  const r1 = put(st, RED, [[5, 9]]);
+  k = put(st, BLUE, [[5, 10], [6, 10], [7, 10], [8, 10], [9, 10]]);
+  Engine._spread(st, k);
+  assert.equal(st.pieces[r1].owner, G);
+  assert.equal(st.pieces[k].owner, G);
+
+  // STOP：不会被感染，也吞不了别人
+  st = infectGame();
+  st.wordKind[0] = K.NOUN; st.wordOwner[0] = RED; st.wordKind[1] = K.IS; st.wordKind[2] = K.STOP; st.wordOwner[2] = RED;
+  const r2 = put(st, RED, [[5, 9], [6, 9]]);
+  k = put(st, BLUE, [[5, 10], [6, 10], [7, 10], [8, 10], [9, 10]]);
+  assert.equal(Engine._spread(st, k).length, 0);
+  assert.equal(st.pieces[r2].owner, RED);
+  const b1 = put(st, BLUE, [[12, 12]]);
+  k = put(st, RED, [[12, 13], [13, 13], [14, 13], [15, 13], [16, 13]]);
+  assert.equal(Engine._spread(st, k).length, 0);
+  assert.equal(st.pieces[b1].owner, BLUE);
+});
+
+test('侵占规则：真实落子后报告句子成立 / 失效，重放一致', () => {
+  const cfg = Engine.buildConfig('infect', [0, 1, 2, 3].map((i) => ({ seat: i })));
+  let seed = 11, laws = 0;
+  const rng = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (let g = 0; g < 3; g++) {
+    const st = Engine.createGame(cfg);
+    while (!st.over) {
+      const m = AI.chooseMove(st, 'normal', { rng });
+      assert.equal(Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' }), null);
+    }
+    laws += st.events.filter((e) => e.type === 'law').length;
+    assert.deepEqual(Engine.infectLaws(st).map((l) => l.target + ':' + l.prop), st.laws.map((l) => l.target + ':' + l.prop));
+    const again = Engine.replay(cfg, st.actions);
+    assert.deepEqual([...again.wordOwner], [...st.wordOwner]);
+  }
+  assert.ok(laws > 0, '三局里至少有句子成立');
+});

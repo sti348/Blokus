@@ -487,7 +487,7 @@ export function createTableView(host, api) {
     return tex;
   }
   const labelGeo = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
-  const WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE' };
+  const WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK', 10: 'SINK' };
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
@@ -504,7 +504,10 @@ export function createTableView(host, api) {
     const shape = Geom.orientShape(st.set, pc.piece, orient);
     o.words.forEach((w, k) => {
       if (!w) return;
-      const m = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(wordText(w, st.players[pc.player].color)), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      // 侵占：颜色字跟着棋子现在的主人（灰了是 GREY）
+      const own = pc.ownerNow === undefined ? pc.player : pc.ownerNow;
+      const col = own === Engine.GREY ? 'grey' : st.players[own] ? st.players[own].color : '';
+      const m = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(wordText(w, col)), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
       m.userData.sharedGeo = true;
       m.raycast = () => {};
       m.renderOrder = 2;
@@ -673,6 +676,8 @@ export function createTableView(host, api) {
         pc.colorHex = hex;
         pc.mat.color.set(hex); pc.mat.emissive.set(hex);
         if (pc.lineMat && pc.lineMat.color) pc.lineMat.color.set(hex).multiplyScalar(0.45);
+        // 颜色字也换成新主人的颜色
+        if (pc.ownerNow !== o) { pc.ownerNow = o; if (pc.labels && pc.labels.length) { pc.labelKey = null; applyLabel(pc, pc.action ? pc.action.orient : pc.orient); } }
       }));
     }
     // 成句：用过的效果字变淡
