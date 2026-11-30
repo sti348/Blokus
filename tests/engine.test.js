@@ -533,6 +533,11 @@ test('成句：「颜色 IS」二连对准场上的 MORE，一步给自己成句
   assert.equal(Engine.applyAction(st, { type: 'place', piece: i2, orient: o2, x: 5, y: 2 }), null);
   assert.ok(st.events.some((e) => e.type === 'rule' && e.prop === WK.MORE && e.target === BLUE && e.player === BLUE));
   assert.equal(st.current, BLUE, '蓝方多走一回合');
+  // 这个 MORE 用掉了：别人再用颜色 + IS 对准它也不成句
+  assert.equal(st.wordSpent[at(7, 2)], 1);
+  putWord(st, 9, 2, WK.NOUN, GREEN); putIS(st, 8, 2);
+  assert.equal(Engine.sentencesWith(st, at(9, 2)).length, 0);
+  st.board[at(9, 2)] = 0; st.wordKind[at(9, 2)] = 0; st.board[at(8, 2)] = 0; st.wordKind[at(8, 2)] = 0; st.wordOwner[at(9, 2)] = -1;
   const m2 = Engine.legalMoves(st, BLUE)[0];
   assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m2)), null);
   assert.equal(st.current, YELLOW, '然后轮回黄方');

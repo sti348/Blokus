@@ -2760,7 +2760,7 @@
       title = winnersText(st);
     }
     $('end-title').textContent = title;
-    $('end-note').textContent = t(st.wordKind ? 'end.noteWords' : st.players[0].noBonus ? 'end.noteNoBonus' : 'end.noteBonus');
+    $('end-note').textContent = t(st.players[0].noBonus ? 'end.noteNoBonus' : 'end.noteBonus');
     $('end-rows').innerHTML = rows.map(function (r, k) {
       var tag = r.monoLast ? 'end.tagMono' : r.allPlaced ? 'end.tagAll' : r.player.resigned ? 'end.tagStopped' : '';
       return '<tr style="--i:' + k + '">' +
