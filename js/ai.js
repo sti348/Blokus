@@ -445,7 +445,8 @@
     var K = Engine.WORD;
     LAW_VALUE.self[K.STRONG] = 4; LAW_VALUE.opp[K.STRONG] = -2;
     LAW_VALUE.self[K.WEAK] = -8; LAW_VALUE.opp[K.WEAK] = 4;
-    LAW_VALUE.self[K.STOP] = 3; LAW_VALUE.opp[K.STOP] = -1;
+    // WIN 终局才算分：握着它值奖杯的八成，别人握着要去抢
+    LAW_VALUE.self[K.WIN] = Engine.WIN_BONUS * 0.8; LAW_VALUE.opp[K.WIN] = -Engine.WIN_BONUS * 0.4;
     LAW_VALUE.self[K.SINK] = -10; LAW_VALUE.opp[K.SINK] = 1;   // 自己 SINK：碰谁都同归于尽，自对弈里胜率只有 4–7%（吞到别人的 SINK 句子等于吞了毒药）
   })();
   function lawsValue(state, p, laws) {
@@ -468,7 +469,8 @@
     var cols = state.topo.cols, rows = state.topo.rows, n = state.players.length, v = 0;
     function free(i) { return i >= 0 && board[i] === EMPTY; }
     function at(x, y) { return x >= 0 && y >= 0 && x < cols && y < rows ? y * cols + x : -1; }
-    var oppWeak = false, oppNoun = false, iStrong = holdsWord(state, p, K.STRONG), iStop = holdsWord(state, p, K.STOP), iNoun = holdsWord(state, p, K.NOUN);
+    var oppWeak = false, oppNoun = false, iStrong = holdsWord(state, p, K.STRONG), iNoun = holdsWord(state, p, K.NOUN);
+    var winV = Engine.WIN_BONUS * 0.5;
     for (var o = 0; o < n; o++) {
       if (o === p) continue;
       if (holdsWord(state, o, K.WEAK)) oppWeak = true;
@@ -484,11 +486,12 @@
         var c2 = at(x + 2 * dx, y + 2 * dy);
         if (kind[a] === K.NOUN && free(c)) {
           if (owner[a] === p) {
-            if (iStrong) v += 4; else if (iStop) v += 1.5;
+            if (iStrong) v += 4;
             if (oppWeak) v -= 4;
           } else if (owner[a] >= 0 && holdsWord(state, p, K.WEAK)) v += 1.5;
         } else if (free(a) && Engine.INFECT_PROPS.indexOf(kind[c]) >= 0) {
           if (kind[c] === K.STRONG) { if (iNoun) v += 3; if (oppNoun) v -= 1.5; }
+          if (kind[c] === K.WIN) { if (iNoun) v += winV; if (oppNoun) v -= winV * 0.5; }
         }
       }
     }
@@ -497,7 +500,7 @@
     for (o = 0; o < n; o++) if (o !== p) { if (holdsPair(state, o, K.IS, K.WEAK, false)) oIW = true; if (holdsPair(state, o, K.NOUN, K.IS, true)) oNI = true; }
     for (i = 0; i < kind.length; i++) {
       var k = kind[i];
-      if (k !== K.NOUN && k !== K.STRONG) continue;
+      if (k !== K.NOUN && k !== K.STRONG && k !== K.WIN) continue;
       var x0 = i % cols, y0 = (i - x0) / cols;
       for (d = 0; d < 4; d++) {
         var b1 = at(x0 + Engine.READ_DIRS[d][0], y0 + Engine.READ_DIRS[d][1]), b2 = at(x0 + 2 * Engine.READ_DIRS[d][0], y0 + 2 * Engine.READ_DIRS[d][1]);
@@ -505,6 +508,7 @@
         if (k === K.NOUN && owner[i] === p && oIW) v -= 1.5;
         if (k === K.NOUN && owner[i] >= 0 && owner[i] !== p && iIW) v += 1;
         if (k === K.STRONG) { if (iNI) v += 1.5; if (oNI) v -= 0.8; }
+        if (k === K.WIN) { if (iNI) v += winV * 0.5; if (oNI) v -= winV * 0.3; }
       }
     }
     return v;

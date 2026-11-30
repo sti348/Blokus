@@ -432,10 +432,11 @@ export function createTableView(host, api) {
     // 成句：开局就在棋盘上的中立 IS
     if (st.wordKind && B.kind === 'square') {
       const neutralMat = new THREE.MeshStandardMaterial({ color: '#8b8f98', roughness: 0.5 });
+      const winMat = new THREE.MeshStandardMaterial({ color: '#6a4bc4', roughness: 0.35, metalness: 0.2 });   // 侵占：中央的 WIN 奖杯（紫色，不和黄方混淆）
       st.wordKind.forEach((k, i) => {
-        if (!k || st.wordOwner[i] >= 0) return;
+        if (!k || st.wordOwner[i] !== -1) return;
         const poly = B.cellPoly(i), c = B.cellCenter(i);
-        const block = new THREE.Mesh(cellGeometry(poly, frameTop + 0.03, B.pieceH, 0.9, 0.06), neutralMat);
+        const block = new THREE.Mesh(cellGeometry(poly, frameTop + 0.03, B.pieceH, 0.9, 0.06), k === Engine.WORD.WIN ? winMat : neutralMat);
         block.castShadow = true; block.receiveShadow = true;
         const label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(wordText(k)), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
         label.userData.sharedGeo = true;
@@ -487,7 +488,7 @@ export function createTableView(host, api) {
     return tex;
   }
   const labelGeo = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
-  const WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK', 10: 'SINK' };
+  const WORD_NAMES = { 2: 'IS', 3: 'WIN', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK', 10: 'SINK' };
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }

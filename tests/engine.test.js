@@ -504,7 +504,7 @@ test('成句：每块棋子都印着字，有的每格都有、有的只有一�
 });
 
 test('成句：上下左右四个方向都读，顺序必须是 颜色 IS 效果；断开不算；没有 WIN', () => {
-  assert.equal(Engine.WORD.WIN, undefined);
+  assert.ok(!Engine.WORD_EFFECTS.includes(Engine.WORD.WIN), '成句模式没有 WIN');
   for (const [dx, dy] of Engine.READ_DIRS) {
     const st = wordsGame();
     const x = 9, y = 9;
@@ -759,7 +759,7 @@ test('侵占：随机对局能下完，按棋盘上占的格子排名，重放�
     const again = Engine.replay(cfg, st.actions);
     assert.deepEqual([...again.board], [...st.board]);
     const rows = Engine.standings(st);
-    rows.forEach((r) => assert.equal(r.score, [...st.board].filter((v) => v === r.index).length));
+    rows.forEach((r) => assert.equal(r.score, [...st.board].filter((v) => v === r.index).length + r.winBonus));
     for (let k = 1; k < rows.length; k++) assert.ok(rows[k - 1].score >= rows[k].score);
     // 每块棋子的格子颜色和它的主人一致
     st.pieces.forEach((pc) => pc.cells.forEach((i) => assert.equal(st.board[i], pc.owner)));
@@ -861,17 +861,25 @@ test('侵占规则：颜色 IS 属性 常驻；吞掉颜色字就偷到句子；
   assert.equal(st.pieces[r1].owner, G);
   assert.equal(st.pieces[k].owner, G);
 
-  // STOP：不会被感染，也吞不了别人
+  // WIN：中央 2×2 是 WIN，8 个 IS 围着；颜色字放进空位就握住 WIN，终局多算 WIN_BONUS 格
   st = infectGame();
-  st.wordKind[0] = K.NOUN; st.wordOwner[0] = RED; st.wordKind[1] = K.IS; st.wordKind[2] = K.STOP; st.wordOwner[2] = RED;
-  const r2 = put(st, RED, [[5, 9], [6, 9]]);
-  k = put(st, BLUE, [[5, 10], [6, 10], [7, 10], [8, 10], [9, 10]]);
-  assert.equal(Engine._spread(st, k).length, 0);
-  assert.equal(st.pieces[r2].owner, RED);
-  const b1 = put(st, BLUE, [[12, 12]]);
-  k = put(st, RED, [[12, 13], [13, 13], [14, 13], [15, 13], [16, 13]]);
-  assert.equal(Engine._spread(st, k).length, 0);
-  assert.equal(st.pieces[b1].owner, BLUE);
+  const tiles = Engine.INFECT_TILES.map(([x, y, w]) => [x, y, w || 'I']);
+  assert.ok(tiles.filter((t) => t[2] === 'V').length === 4);
+  const keys = new Set(tiles.map((t) => t.join()));
+  for (const [x, y, w] of tiles) {
+    assert.ok(keys.has([19 - y, x, w].join()), '转 90° 对称');
+    assert.ok(keys.has([19 - x, y, w].join()), '左右对称');
+  }
+  st.laws = Engine.infectLaws(st);
+  assert.equal(st.laws.length, 0);
+  const slot = 7 * 20 + 9;           // (9,7)：往下读 (9,8) IS、(9,9) WIN
+  st.wordKind[slot] = K.NOUN; st.wordOwner[slot] = RED;
+  st.laws = Engine.infectLaws(st);
+  assert.deepEqual(st.laws.map((l) => [l.target, l.prop]), [[RED, K.WIN]]);
+  assert.ok(Engine.holdsWin(st, RED));
+  const rows = Engine.standings(st), red = rows.find((r) => r.index === RED);
+  assert.equal(red.winBonus, Engine.WIN_BONUS);
+  assert.equal(red.score, red.territory + Engine.WIN_BONUS);
 });
 
 test('侵占规则：真实落子后报告句子成立 / 失效，重放一致', () => {

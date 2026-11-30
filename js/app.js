@@ -549,7 +549,7 @@
         var k = state.wordKind[i];
         if (!k || (animSet && animSet[i])) return;
         var o = state.wordOwner[i];
-        if (o === -1) self.drawCell(L, i, NEUTRAL_WORD_COLOR);     // 中立的 IS
+        if (o === -1) self.drawCell(L, i, k === Engine.WORD.WIN ? WIN_TILE_COLOR : NEUTRAL_WORD_COLOR);     // 中立的 IS / 中央的 WIN 奖杯
         // 用过的效果字变淡
         self.drawWord(L, i, wordText(k, o === Engine.GREY ? 'grey' : o >= 0 ? state.players[o].color : ''), !!(hotWords && hotWords[i]), state.wordSpent && state.wordSpent[i] ? 0.38 : 1);
       });
@@ -851,9 +851,10 @@
   /* ---------- 成句：棋子上印的字 ---------- */
 
   // 字在所有语言里都用英文大写（颜色、IS、NOT、STOP、MORE、FREE）
-  var WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK', 10: 'SINK' };
+  var WORD_NAMES = { 2: 'IS', 3: 'WIN', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK', 10: 'SINK' };
   var NEUTRAL_WORD_COLOR = '#8b8f98';
   var GREY_COLOR = '#9aa0a8';
+  var WIN_TILE_COLOR = '#6a4bc4';   // 紫色：四方棋盘里没有这个玩家颜色，不会和黄方混淆
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
@@ -2856,7 +2857,7 @@
       return '<tr style="--i:' + k + '">' +
         '<td><span class="rank' + (r.rank === 1 ? ' first' : '') + '">' + r.rank + '</span></td>' +
         '<td><span class="who" style="--c:' + colorVar(r.player) + '"><i></i><span>' + escapeHtml(nameOf(r.player)) +
-        (tag ? '<span class="bonus">' + th(tag) + '</span>' : '') + '</span></span></td>' +
+        (tag ? '<span class="bonus">' + th(tag) + '</span>' : '') + (r.winBonus ? '<span class="bonus">WIN +' + r.winBonus + '</span>' : '') + '</span></span></td>' +
         '<td class="num left">' + (r.territory != null ? th('end.territory', { n: r.territory }) + '<small>' + th('end.pieces', { n: r.piecesLeft }) + '</small>' :
           th('end.pieces', { n: r.piecesLeft }) + '<small>' + th('end.cells', { n: r.remainingSquares }) + '</small>') + '</td>' +
         '</tr>';

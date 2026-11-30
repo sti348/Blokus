@@ -120,14 +120,14 @@
 
   // 字：颜色（名词）、IS、NOT，以及效果 STOP / MORE / FREE（没有 WIN：句子只改变节奏，胜负仍按格子数）。
   // 玩家手里没有 IS（自己的 IS 不能边贴自己的颜色，只会送给对手）：IS 只有棋盘上那 8 个中立的
-  var NOUN = 1, IS = 2, NOT = 4, STOP = 5, MORE = 6, FREE = 7, STRONG = 8, WEAK = 9, SINK = 10;
+  var NOUN = 1, IS = 2, WIN = 3, NOT = 4, STOP = 5, MORE = 6, FREE = 7, STRONG = 8, WEAK = 9, SINK = 10;
   var EFFECTS = [STOP, MORE, FREE];
   // 每块棋子每一格印的字，和 js/pieces.js 里 cells 的顺序对应：
   //   N 自己的颜色  I IS  S STOP  M MORE  F FREE  T NOT  . 不印字
   // 有的棋子每格都有字，有的只有一两格。同一块棋子里不能自带一句完整的话（见 checkLayout）。
   // 「颜色 IS」连在一起的棋子：把 IS 那头对准场上任何人的效果字，一步就给自己成句；
   // 「IS STOP」连在一起的棋子：把 IS 那头对准对手的颜色，一步就让他停一回合
-  var WORD_LETTERS = { N: NOUN, I: IS, S: STOP, M: MORE, F: FREE, T: NOT, P: STRONG, W: WEAK, K: SINK, '.': 0 };
+  var WORD_LETTERS = { N: NOUN, I: IS, S: STOP, M: MORE, F: FREE, T: NOT, P: STRONG, W: WEAK, K: SINK, V: WIN, '.': 0 };
   // 自对弈调出来的排布：效果字用过就失效，所以每种效果字的个数大致就是它一局能触发的次数
   // （MORE 两个：多了会人人连走、先手占便宜；FREE 四个；STOP 十个，三块「IS STOP」组合；NOT 五个）
   var WORD_LAYOUT = {
@@ -141,14 +141,26 @@
 
   // 侵占（Baba 规则）：一部分棋子印字。颜色字显示这块棋子现在主人的颜色（被吞就跟着变，变灰就是 GREY）；
   //   P STRONG（比大小多算 1 格）  W WEAK（少算 1 格）  K SINK（碰到就同归于尽）  S STOP（不会被感染，也吞不了别人）
-  var INFECT_PROPS = [STRONG, WEAK, SINK, STOP];
+  // WIN：终局时握着「颜色 IS WIN」的人多算 WIN_BONUS 格（奖杯：要守到最后一步，别人可以吞掉颜色字把它偷走）。
+  // WIN 只摆在棋盘中央，谁都没有印着 WIN 的棋子（自对弈：人人手里都有 WIN 时，大家在家门口各成一句，奖杯几乎不换手）
+  var INFECT_PROPS = [STRONG, WEAK, SINK, WIN];
+  var WIN_BONUS = 6;      // 8 以上时没握到 WIN 的人几乎赢不了；5 时电脑干脆不去争
   // 属性字都印在棋子的端头（三面朝外，好接成句）；「颜色 IS」二连一步给自己成句，「IS WEAK」三连一步给对手挂上 WEAK
   var INFECT_LAYOUT = {
-    I1: 'N', I2: 'NI', I3: 'IW.', V3: '.N.', I4: 'P...', L4: 'W...', T4: 'P...', Z5: 'K....', X5: 'S....', N5: 'N....'
+    I1: 'N', I2: 'NI', I3: 'IW.', V3: '.N.', I4: 'P...', L4: 'W...', T4: 'P...', Z5: 'K....', N5: 'N....'
   };
   var INFECT_ARRAYS = {};
   Object.keys(INFECT_LAYOUT).forEach(function (id) { INFECT_ARRAYS[id] = INFECT_LAYOUT[id].split('').map(function (ch) { return WORD_LETTERS[ch]; }); });
   var INFECT_SET = Pieces.wordSet(INFECT_ARRAYS);
+  // 开局摆在棋盘上的中立字块 [x, y, 字母（默认 IS）]，绕中心转 90°、左右翻都对称：
+  //   中央 2×2 是 WIN，一圈 8 个 IS 围着它——8 个空位里放下颜色字就握住 WIN（奖杯在正中间，开局就有人去抢）；
+  //   每人家门口还有 1 个 IS，用来慢慢凑 STRONG 之类的句子。
+  //   （自对弈：只用 4 个 IS 做风车形时，风车的转向和行棋顺序叠在一起，困难电脑里红方胜率七成）
+  var INFECT_TILES = [
+    [9, 9, 'V'], [10, 9, 'V'], [9, 10, 'V'], [10, 10, 'V'],
+    [9, 8], [10, 8], [11, 9], [11, 10], [10, 11], [9, 11], [8, 10], [8, 9],
+    [5, 5], [14, 5], [14, 14], [5, 14]
+  ];
   var INFECT_WORDS = INFECT_SET.pieces.map(function (pc) { return (INFECT_ARRAYS[pc.id] || []).filter(Boolean); });
   // 每块棋子印了哪些字（按棋子下标）
   var PIECE_WORDS = WORD_SET.pieces.map(function (pc) { return (WORD_ARRAYS[pc.id] || []).filter(Boolean); });
@@ -357,11 +369,10 @@
     var mods = state.laws ? lawMods(infectLaws(state)) : {};
     // STRONG / WEAK 只在被攻击时算，进攻方按本身的格数（自对弈：进攻也算时，先拿到 STRONG 的人一路吞，赢面七成、平均领先 65 格）
     var owner = X.owner, px = X.size, greyed = false;
-    if (has(mods, owner, STOP)) return changes;          // STOP：吞不了别人
     var sinkX = has(mods, owner, SINK);
     touchingPieces(state, k).forEach(function (q) {
       var Q = state.pieces[q];
-      if (Q.owner === owner || has(mods, Q.owner, STOP)) return;   // STOP：不会被感染
+      if (Q.owner === owner) return;
       var pq = power(mods, Q);
       // SINK：碰到就同归于尽，不论大小（灰块本来就是灰的，只有自己沉下去）
       if (sinkX || (Q.owner !== GREY && has(mods, Q.owner, SINK))) {
@@ -418,6 +429,11 @@
     return changes.map(function (c) {
       return { piece: c.piece === k ? -1 : c.piece, from: c.from, to: c.to, size: c.piece === k ? cells.length : state.pieces[c.piece].size };
     });
+  }
+
+  // 侵占模式：终局时谁握着 WIN（同一个人有几句也只算一次）
+  function holdsWin(state, p) {
+    return !!(state.laws && state.laws.some(function (l) { return l.prop === WIN && l.target === p; }));
   }
 
   // 侵占模式的得分：棋盘上属于自己的格子数
@@ -904,10 +920,10 @@
       state.pieces = [];                                  // [{ owner, player（原主）, piece, size, cells }]
       state.wordKind = new Int8Array(topo.n);
       state.wordOwner = new Int8Array(topo.n).fill(-1);   // 颜色字跟着棋子现在的主人（GREY = 灰）
-      NEUTRAL_IS.forEach(function (c) {
+      INFECT_TILES.forEach(function (c) {
         var i = c[1] * topo.cols + c[0];
         board[i] = BLOCKED;
-        state.wordKind[i] = IS;
+        state.wordKind[i] = c[2] ? WORD_LETTERS[c[2]] : IS;
         state.wordOwner[i] = -1;
       });
       state.laws = [];                                    // 现在成立的句子 [{ target, prop, cells }]
@@ -1323,8 +1339,9 @@
       return {
         index: pl.index,
         player: pl,
-        score: state.pieceAt ? territory(state, pl.index) : scoreOf(pl),
+        score: state.pieceAt ? territory(state, pl.index) + (holdsWin(state, pl.index) ? WIN_BONUS : 0) : scoreOf(pl),
         territory: state.pieceAt ? territory(state, pl.index) : null,
+        winBonus: state.pieceAt && holdsWin(state, pl.index) ? WIN_BONUS : 0,
         placedSquares: total - pl.remainingSquares,
         remainingSquares: pl.remainingSquares,
         piecesLeft: pl.remaining.filter(Boolean).length,
@@ -1351,9 +1368,12 @@
     previewSpread: previewSpread,
     _forbiddenMask: forbiddenMask,
     _anchorMask: anchorMask,
-    WORD: { NOUN: NOUN, IS: IS, NOT: NOT, STOP: STOP, MORE: MORE, FREE: FREE, STRONG: STRONG, WEAK: WEAK, SINK: SINK },
+    WIN_BONUS: WIN_BONUS,
+    holdsWin: holdsWin,
+    WORD: { NOUN: NOUN, IS: IS, WIN: WIN, NOT: NOT, STOP: STOP, MORE: MORE, FREE: FREE, STRONG: STRONG, WEAK: WEAK, SINK: SINK },
     INFECT_PROPS: INFECT_PROPS,
     INFECT_LAYOUT: INFECT_LAYOUT,
+    INFECT_TILES: INFECT_TILES,
     infectLaws: infectLaws,
     WORD_EFFECTS: EFFECTS,
     WORD_LAYOUT: WORD_LAYOUT,
