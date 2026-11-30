@@ -532,7 +532,8 @@
         if (!k || (animSet && animSet[i])) return;
         var o = state.wordOwner[i];
         if (o < 0) self.drawCell(L, i, NEUTRAL_WORD_COLOR);     // 中立的 IS
-        self.drawWord(L, i, wordText(k, o >= 0 ? state.players[o].color : ''), !!(hotWords && hotWords[i]));
+        // 用过的效果字变淡
+        self.drawWord(L, i, wordText(k, o >= 0 ? state.players[o].color : ''), !!(hotWords && hotWords[i]), state.wordSpent && state.wordSpent[i] ? 0.38 : 1);
       });
     }
     // 上一步高亮
@@ -657,6 +658,12 @@
       g.stroke();
     }
     g.font = '800 ' + size.toFixed(1) + 'px Rubik, system-ui, sans-serif';
+    // 量一下实际宽度，超出格子就缩小（相邻两格都有字时不会挤在一起）
+    var mw = g.measureText(text).width;
+    if (mw > w * 0.84) {
+      size *= w * 0.84 / mw;
+      g.font = '800 ' + size.toFixed(1) + 'px Rubik, system-ui, sans-serif';
+    }
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.lineWidth = Math.max(1, size * 0.18);
@@ -685,7 +692,7 @@
         '<polygon points="' + fmtPts(shrink(pts, c, 0.46)) + '" fill="#fff" fill-opacity="0.2"/>';
       var word = words && words.filter(function (w) { return w.cell === k; })[0];
       if (word) {
-        var fs = Math.min(0.42, 1.4 / Math.max(2.2, word.text.length * 0.62));
+        var fs = Math.min(0.42, 0.86 / (word.text.length * 0.62));
         out += '<text class="pw' + (word.noun ? ' pw-noun' : '') + '" x="' + c[0].toFixed(3) + '" y="' + (c[1] + fs * 0.36).toFixed(3) +
           '" font-size="' + fs.toFixed(3) + '" font-weight="800" text-anchor="middle" fill="#fff" stroke="rgba(0,0,0,.3)" stroke-width="' + (fs * 0.12).toFixed(3) +
           '" paint-order="stroke" font-family="Rubik,system-ui,sans-serif">' + escapeHtml(word.text) + '</text>';
@@ -2591,7 +2598,8 @@
       b.setAttribute('aria-label', t('piece.aria', { piece: pieceName(piece), n: piece.size }));
       var wi = pieceWordInfo(game.state, pi, '');
       b.innerHTML = (set.dims === 3 ? View3D.pieceSVG(piece.orients[piece.display], null, null, set.kind) : pieceSVG(piece.orients[piece.display], set.maxBox, wi)) +
-        (wi ? '<span class="pw-badge">' + wordBadge(wi) + '</span>' : '');
+        // 角标只给印一两个字的棋子；字多的棋子选中后在预览里看
+        (wi && wi.length <= 2 ? '<span class="pw-badge">' + wordBadge(wi) + '</span>' : '');
       b.addEventListener('click', function () { selectPiece(pi); });
       tray.appendChild(b);
     });

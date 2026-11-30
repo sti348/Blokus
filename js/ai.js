@@ -284,6 +284,8 @@
     var cols = state.topo.cols, rows = state.topo.rows, n = state.players.length, out = [];
     var EFF = Engine.WORD_EFFECTS;
     function free(i) { return i >= 0 && board[i] === EMPTY && kind[i] === 0; }
+    var spent = state.wordSpent;
+    function eff(i) { return i >= 0 && EFF.indexOf(kind[i]) >= 0 && !(spent && spent[i]); }
     function placers(word, not1, not2, only) {
       var list = [];
       for (var o = 0; o < n; o++) {
@@ -302,14 +304,14 @@
         EFF.forEach(function (e) { add(c, e, owner[a], e, false, placers(e, owner[b], -1)); });
         add(c, K.NOT, owner[a], K.STOP, true, placers(K.NOT, owner[b], -1));   // 「颜色 IS NOT」：对 STOP 免疫
       }
-      if (free(a) && kind[b] === K.IS && EFF.indexOf(kind[c]) >= 0) {
+      if (free(a) && kind[b] === K.IS && eff(c)) {
         for (var t = 0; t < n; t++) if (t !== owner[b]) add(a, K.NOUN, t, kind[c], false, placers(K.NOUN, -1, -1, t));
       }
-      if (kind[a] === K.NOUN && free(b) && EFF.indexOf(kind[c]) >= 0) {
+      if (kind[a] === K.NOUN && free(b) && eff(c)) {
         add(b, K.IS, owner[a], kind[c], false, placers(K.IS, owner[a], owner[c]));
       }
       // 两个空格 + 效果字：拿着「颜色 IS」棋子的人一步就能给自己成句
-      if (free(a) && free(b) && (EFF.indexOf(kind[c]) >= 0 || kind[c] === K.NOT)) {
+      if (free(a) && free(b) && (eff(c) || (kind[c] === K.NOT && !(spent && spent[c])))) {
         for (var q = 0; q < n; q++) {
           if (q !== owner[c] && holdsPair(state, q, K.NOUN, K.IS, true)) {
             add(a, K.NOUN, q, kind[c] === K.NOT ? K.STOP : kind[c], kind[c] === K.NOT, [q], [a, b]);

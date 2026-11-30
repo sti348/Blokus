@@ -148,6 +148,8 @@
   // STOP：跳过下一个回合，回来后下一块不用角接（试玩：只跳过不补偿时，被 STOP 的人胜率从 25% 掉到 7%，
   // 而放 STOP 几乎没有代价；补上 FREE 后回到两到三成，被围住的人也能跳出去）
   var STOP_TURNS = 1;
+  // 效果字（STOP / MORE / FREE / NOT）成过一次句就用掉了；颜色和 IS 可以反复用
+  var SPEND = !(typeof process !== 'undefined' && process.env && process.env.SPEND === '0');
   // 护盾「颜色 IS NOT」只管两轮（试玩：整局有效时人人在家门口先上护盾，STOP 再也打不进去）
   var SHIELD_ROUNDS = 2;
   // 开局摆好、不属于任何人的 IS（绕中心转 90° 对称，每个座位面对的局面相同）：
@@ -174,11 +176,12 @@
   // 把一步棋上的字写到试算用（或真实）的字表里，返回经过这些新字的句子（同一句只算一次）
   function sentencesOfMove(state, words, p) {
     words.forEach(function (w) { state.wordKind[w.cell] = w.word; state.wordOwner[w.cell] = p; });
+    // 同一句只算一次；同一个效果字一步里也只能用一次
     var seen = {}, out = [];
     words.forEach(function (w) {
       sentencesWith(state, w.cell).forEach(function (s) {
-        var key = s.cells.join(',');
-        if (!seen[key]) { seen[key] = true; out.push(s); }
+        var key = s.cells.join(','), eff = 'e' + s.cells[2];
+        if (!seen[key] && !(SPEND && seen[eff])) { seen[key] = seen[eff] = true; out.push(s); }
       });
     });
     return out;
@@ -206,6 +209,7 @@
         };
         var a = at(0), b = at(1), c = at(2), e = at(3);
         if (back > 2 || a < 0 || b < 0 || c < 0 || kind[a] !== NOUN || kind[b] !== IS) continue;
+        if (state.wordSpent && state.wordSpent[c]) continue;
         if (EFFECTS.indexOf(kind[c]) >= 0) out.push({ target: owner[a], prop: kind[c], not: false, cells: [a, b, c] });
         // 「颜色 IS NOT」：护盾，本局不再被 STOP（也把自己句子的空位占住）
         else if (kind[c] === NOT) out.push({ target: owner[a], prop: STOP, not: true, cells: [a, b, c] });
@@ -223,6 +227,7 @@
     list.sort(function (a, b) { return (b.not ? 1 : 0) - (a.not ? 1 : 0); });
     list.forEach(function (s) {
       var pl = state.players[s.target];
+      if (SPEND && state.wordSpent && s.cells.length === 3) state.wordSpent[s.cells[2]] = 1;
       var ev = { type: 'rule', player: by, target: s.target, prop: s.prop, not: s.not, cells: s.cells, at: state.actions.length };
       if (!pl) return;
       if (s.not) {
@@ -719,6 +724,7 @@
     if (MODES[mode].words) {
       state.wordKind = new Int8Array(topo.n);
       state.wordOwner = new Int8Array(topo.n).fill(-1);
+      state.wordSpent = new Uint8Array(topo.n);   // 用过的效果字（成过一次句就失效）
       state.winners = null;
       state.bonus = [];         // MORE：马上要多走一回合的玩家
       state.returnTo = null;    // 多走的回合结束后，轮回到谁

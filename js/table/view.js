@@ -506,6 +506,7 @@ export function createTableView(host, api) {
       m.raycast = () => {};
       m.renderOrder = 2;
       m.position.set(shape[k].c[0], V.board.pieceH / 2 + 0.006, shape[k].c[2]);
+      m.userData.k = k;
       pc.mesh.add(m);
       pc.labels.push(m);
     });
@@ -657,6 +658,17 @@ export function createTableView(host, api) {
         held.where = 'held';
         V.heldOrient = -1;
       }
+    }
+    // 成句：用过的效果字变淡
+    if (st.wordSpent) {
+      V.P.forEach((list) => list.forEach((pc) => {
+        if (pc.where !== 'board' || !pc.action || !pc.labels) return;
+        const o = st.set.pieces[pc.piece].orients[pc.action.orient];
+        pc.labels.forEach((m) => {
+          const k = m.userData.k, cell = (pc.action.y + o.flat[k * 2 + 1]) * st.topo.cols + pc.action.x + o.flat[k * 2];
+          m.material.opacity = st.wordSpent[cell] ? 0.35 : 1;
+        });
+      }));
     }
     // 最后一步发光
     const lm = st.lastMove;
