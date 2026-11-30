@@ -433,6 +433,87 @@
     return { moves: ok.length ? ok : safe };
   }
 
+  /* ---------- 侵占：碰到更小的对手棋子就染成自己的颜色 ---------- */
+
+  // 试放一步，返回颜色变化（不改变局面）：{ gain（自己多出的格子，不算棋子本身）, lost（自己变灰的格子）, opp（对手少掉的格子）, grey（这块自己变灰） }
+  function trySpread(state, p, m, cells) {
+    var k = state.pieces.length, i;
+    state.pieces.push({ owner: p, player: p, piece: m.piece, size: cells.length, cells: cells });
+    for (i = 0; i < cells.length; i++) { state.board[cells[i]] = p; state.pieceAt[cells[i]] = k; }
+    var changes = Engine._spread(state, k);
+    var r = { gain: 0, lost: 0, opp: 0, fed: 0, grey: false, oppBy: {} };
+    changes.forEach(function (c) {
+      var sz = state.pieces[c.piece].size;
+      if (c.piece === k) { r.grey = true; r.lost += sz; if (c.to >= 0) r.fed += sz; return; }
+      if (c.from === p) { r.lost += sz; if (c.to >= 0) r.fed += sz; return; }
+      else { r.opp += sz; r.oppBy[c.from] = (r.oppBy[c.from] || 0) + sz; }
+      if (c.to === p) r.gain += sz;
+    });
+    // 还原
+    for (i = changes.length - 1; i >= 0; i--) {
+      var c = changes[i], pc = state.pieces[c.piece];
+      pc.owner = c.from;
+      for (var j = 0; j < pc.cells.length; j++) state.board[pc.cells[j]] = c.from;
+    }
+    for (i = 0; i < cells.length; i++) { state.board[cells[i]] = EMPTY; state.pieceAt[cells[i]] = -1; }
+    state.pieces.pop();
+    return r;
+  }
+
+  // 对手 o 手里最大的棋子有几格
+  function biggestLeft(state, o) {
+    var pl = state.players[o], best = 0;
+    if (!pl || pl.done || pl.resigned) return 0;
+    for (var pi = 0; pi < pl.remaining.length; pi++) if (pl.remaining[pi]) best = Math.max(best, state.set.pieces[pi].size);
+    return best;
+  }
+
+  /**
+   * 侵占模式下先看颜色传导：每步算「吞掉的格子 + 对手少掉的格子 − 自己变灰的格子 − 下一轮被更大的棋子吞掉的风险」，
+   * 明显有利的直接在这些里选，明显吃亏的不下。返回缩小后的 { moves }；不是侵占模式返回 null
+   */
+  function infectPlan(state, p, moves, level, rng) {
+    if (!state.pieceAt || !moves.length || level === 'easy') return null;
+    var n = state.players.length, topo = state.topo;
+    // 对手现在的角点：新棋子旁边的空格要是对手够得着、他手里又有更大的棋子，就有被吞的风险
+    var opp = [];
+    for (var o = 0; o < n; o++) {
+      if (o === p || state.players[o].done) continue;
+      var forb = Engine._forbiddenMask(state.board, topo, o);
+      opp.push({ o: o, big: biggestLeft(state, o), mark: Engine._anchorMask(state.board, topo, o, state.players[o], forb).mark });
+    }
+    var lead = [];
+    for (o = 0; o < n; o++) lead[o] = Engine.territory(state, o);
+    var myT = lead[p], scored = [];
+    for (var i = 0; i < moves.length; i++) {
+      var m = moves[i], cells = moveIndices(state, m);
+      var r = trySpread(state, p, m, cells);
+      // 打压领先的对手更值
+      var hurt = 0;
+      for (var q in r.oppBy) hurt += r.oppBy[q] * (lead[q] > myT ? 0.7 : 0.4);
+      // 同归于尽：四人局里两败俱伤等于便宜了另外两家，自己变灰的格子按 1.6 倍扣
+      var bonus = r.gain * 1.0 + hurt - r.lost * 1.6 - r.fed * 0.4;
+      if (!r.grey) {
+        var risk = 0;
+        for (var a = 0; a < opp.length && !risk; a++) {
+          if (opp[a].big <= cells.length) continue;
+          for (var c = 0; c < cells.length && !risk; c++) {
+            var e = topo.edges[cells[c]];
+            for (var j = 0; j < e.length; j++) if (state.board[e[j]] === EMPTY && opp[a].mark[e[j]] && cells.indexOf(e[j]) < 0) { risk = cells.length * 0.6; break; }
+          }
+        }
+        bonus -= risk;
+      }
+      scored.push({ m: m, bonus: bonus });
+    }
+    var best = scored.reduce(function (x, y) { return y.bonus > x.bonus ? y : x; });
+    if (best.bonus >= 3 && (level !== 'normal' || rng() < 0.7)) {
+      return { moves: scored.filter(function (s) { return s.bonus >= best.bonus - 1; }).map(function (s) { return s.m; }) };
+    }
+    var ok = scored.filter(function (s) { return s.bonus > -2; }).map(function (s) { return s.m; });
+    return { moves: ok.length ? ok : moves };
+  }
+
   /* ---------- 大师：候选走法各推演几轮 ---------- */
 
   // 推演里每人按贪心选法走（noise > 0 时加一点随机，用于多次推演）
@@ -503,7 +584,8 @@
     this.state = state;
     this.p = state.current;
     this.rng = o.rng || Math.random;
-    var plan = wordPlan(state, this.p, Engine.legalMoves(state, this.p), 'expert', this.rng);
+    var all = Engine.legalMoves(state, this.p);
+    var plan = wordPlan(state, this.p, all, 'expert', this.rng) || infectPlan(state, this.p, all, 'expert', this.rng);
     this.ranked = plan && plan.move ? rankMoves(state, 1, [plan.move]) : rankMoves(state, o.width, plan && plan.moves);
     var n = state.players.length;
     this.seq = [];
@@ -604,7 +686,7 @@
     var moves = Engine.legalMoves(state, p);
     if (!moves.length) return null;
     if (moves.length === 1) return moves[0];
-    var plan = wordPlan(state, p, moves, level, rng);
+    var plan = wordPlan(state, p, moves, level, rng) || infectPlan(state, p, moves, level, rng);
     if (plan) {
       if (plan.move) return plan.move;
       // 字限制了可选的走法时，大师也只在这些走法里比较
@@ -624,6 +706,7 @@
     rankMoves: rankMoves,
     ExpertSearch: ExpertSearch,
     _wordPlan: wordPlan,
+    _infectPlan: infectPlan,
     _openings: openings,
     _effectValue: effectValue,
     // 暴露给调参脚本

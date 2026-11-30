@@ -11,6 +11,7 @@
   var SETS = Pieces.SETS;
   var EMPTY = -1;
   var BLOCKED = -2;
+  var GREY = -3;          // 侵占：同归于尽的棋子，谁的都不算
 
   var FOUR = [
     { color: 'blue', label: '蓝' },
@@ -84,6 +85,20 @@
       // 原版只比剩下的格子数，没有全部放完的奖励分
       bonus: false,
       seats: SIX
+    },
+    // 侵占：标准棋盘和落子规则；新放的棋子边贴边碰到对手更小的棋子，就把它染成自己的颜色，
+    // 一样大则两块都变灰。按棋盘上占的格子数排名
+    infect: {
+      name: '侵占',
+      shape: 'square',
+      size: 20,
+      infect: true,
+      seats: [
+        { color: 'blue', label: '蓝', start: [0, 0] },
+        { color: 'yellow', label: '黄', start: [19, 0] },
+        { color: 'red', label: '红', start: [19, 19] },
+        { color: 'green', label: '绿', start: [0, 19] }
+      ]
     },
     // 成句：标准棋盘，每块棋子都印着一个字；字借棋盘上中立的 IS 连成「颜色 IS 效果」就生效一次。
     // 没有靠句子直接获胜的字，胜负仍按剩下的格子数
@@ -249,6 +264,97 @@
       }
       state.events.push(ev);
     });
+  }
+
+  /* ================= 侵占：颜色传导 ================= */
+
+  // 连锁：被染色的棋子会不会接着去染它旁边更小的对手棋子（大小一路变小，一定会停）
+  // 自对弈定下的规则：
+  //   只有新放的棋子去碰别人（双向时被吞的人连角点一起丢，一局短十步、早早出局的人多）；
+  //   一样大时一换一（同时碰到几块一样大的、全都变灰时，一块五格换对手三块五格，棋盘三成是灰的）；
+  //   传导顺着被吞那方自己的棋子往下走（只让被染色的棋子再去碰别人时，一局连锁不到 0.1 次）
+  var GREY_ONE = true;
+  // 和第 k 块棋子边贴边的其他棋子（下标）
+  function touchingPieces(state, k) {
+    var topo = state.topo, cells = state.pieces[k].cells, seen = {}, out = [];
+    for (var i = 0; i < cells.length; i++) {
+      var e = topo.edges[cells[i]];
+      for (var j = 0; j < e.length; j++) {
+        var q = state.pieceAt[e[j]];
+        if (q >= 0 && q !== k && !seen[q]) { seen[q] = true; out.push(q); }
+      }
+    }
+    return out;
+  }
+  // 和第 k 块棋子角对角或边贴边、属于 owner 的棋子（传导用）
+  function linkedPieces(state, k, owner) {
+    var topo = state.topo, cells = state.pieces[k].cells, seen = {}, out = [];
+    for (var i = 0; i < cells.length; i++) {
+      var nb = topo.edges[cells[i]].concat(topo.corners[cells[i]]);
+      for (var j = 0; j < nb.length; j++) {
+        var q = state.pieceAt[nb[j]];
+        if (q >= 0 && q !== k && !seen[q] && state.pieces[q].owner === owner) { seen[q] = true; out.push(q); }
+      }
+    }
+    return out;
+  }
+  function recolor(state, k, owner) {
+    var pc = state.pieces[k];
+    pc.owner = owner;
+    for (var i = 0; i < pc.cells.length; i++) state.board[pc.cells[i]] = owner;
+  }
+
+  /**
+   * 第 k 块棋子刚放下：碰到的对手棋子比它小就染成它的颜色，一样大则两块都变灰，比它大没事。
+   * 连锁时被染色的棋子接着按同样的规则去碰它的邻居。返回发生的变化 [{ piece, from, to, by }]
+   */
+  function spread(state, k) {
+    var changes = [], queue = [k];
+    while (queue.length) {
+      var x = queue.shift(), X = state.pieces[x];
+      if (X.owner < 0) continue;
+      var owner = X.owner, greyed = false;
+      touchingPieces(state, x).forEach(function (q) {
+        var Q = state.pieces[q];
+        if (Q.owner < 0 || Q.owner === owner) return;
+        if (X.size > Q.size) {
+          var victim = Q.owner;
+          changes.push({ piece: q, from: victim, to: owner, by: x });
+          recolor(state, q, owner);
+          // 传导：顺着被吞的这方自己的棋子（角或边相连）往下传，比进攻棋子小的都被染色，一样大或更大的挡住
+          {
+            var front = [q];
+            while (front.length) {
+              var y = front.shift();
+              linkedPieces(state, y, victim).forEach(function (r) {
+                var R = state.pieces[r];
+                if (R.owner !== victim || R.size >= X.size) return;
+                changes.push({ piece: r, from: victim, to: owner, by: y });
+                recolor(state, r, owner);
+                front.push(r);
+              });
+            }
+          }
+        } else if (X.size === Q.size && !(GREY_ONE && greyed)) {
+          // 一样大：两块都变灰（一换一：同时碰到几块一样大的，只和最早放下的那块同归于尽）
+          changes.push({ piece: q, from: Q.owner, to: GREY, by: x });
+          recolor(state, q, GREY);
+          greyed = true;
+        }
+      });
+      if (greyed) {
+        changes.push({ piece: x, from: owner, to: GREY, by: x });
+        recolor(state, x, GREY);
+      }
+    }
+    return changes;
+  }
+
+  // 侵占模式的得分：棋盘上属于自己的格子数
+  function territory(state, p) {
+    var n = 0, b = state.board;
+    for (var i = 0; i < b.length; i++) if (b[i] === p) n++;
+    return n;
   }
 
   function isMode(m) { return typeof m === 'string' && Object.prototype.hasOwnProperty.call(MODES, m); }
@@ -723,6 +829,10 @@
       lastMove: null,
       over: false
     };
+    if (MODES[mode].infect) {
+      state.pieceAt = new Int16Array(topo.n).fill(-1);   // 每格属于第几块落下的棋子
+      state.pieces = [];                                  // [{ owner, player（原主）, piece, size, cells }]
+    }
     if (MODES[mode].words) {
       state.wordKind = new Int8Array(topo.n);
       state.wordOwner = new Int8Array(topo.n).fill(-1);
@@ -1072,6 +1182,16 @@
     if (state.topo.dims === 3) record.z = action.z;
     state.actions.push(record);
     state.lastMove = { player: p, piece: action.piece, cells: cells };
+    if (state.pieceAt) {
+      var k = state.pieces.length, idxs = cells.map(function (c) { return cellIndex(state.topo, c); });
+      state.pieces.push({ owner: p, player: p, piece: action.piece, size: idxs.length, cells: idxs });
+      idxs.forEach(function (ci) { state.pieceAt[ci] = k; });
+      var changes = spread(state, k);
+      if (changes.length) {
+        state.lastMove.changes = changes;
+        state.events.push({ type: 'infect', player: p, changes: changes, at: state.actions.length });
+      }
+    }
     if (state.wordKind) {
       if (player.free > 0) player.free--;        // FREE 用在了这一块上
       var said = sentencesOfMove(state, wordCellsOf(state, action.piece, action.orient, action.x, action.y), p);
@@ -1111,7 +1231,8 @@
       return {
         index: pl.index,
         player: pl,
-        score: scoreOf(pl),
+        score: state.pieceAt ? territory(state, pl.index) : scoreOf(pl),
+        territory: state.pieceAt ? territory(state, pl.index) : null,
         placedSquares: total - pl.remainingSquares,
         remainingSquares: pl.remainingSquares,
         piecesLeft: pl.remaining.filter(Boolean).length,
@@ -1131,6 +1252,12 @@
   return {
     EMPTY: EMPTY,
     BLOCKED: BLOCKED,
+    GREY: GREY,
+    territory: territory,
+    touchingPieces: touchingPieces,
+    _spread: spread,
+    _forbiddenMask: forbiddenMask,
+    _anchorMask: anchorMask,
     WORD: { NOUN: NOUN, IS: IS, NOT: NOT, STOP: STOP, MORE: MORE, FREE: FREE },
     WORD_EFFECTS: EFFECTS,
     WORD_LAYOUT: WORD_LAYOUT,
