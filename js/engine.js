@@ -118,7 +118,7 @@
 
   // 字：颜色（名词）、IS、NOT，以及效果 STOP / MORE / FREE（没有 WIN：句子只改变节奏，胜负仍按格子数）。
   // 玩家手里没有 IS（自己的 IS 不能边贴自己的颜色，只会送给对手）：IS 只有棋盘上那 8 个中立的
-  var NOUN = 1, IS = 2, NOT = 4, STOP = 5, MORE = 6, FREE = 7;
+  var NOUN = 1, IS = 2, NOT = 4, STOP = 5, MORE = 6, FREE = 7, STRONG = 8, WEAK = 9;
   var EFFECTS = [STOP, MORE, FREE];
   // 每块棋子每一格印的字，和 js/pieces.js 里 cells 的顺序对应：
   //   N 自己的颜色  I IS  S STOP  M MORE  F FREE  T NOT  . 不印字
@@ -136,6 +136,15 @@
   var WORD_ARRAYS = {};
   Object.keys(WORD_LAYOUT).forEach(function (id) { WORD_ARRAYS[id] = WORD_LAYOUT[id].split('').map(function (ch) { return WORD_LETTERS[ch]; }); });
   var WORD_SET = Pieces.wordSet(WORD_ARRAYS);
+
+  // 侵占：21 块棋子之外，每人还有两块字块（多米诺）「IS STRONG」「IS WEAK」，可以代替棋子放在任何空位
+  var INFECT_SET = Pieces.wordSet({}, [
+    { id: 'WS', name: 'IS STRONG', cells: [[0, 0], [1, 0]], words: [IS, STRONG] },
+    { id: 'WW', name: 'IS WEAK', cells: [[0, 0], [1, 0]], words: [IS, WEAK] }
+  ]);
+  var WORD_TILE = {};       // 字块的下标 → 效果
+  INFECT_SET.pieces.forEach(function (pc, i) { if (pc.id === 'WS') WORD_TILE[i] = STRONG; if (pc.id === 'WW') WORD_TILE[i] = WEAK; });
+  INFECT_SET.total -= 4;    // 字块不算格子
 
   // 每块棋子印了哪些字（按棋子下标）
   var PIECE_WORDS = WORD_SET.pieces.map(function (pc) { return (WORD_ARRAYS[pc.id] || []).filter(Boolean); });
@@ -286,12 +295,13 @@
     }
     return out;
   }
-  // 棋子的外圈：边相邻、在棋子外面的棋盘格
+  // 棋子的外圈：边相邻、在棋子外面的棋盘格（字块格不算，和棋盘边一样）。
+  // （自对弈：字块格也算外圈时，字块贴在名词旁边反而把它护住了，句子一局只换手 0.4 次；不算后约 2 次）
   function rimOf(state, k) {
     var topo = state.topo, pc = state.pieces[k], own = {}, seen = {}, out = [];
     pc.cells.forEach(function (c) { own[c] = true; });
     pc.cells.forEach(function (c) {
-      topo.edges[c].forEach(function (e) { if (!own[e] && !seen[e]) { seen[e] = true; out.push(e); } });
+      topo.edges[c].forEach(function (e) { if (!own[e] && !seen[e] && state.board[e] !== BLOCKED) { seen[e] = true; out.push(e); } });
     });
     return out;
   }
@@ -307,14 +317,29 @@
     return { mine: n, total: rim.length };
   }
 
+  // 字块写下的句子：IS 前面那一格是谁的棋子，句子就对谁生效 → [{ target, kind, tile }]
+  function infectLaws(state) {
+    var out = [];
+    (state.wordTiles || []).forEach(function (t, i) {
+      var v = state.board[t.noun];
+      if (t.noun >= 0 && v >= 0) out.push({ target: v, kind: t.kind, tile: i });
+    });
+    return out;
+  }
+  function lawHas(laws, p, kind) {
+    for (var i = 0; i < laws.length; i++) if (laws[i].target === p && laws[i].kind === kind) return true;
+    return false;
+  }
+
   // 第 k 块棋子刚放下：结算它碰到的对手棋子，返回 [{ piece, from, to, by }]
+  // 外圈过半才吃；进攻方 STRONG 或被吃的一方 WEAK 时，一半就够
   function spread(state, k) {
-    var changes = [], p = state.pieces[k].owner;
+    var changes = [], p = state.pieces[k].owner, laws = infectLaws(state), strong = lawHas(laws, p, STRONG);
     touchingPieces(state, k).forEach(function (q) {
       var Q = state.pieces[q];
       if (Q.owner === p) return;
-      var r = rimShare(state, q, p);
-      if (r.mine * 2 > r.total) {
+      var r = rimShare(state, q, p), easy = strong || lawHas(laws, Q.owner, WEAK);
+      if (easy ? r.mine * 2 >= r.total : r.mine * 2 > r.total) {
         changes.push({ piece: q, from: Q.owner, to: p, by: k });
         recolor(state, q, p);
       }
@@ -323,11 +348,13 @@
   }
 
   // 试放一块棋子会吃掉哪些棋子（局面不变）：返回 [{ piece, from, to, size }]
-  function previewSpread(state, p, cells) {
+  // inspect(state)：还原之前看一眼落子后的局面（电脑用来数句子）
+  function previewSpread(state, p, cells, inspect) {
     var k = state.pieces.length, i;
     state.pieces.push({ owner: p, player: p, piece: -1, size: cells.length, cells: cells });
     for (i = 0; i < cells.length; i++) { state.board[cells[i]] = p; state.pieceAt[cells[i]] = k; }
     var changes = spread(state, k);
+    if (inspect) inspect(state);
     for (i = changes.length - 1; i >= 0; i--) recolor(state, changes[i].piece, changes[i].from);
     for (i = 0; i < cells.length; i++) { state.board[cells[i]] = EMPTY; state.pieceAt[cells[i]] = -1; }
     state.pieces.pop();
@@ -731,7 +758,7 @@
     return c[0] >= 0 && c[1] >= 0 && c[0] < topo.cols && c[1] < topo.rows && topo.valid[c[1] * topo.cols + c[0]] === 1;
   }
 
-  function setFor(mode) { return mode === 'words' ? WORD_SET : SETS[(isMode(mode) ? MODES[mode] : MODES.classic).shape]; }
+  function setFor(mode) { return mode === 'words' ? WORD_SET : mode === 'infect' ? INFECT_SET : SETS[(isMode(mode) ? MODES[mode] : MODES.classic).shape]; }
 
   // 按人数取棋盘大小；没有对应人数时取最接近的更大一档
   function sizeFor(mode, playerCount) {
@@ -816,6 +843,10 @@
     if (MODES[mode].infect) {
       state.pieceAt = new Int16Array(topo.n).fill(-1);   // 每格属于第几块落下的棋子
       state.pieces = [];                                  // [{ owner（现在的主人）, player（原主）, piece, size, cells }]
+      state.wordKind = new Int8Array(topo.n);             // 字块上的字（画图用）
+      state.wordOwner = new Int8Array(topo.n).fill(-1);
+      state.wordTiles = [];                               // [{ is, eff, noun（IS 前面那一格，出界是 -1）, kind }]
+      state.laws = [];
     }
     if (MODES[mode].words) {
       state.wordKind = new Int8Array(topo.n);
@@ -977,7 +1008,8 @@
    * visit(pieceIndex, orient, x, y) 返回 true 时提前结束。
    * pieceFilter 可限定只考虑某些棋子（布尔数组）。
    */
-  function forEachMove(state, p, visit, pieceFilter) {
+  // withWords：侵占模式里也列出字块的放法（默认不列：字块哪里都能放，会淹没棋子的走法）
+  function forEachMove(state, p, visit, pieceFilter, withWords) {
     var board = state.board, topo = state.topo;
     var cols = topo.cols, rows = topo.rows, parity = topo.parity;
     var player = state.players[p];
@@ -994,6 +1026,22 @@
     for (var pi = 0; pi < pieces.length; pi++) {
       if (!remaining[pi] || !player.remaining[pi]) continue;
       var orients = pieces[pi].orients;
+      if (state.wordTiles && WORD_TILE[pi]) {
+        if (!withWords) continue;
+        // 字块：任何空位都能放，不用角接
+        for (var wo = 0; wo < orients.length; wo++) {
+          var wf = orients[wo].flat;
+          for (var wy = 0; wy < rows; wy++) for (var wx = 0; wx < cols; wx++) {
+            var okw = true;
+            for (var wk = 0; wk < wf.length; wk += 2) {
+              var xx = wx + wf[wk], yy = wy + wf[wk + 1];
+              if (xx >= cols || yy >= rows || board[yy * cols + xx] !== EMPTY) { okw = false; break; }
+            }
+            if (okw && visit(pi, wo, wx, wy)) return;
+          }
+        }
+        continue;
+      }
       for (var oi = 0; oi < orients.length; oi++) {
         var flat = orients[oi].flat;
         var len = flat.length;
@@ -1020,13 +1068,13 @@
     }
   }
 
-  function legalMoves(state, p, pieceFilter) {
+  function legalMoves(state, p, pieceFilter, withWords) {
     var moves = [];
     forEachMove(state, p, function (piece, orient, x, y, z) {
       var m = { piece: piece, orient: orient, x: x, y: y };
       if (z !== undefined) m.z = z;
       moves.push(m);
-    }, pieceFilter);
+    }, pieceFilter, withWords);
     return moves;
   }
 
@@ -1068,6 +1116,7 @@
       idx.push(cellIndex(topo, cells[i]));
     }
     for (i = 0; i < idx.length; i++) if (board[idx[i]] !== EMPTY) return 'occupied';
+    if (state.wordTiles && WORD_TILE[pieceIndex]) return null;     // 侵占的字块：任何空位都行
     if (topo.gravity && dropY(state, pieceIndex, orient, x, z, true) !== y) return 'float';
     for (i = 0; i < idx.length; i++) {
       var e = topo.edges[idx[i]];
@@ -1157,6 +1206,7 @@
     var reason = checkPlacement(state, p, action.piece, action.orient, action.x, action.y, action.z);
     if (reason) return reason;
     var cells = placementCells(state, action.piece, action.orient, action.x, action.y, action.z);
+    if (state.wordTiles && WORD_TILE[action.piece]) return placeWordTile(state, p, action, cells);
     for (var i = 0; i < cells.length; i++) state.board[cellIndex(state.topo, cells[i])] = p;
     player.remaining[action.piece] = false;
     player.remainingSquares -= state.set.pieces[action.piece].size;
@@ -1175,6 +1225,7 @@
         state.lastMove.changes = changes;
         state.events.push({ type: 'infect', player: p, changes: changes, at: state.actions.length });
       }
+      updateLaws(state, p);
     }
     if (state.wordSpent) {
       if (player.free > 0) player.free--;        // FREE 用在了这一块上
@@ -1186,6 +1237,42 @@
     }
     advance(state);
     return null;
+  }
+
+  // 侵占：放一块字块（中立，谁都吃不掉；不算放过棋子，不改变角接）
+  function placeWordTile(state, p, action, cells) {
+    var topo = state.topo, cols = topo.cols, o = state.set.pieces[action.piece].orients[action.orient];
+    var idxs = cells.map(function (c) { return cellIndex(topo, c); });
+    var isK = o.words.indexOf(IS), effK = 1 - isK;
+    var isCell = idxs[isK], effCell = idxs[effK];
+    // IS 前面那一格：从效果字往 IS 的方向再走一格
+    var ix = isCell % cols, iy = (isCell - ix) / cols, ex = effCell % cols, ey = (effCell - ex) / cols;
+    var nx = ix + (ix - ex), ny = iy + (iy - ey);
+    var noun = nx >= 0 && ny >= 0 && nx < cols && ny < topo.rows ? ny * cols + nx : -1;
+    idxs.forEach(function (ci, k) { state.board[ci] = BLOCKED; state.wordKind[ci] = o.words[k]; state.wordOwner[ci] = -1; });
+    state.wordTiles.push({ is: isCell, eff: effCell, noun: noun, kind: WORD_TILE[action.piece], by: p });
+    var player = state.players[p];
+    player.remaining[action.piece] = false;
+    player.remainingSquares -= idxs.length;
+    var record = { type: 'place', player: p, piece: action.piece, orient: action.orient, x: action.x, y: action.y };
+    state.actions.push(record);
+    state.lastMove = { player: p, piece: action.piece, cells: cells, word: true };
+    updateLaws(state, p);
+    advance(state);
+    return null;
+  }
+  // 句子随时可能因为棋子换颜色而改变：每步之后重新读，报告新成立 / 失效的句子
+  function updateLaws(state, p) {
+    var laws = infectLaws(state), key = function (l) { return l.tile + ':' + l.target; };
+    var before = {}, after = {};
+    state.laws.forEach(function (l) { before[key(l)] = l; });
+    laws.forEach(function (l) { after[key(l)] = l; });
+    var on = laws.filter(function (l) { return !before[key(l)]; }), off = state.laws.filter(function (l) { return !after[key(l)]; });
+    state.laws = laws;
+    if (on.length || off.length) {
+      state.lastMove.laws = on;
+      state.events.push({ type: 'law', player: p, on: on, off: off, at: state.actions.length });
+    }
   }
 
   // 从头重放动作序列（用于悔棋、读档、联机同步）；遇到非法动作即停止
@@ -1240,10 +1327,12 @@
     touchingPieces: touchingPieces,
     _spread: spread,
     rimShare: rimShare,
+    infectLaws: infectLaws,
+    WORD_TILE: WORD_TILE,
     previewSpread: previewSpread,
     _forbiddenMask: forbiddenMask,
     _anchorMask: anchorMask,
-    WORD: { NOUN: NOUN, IS: IS, NOT: NOT, STOP: STOP, MORE: MORE, FREE: FREE },
+    WORD: { NOUN: NOUN, IS: IS, NOT: NOT, STOP: STOP, MORE: MORE, FREE: FREE, STRONG: STRONG, WEAK: WEAK },
     WORD_EFFECTS: EFFECTS,
     WORD_LAYOUT: WORD_LAYOUT,
     WORD_SET: WORD_SET,

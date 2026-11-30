@@ -772,3 +772,76 @@ test('侵占电脑：能把对手棋子包过半时去吃', () => {
     assert.ok(st.events.some((e) => e.type === 'infect' && e.changes.some((c) => c.to === BLUE)), level + ' 应当吃掉红方三连');
   }
 });
+
+test('侵占字块：字块可以放在任何空位（不用角接、不算放过棋子），IS 前面那格的棋子就是句子的名词', () => {
+  const BLUE = 0, RED = 2, K = Engine.WORD;
+  const st = infectGame();
+  const ws = st.set.pieces.findIndex((pc) => pc.id === 'WS'), ww = st.set.pieces.findIndex((pc) => pc.id === 'WW');
+  assert.ok(Engine.WORD_TILE[ws] === K.STRONG && Engine.WORD_TILE[ww] === K.WEAK);
+  // 默认的走法列表不含字块（哪里都能放，会淹没棋子的走法）；要的时候单独列
+  assert.ok(Engine.legalMoves(st, BLUE).every((m) => !Engine.WORD_TILE[m.piece]));
+  assert.ok(Engine.legalMoves(st, BLUE, null, true).some((m) => m.piece === ww));
+  // 红方单格在 (10,10)；蓝方第一手就把「IS WEAK」从 (11,10) 往右放：读作 RED IS WEAK
+  infectPut(st, RED, [[10, 10]]);
+  const o = st.set.pieces[ww].orients.findIndex((or) => or.flat.join() === '0,0,1,0' && or.words.join() === [K.IS, K.WEAK].join());
+  assert.ok(o >= 0);
+  assert.equal(Engine.checkPlacement(st, BLUE, ww, o, 11, 10), null, '不用角接、不用盖起始角');
+  assert.equal(Engine.applyAction(st, { type: 'place', piece: ww, orient: o, x: 11, y: 10 }), null);
+  assert.equal(st.board[10 * 20 + 11], Engine.BLOCKED);
+  assert.equal(st.wordKind[10 * 20 + 11], K.IS);
+  assert.equal(st.wordKind[10 * 20 + 12], K.WEAK);
+  assert.equal(st.players[BLUE].placed, 0, '字块不算放过棋子');
+  assert.ok(!st.players[BLUE].remaining[ww]);
+  assert.deepEqual(st.laws.map((l) => [l.target, l.kind]), [[RED, K.WEAK]]);
+  assert.ok(st.events.some((e) => e.type === 'law' && e.on.length === 1));
+});
+
+test('侵占字块：STRONG 吃别人一半就够、WEAK 被吃一半就够；名词棋子被吃，句子跟着换人；字块格不算外圈', () => {
+  const BLUE = 0, YELLOW = 1, RED = 2, K = Engine.WORD;
+  const tile = (st, kind, isCell, effCell, noun) => {
+    st.board[isCell] = Engine.BLOCKED; st.board[effCell] = Engine.BLOCKED;
+    st.wordKind[isCell] = K.IS; st.wordKind[effCell] = kind;
+    st.wordTiles.push({ is: isCell, eff: effCell, noun, kind });
+    st.laws = Engine.infectLaws(st);
+  };
+  // 红方单格 (5,5)，外圈 4 格；蓝方只占 2 格（一半）——平常吃不下，红方 WEAK 时吃得下
+  let st = infectGame();
+  const r1 = infectPut(st, RED, [[5, 5]]);
+  const rNoun = infectPut(st, RED, [[15, 15]]);
+  tile(st, K.WEAK, 15 * 20 + 16, 15 * 20 + 17, 15 * 20 + 15);    // RED IS WEAK
+  infectPut(st, BLUE, [[4, 5]]);
+  let k = infectPut(st, BLUE, [[5, 4]]);
+  assert.equal(Engine._spread(st, k).length, 1);
+  assert.equal(st.pieces[r1].owner, BLUE);
+  // STRONG：蓝方 STRONG 时，一半也能吃黄方
+  st = infectGame();
+  const y1 = infectPut(st, YELLOW, [[5, 5]]);
+  infectPut(st, BLUE, [[15, 15]]);
+  tile(st, K.STRONG, 15 * 20 + 16, 15 * 20 + 17, 15 * 20 + 15);  // BLUE IS STRONG
+  infectPut(st, BLUE, [[4, 5]]);
+  k = infectPut(st, BLUE, [[5, 4]]);
+  assert.equal(Engine._spread(st, k).length, 1);
+  assert.equal(st.pieces[y1].owner, BLUE);
+  // 名词棋子被吃：RED IS WEAK 变成 BLUE IS WEAK（吃到诅咒）；字块那一格不算外圈，所以只要包住 3 格中的 2 格以上
+  st = infectGame();
+  const noun = infectPut(st, RED, [[10, 10]]);
+  tile(st, K.WEAK, 10 * 20 + 11, 10 * 20 + 12, 10 * 20 + 10);    // RED IS WEAK，字块在右边
+  assert.equal(Engine.rimShare(st, noun, BLUE).total, 3, '字块格不算外圈');
+  infectPut(st, BLUE, [[10, 9]]);
+  k = infectPut(st, BLUE, [[9, 10]]);
+  assert.equal(Engine._spread(st, k).length, 1, 'RED 是 WEAK：3 格里占 2 格就够');
+  assert.deepEqual(Engine.infectLaws(st).map((l) => [l.target, l.kind]), [[BLUE, K.WEAK]]);
+});
+
+test('侵占电脑：手里有字块、又没子可吃时，会给自己写 STRONG 或给对手写 WEAK', () => {
+  const BLUE = 0, RED = 2, K = Engine.WORD;
+  const st = infectGame();
+  infectPut(st, BLUE, [[0, 0], [1, 0], [0, 1], [1, 1]]); st.players[BLUE].placed = 1;
+  infectPut(st, RED, [[15, 15], [16, 15], [15, 16], [16, 16]]); st.players[RED].placed = 1;
+  st.current = BLUE;
+  const m = AI.chooseMove(st, 'hard', { rng: () => 0.3 });
+  assert.ok(Engine.WORD_TILE[m.piece], '应当写一句');
+  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null);
+  const law = st.laws[0];
+  assert.ok(law && ((law.kind === K.STRONG && law.target === BLUE) || (law.kind === K.WEAK && law.target === RED)));
+});

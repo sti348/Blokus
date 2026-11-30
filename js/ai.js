@@ -444,6 +444,64 @@
    * 侵占模式下先看包围：每步算「吃到的格子 + 对手少掉的格子 − 下一轮被对手包住的风险」，
    * 明显有利的只在这些里选，明显吃亏的不下。返回缩小后的 { moves }；不是侵占模式返回 null
    */
+  // 句子对 p 值多少（按格子折算，乘上还剩多少局）：自己 STRONG / 对手 WEAK 是好事
+  var LAW_V = 7;          // 一句对自己有利的话，整局约值 7 格
+  var WORD_COST = 2.5;    // 写一句要少下一块棋子的代价
+  function lawsValue(state, p, laws) {
+    var K = Engine.WORD, seen = {}, v = 0, left = state.players[p].remaining.filter(Boolean).length / 23;
+    laws.forEach(function (l) {
+      var key = l.target + ':' + l.kind;
+      if (seen[key]) return;
+      seen[key] = true;
+      var mine = l.target === p, good = (l.kind === K.STRONG) === mine;
+      v += (good ? 1 : -1) * LAW_V * left * (mine ? 1 : 0.4);
+    });
+    return v;
+  }
+
+  // 侵占：值得写的句子——字块的 IS 那头贴着某块棋子；返回 { move, value } 或 null
+  function wordChoice(state, p, level, rng) {
+    var K = Engine.WORD, pl = state.players[p], topo = state.topo, cols = topo.cols, rows = topo.rows, board = state.board;
+    var tiles = Object.keys(Engine.WORD_TILE).map(Number).filter(function (pi) { return pl.remaining[pi]; });
+    if (!tiles.length) return null;
+    var n = state.players.length, lead = [];
+    for (var o = 0; o < n; o++) lead[o] = Engine.territory(state, o);
+    var leader = lead.indexOf(Math.max.apply(null, lead)), left = pl.remaining.filter(Boolean).length / 23;
+    var have = {};
+    (state.laws || []).forEach(function (l) { have[l.target + ':' + l.kind] = true; });
+    var best = null;
+    tiles.forEach(function (pi) {
+      var kind = Engine.WORD_TILE[pi], orients = state.set.pieces[pi].orients;
+      for (var c = 0; c < board.length; c++) {
+        var t = board[c];
+        if (t < 0) continue;
+        var good = kind === K.STRONG ? t === p : t !== p;
+        if (!good || have[t + ':' + kind] || state.players[t].done) continue;
+        var cx = c % cols, cy = (c - cx) / cols;
+        // 名词这块棋子有多稳：外圈空格越少越不容易被人吃走
+        var q = state.pieceAt[c], rim = state.pieceAt && q >= 0 ? Engine.rimShare(state, q, -9).total : 4;
+        Engine.READ_DIRS.forEach(function (d) {
+          var ix = cx + d[0], iy = cy + d[1], ex = cx + 2 * d[0], ey = cy + 2 * d[1];
+          if (ex < 0 || ey < 0 || ex >= cols || ey >= rows || ix < 0 || iy < 0 || ix >= cols || iy >= rows) return;
+          var isC = iy * cols + ix, effC = ey * cols + ex;
+          if (board[isC] !== Engine.EMPTY || board[effC] !== Engine.EMPTY) return;
+          var v = LAW_V * left * (kind === K.STRONG ? 1 : (t === leader ? 0.9 : 0.6));
+          v *= 0.7 + 0.3 * Math.min(1, 6 / Math.max(1, rim));
+          if (best && v <= best.value) return;
+          for (var oi = 0; oi < orients.length; oi++) {
+            var f = orients[oi].flat, x = Math.min(ix, ex), y = Math.min(iy, ey);
+            var k0 = (y + f[1]) * cols + x + f[0], w0 = orients[oi].words[0];
+            if ((w0 === K.IS ? k0 === isC : k0 === effC) && Engine.checkPlacement(state, p, pi, oi, x, y) === null) {
+              best = { move: { piece: pi, orient: oi, x: x, y: y }, value: v };
+              break;
+            }
+          }
+        });
+      }
+    });
+    return best;
+  }
+
   function infectPlan(state, p, moves, level, rng) {
     if (!state.pieceAt || !moves.length || level === 'easy') return null;
     var n = state.players.length, topo = state.topo, board = state.board;
@@ -456,11 +514,12 @@
     }
     var lead = [];
     for (o = 0; o < n; o++) lead[o] = Engine.territory(state, o);
-    var myT = lead[p], scored = [];
+    var myT = lead[p], scored = [], law0 = state.laws ? lawsValue(state, p, state.laws) : 0;
+    var weakMe = (state.laws || []).some(function (l) { return l.target === p && l.kind === Engine.WORD.WEAK; });
     for (var i = 0; i < moves.length; i++) {
       var m = moves[i], cells = moveIndices(state, m), k;
-      var gain = 0, hurt = 0;
-      Engine.previewSpread(state, p, cells).forEach(function (c) {
+      var gain = 0, hurt = 0, law1 = law0;
+      Engine.previewSpread(state, p, cells, state.laws ? function (s1) { law1 = lawsValue(s1, p, Engine.infectLaws(s1)); } : null).forEach(function (c) {
         gain += c.size;
         hurt += c.size * (lead[c.from] > myT ? 0.7 : 0.4);    // 打压领先的对手更值
       });
@@ -477,20 +536,21 @@
           if (board[rim[k]] === opp[a].o) has++;
           else if (board[rim[k]] === EMPTY && opp[a].mark[rim[k]]) reach++;
         }
-        if ((has + Math.min(reach, 4)) * 2 > rim.length && has > 0) risk = cells.length * 0.6;
+        if (((has + Math.min(reach, 4)) * 2 > rim.length || (weakMe && (has + Math.min(reach, 4)) * 2 >= rim.length)) && has > 0) risk = cells.length * 0.6;
       }
-      scored.push({ m: m, bonus: gain + hurt - risk });
+      scored.push({ m: m, bonus: gain + hurt - risk + (law1 - law0) });
     }
     var bonusMap = new Map();
     scored.forEach(function (x) { bonusMap.set(x.m, x.bonus); });
     // 困难及以上：不筛走法，把估值交给推演一起算
-    if (level === 'hard' || level === 'expert') return { moves: moves, bonus: bonusMap };
+    var top0 = scored.reduce(function (x, y) { return y.bonus > x.bonus ? y : x; });
+    if (level === 'hard' || level === 'expert') return { moves: moves, bonus: bonusMap, best: top0.bonus };
     var best = scored.reduce(function (x, y) { return y.bonus > x.bonus ? y : x; });
     if (best.bonus >= 3 && (level !== 'normal' || rng() < 0.7)) {
-      return { moves: scored.filter(function (s) { return s.bonus >= best.bonus - 1; }).map(function (s) { return s.m; }) };
+      return { moves: scored.filter(function (s) { return s.bonus >= best.bonus - 1; }).map(function (s) { return s.m; }), best: best.bonus };
     }
     var ok = scored.filter(function (s) { return s.bonus > -2; }).map(function (s) { return s.m; });
-    return { moves: ok.length ? ok : moves };
+    return { moves: ok.length ? ok : moves, best: best.bonus };
   }
 
   /* ---------- 大师：候选走法各推演几轮 ---------- */
@@ -678,6 +738,14 @@
     if (!moves.length) return null;
     if (moves.length === 1) return moves[0];
     var plan = wordPlan(state, p, moves, level, rng) || infectPlan(state, p, moves, level, rng);
+    // 侵占：要不要写一句——代价是这一步不下棋子，所以要比这一步最好的吃子收益还值
+    if (state.wordTiles && level !== 'easy') {
+      var wc = wordChoice(state, p, level, rng);
+      if (wc) {
+        var bestNow = Math.max(0, plan && plan.best || 0);
+        if (wc.value - WORD_COST > bestNow && (level !== 'normal' || rng() < 0.6)) return wc.move;
+      }
+    }
     if (plan) {
       if (plan.move) return plan.move;
       if (plan.bonus) opts = Object.assign({}, opts, { bonus: plan.bonus, bonusW: INFECT_W });
@@ -699,6 +767,7 @@
     ExpertSearch: ExpertSearch,
     _wordPlan: wordPlan,
     _infectPlan: infectPlan,
+    _wordChoice: wordChoice,
     _openings: openings,
     _effectValue: effectValue,
     // 暴露给调参脚本
