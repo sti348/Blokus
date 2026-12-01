@@ -434,3 +434,14 @@ test('房间：宝石阵只能 3、4 或 6 方开局', () => {
   assert.equal(room.game.config.players.length, 3);
   assert.equal(Online.gameState(room).topo.cells.length, 241);
 });
+
+test('联机侵占：开局时生成摆字种子，房间数据读回后种子不变', () => {
+  const room = Online.createRoom({ code: 'ABCDE', host: 'h1', name: 'Host', mode: 'infect', now: 1 });
+  room.seats.forEach((s, i) => { if (i) { s.kind = 'ai'; s.level = 'easy'; } });
+  const res = Online.applyOp(room, { type: 'start' }, 'h1', { now: 2 });
+  assert.ok(!res.error, res.error);
+  const seed = res.room.game.config.seed;
+  assert.ok(Number.isInteger(seed) && seed > 0);
+  const back = Online.normalizeRoom(JSON.parse(JSON.stringify(res.room)));
+  assert.equal(back.game.config.seed, seed);
+});

@@ -474,7 +474,7 @@ export function createTableView(host, api) {
     return tex;
   }
   const labelGeo = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
-  const WORD_NAMES = { 2: 'IS', 6: 'MORE', 8: 'STRONG', 9: 'WEAK', 10: 'SAFE' };
+  const WORD_NAMES = { 2: 'IS', 6: 'MORE', 8: 'STRONG', 9: 'WEAK', 10: 'SAFE', 11: 'SINK' };
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
@@ -630,6 +630,9 @@ export function createTableView(host, api) {
       st.pieces.forEach((pc) => { ownerOf[pc.player + ':' + pc.piece] = pc.owner; });
       V.P.forEach((list) => list.forEach((pc) => {
         const key = pc.player + ':' + pc.piece, o = key in ownerOf ? ownerOf[key] : pc.player;
+        // SINK：沉没的棋子从棋盘上消失
+        pc.mesh.visible = o >= 0 || pc.where !== 'board';
+        if (o < 0) return;
         const hex = COLORS[st.players[o].color] || '#888888';
         if (pc.colorHex === hex) return;
         pc.colorHex = hex;

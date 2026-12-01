@@ -119,9 +119,10 @@
           model: cleanModel(p.model)
         });
       }
+      var seed = Number.isInteger(g.config.seed) && g.config.seed > 0 ? g.config.seed : undefined;
       game = {
         id: String(g.id || '').slice(0, 40),
-        config: Engine.buildConfig(raw.mode, entries),
+        config: Engine.buildConfig(raw.mode, entries, { seed: seed }),
         actions: g.actions.map(function (a) {
           a = a || {};
           if (a.type === 'resign') return { type: 'resign', player: a.player };
@@ -297,7 +298,8 @@
         if (!Engine.validCount(r.mode, active.length)) return fail('bad_count', '宝石阵需要 3、4 或 6 方参战（两人对战时每人各执两色）');
         r.game = {
           id: (ctx.now || Date.now()).toString(36) + Math.floor(Math.random() * 1e6).toString(36),
-          config: Engine.buildConfig(r.mode, active),
+          // 侵占：每局随机摆字（种子存在对局配置里，所有人看到的一样）
+          config: Engine.buildConfig(r.mode, active, { seed: 1 + Math.floor(Math.random() * 2147483646) }),
           actions: []
         };
         r.status = 'playing';

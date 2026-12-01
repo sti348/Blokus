@@ -728,3 +728,58 @@ test('推字电脑：效果字和自己的旗口在一条线上时，会把它�
     assert.ok(st.laws.some((l) => l.target === BLUE && l.kind === K.SAFE), level + ' 应当推成 BLUE IS SAFE');
   }
 });
+
+test('推字 SINK：被吃的棋子和吃它的那块一起沉没（都从棋盘上消失）；试放会还原', () => {
+  const K = Engine.WORD, BLUE = 0, RED = 2;
+  const st = infectGame();
+  const r1 = infectPut(st, RED, [[5, 5]]);
+  flag(st, 14, 14, RED); word(st, 16, 14, K.SINK); st.laws = Engine.infectLaws(st);
+  assert.deepEqual(st.laws.map((l) => [l.target, l.kind]), [[RED, K.SINK]]);
+  infectPut(st, BLUE, [[4, 5]]); infectPut(st, BLUE, [[5, 4]]);
+  const before = [...st.board];
+  const pv = Engine.previewSpread(st, BLUE, [at(6, 5)]);
+  assert.deepEqual(pv.map((c) => [c.from, c.to, c.sink]), [[RED, -1, true], [BLUE, -1, true]]);
+  assert.deepEqual([...st.board], before, '试放后局面不变');
+  assert.equal(st.pieces[r1].owner, RED);
+  const r = place(st, BLUE, [[6, 5]]);
+  assert.equal(r.changes.filter((c) => c.sink).length, 2);
+  assert.equal(st.board[at(5, 5)], Engine.EMPTY);
+  assert.equal(st.board[at(6, 5)], Engine.EMPTY);
+  assert.equal(st.pieces[r1].owner, -1);
+  assert.equal(st.pieceAt[at(5, 5)], -1);
+  assert.equal(Engine.territory(st, RED), 0);
+  assert.equal(Engine.territory(st, BLUE), 2, '蓝方只剩之前的两格');
+});
+
+test('推字随机摆法：同一个种子摆法相同、不同种子不同；仍然转 90° 对称、没有现成句子；种子存在配置里，重放一致', () => {
+  const K = Engine.WORD;
+  assert.deepEqual(Engine.randomLayout(42), Engine.randomLayout(42));
+  const seen = new Set();
+  for (let seed = 1; seed <= 60; seed++) {
+    const cfg = Engine.buildConfig('infect', [0, 1, 2, 3].map((i) => ({ seat: i })), { seed });
+    assert.equal(cfg.seed, seed);
+    const st = Engine.createGame(cfg);
+    seen.add(JSON.stringify(Engine.randomLayout(seed)));
+    assert.deepEqual(st.laws, [], '开局没有现成的句子');
+    const cells = [...st.wordKind.keys()].filter((i) => st.wordKind[i]);
+    assert.equal(cells.filter((i) => st.wordKind[i] === K.NOUN).length, 4);
+    cells.forEach((i) => {
+      const x = i % 20, y = (i - x) / 20, j = x * 20 + (19 - y);
+      assert.equal(st.wordKind[j], st.wordKind[i]);
+    });
+    [0, 19 * 20 + 19, 19, 19 * 20].forEach((c) => assert.equal(st.board[c], Engine.EMPTY, '起始角是空的'));
+  }
+  assert.ok(seen.size > 50, '摆法真的随机');
+  assert.equal(Engine.buildConfig('classic', [{ seat: 0 }, { seat: 1 }], { seed: 5 }).seed, undefined, '只有侵占用种子');
+  const cfg = Engine.buildConfig('infect', [0, 1, 2, 3].map((i) => ({ seat: i })), { seed: 777 });
+  const st = Engine.createGame(cfg);
+  let seed = 3;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (let n = 0; n < 30 && !st.over; n++) {
+    const m = AI.chooseMove(st, 'normal', { rng: rnd });
+    Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' });
+  }
+  const again = Engine.replay(JSON.parse(JSON.stringify(cfg)), st.actions);
+  assert.deepEqual([...again.wordKind], [...st.wordKind]);
+  assert.deepEqual([...again.board], [...st.board]);
+});

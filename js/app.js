@@ -106,6 +106,7 @@
 
   function colorName(color) { return t('color.' + color); }
   function modeLabel(mode) { return t('mode.' + mode); }
+  function layoutSeed() { return 1 + Math.floor(Math.random() * 2147483646); }
   function levelLabel(level) { return t('level.' + level); }
   function joinNames(list) { return list.join(t('list.sep')); }
   function pieceName(piece) { return piece.label ? t(piece.label.key, { letter: piece.label.letter }) : piece.name; }
@@ -902,8 +903,8 @@
 
   /* ---------- 侵占：棋盘上的字 ---------- */
 
-  // 字在所有语言里都用英文大写（颜色、IS、MORE、STRONG、WEAK、SAFE）
-  var WORD_NAMES = { 2: 'IS', 6: 'MORE', 8: 'STRONG', 9: 'WEAK', 10: 'SAFE' };
+  // 字在所有语言里都用英文大写（颜色、IS、MORE、STRONG、WEAK、SAFE、SINK）
+  var WORD_NAMES = { 2: 'IS', 6: 'MORE', 8: 'STRONG', 9: 'WEAK', 10: 'SAFE', 11: 'SINK' };
   var NEUTRAL_WORD_COLOR = '#8b8f98';
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
@@ -1057,7 +1058,8 @@
       entries.push(entry);
     });
     if (entries.length < 2 || !Engine.validCount(mode, entries.length)) return null;
-    return Engine.buildConfig(mode, entries);
+    // 侵占：每局随机摆字
+    return Engine.buildConfig(mode, entries, { seed: layoutSeed() });
   }
 
   /* ================= 大师搜索与大模型电脑 ================= */
@@ -1460,7 +1462,7 @@
     // 演示局下的是开局页面选中的棋盘和人数
     var mode = prefs.mode;
     var n = seatCount(mode);
-    demo.state = Engine.createGame(Engine.buildConfig(mode, Engine.MODES[mode].seats.slice(0, n).map(function (s, i) { return { seat: i }; })));
+    demo.state = Engine.createGame(Engine.buildConfig(mode, Engine.MODES[mode].seats.slice(0, n).map(function (s, i) { return { seat: i }; }), { seed: layoutSeed() }));
     demo.anim = null;
     demo.mode = mode;
     $('demo-label').innerHTML = modeIcon(mode) + '<b>' + escapeHtml(modeLabel(mode)) + '</b>';
@@ -1844,7 +1846,7 @@
       if (ev.type === 'blocked') notes.push(t('toast.blocked', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'resign') notes.push(t('toast.stopped', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'law') notes.push(lawNote(st, ev.on, ev.off));
-      else if (ev.type === 'infect') notes.push(infectNote(st, ev.changes.map(function (c) { return { from: c.from, to: c.to, size: st.pieces[c.piece].size }; })));
+      else if (ev.type === 'infect') notes.push(infectNote(st, ev.changes.map(function (c) { return { from: c.from, to: c.to, size: st.pieces[c.piece].size, sink: !!c.sink }; })));
       else if (ev.type === 'bonus' && st.pieceAt) notes.push(t('infect.more', { name: nameOf(st.players[ev.player]) }));
     }
     return notes;
@@ -1872,7 +1874,15 @@
   // 侵占：一步棋吃掉的格子，例如「绿方电脑 吃掉红方电脑 5 格」；changes：[{ from, to, size }]
   function infectNote(st, changes) {
     var took = {}, out = [];
-    changes.forEach(function (c) { var key = c.to + '>' + c.from; took[key] = (took[key] || 0) + c.size; });
+    // SINK：去吃的人那块和被吃的棋子一起沉没
+    var sunk = changes.filter(function (c) { return c.sink; });
+    if (sunk.length) {
+      var by = sunk[sunk.length - 1].from, victims = [];
+      sunk.slice(0, -1).forEach(function (c) { if (victims.indexOf(c.from) < 0) victims.push(c.from); });
+      out.push(t('infect.sink', { name: nameOf(st.players[by]), victim: joinNames(victims.map(function (v) { return nameOf(st.players[v]); })),
+        n: sunk.reduce(function (a, c) { return a + c.size; }, 0) }));
+    }
+    changes.forEach(function (c) { if (c.sink) return; var key = c.to + '>' + c.from; took[key] = (took[key] || 0) + c.size; });
     Object.keys(took).forEach(function (key) {
       var ab = key.split('>');
       out.push(t('infect.took', { name: nameOf(st.players[+ab[0]]), victim: nameOf(st.players[+ab[1]]), n: took[key] }));

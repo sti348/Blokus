@@ -218,7 +218,7 @@
   var LAW_V = {};
   function lawsValue(state, p, laws) {
     var K = Engine.WORD, seen = {}, v = 0, left = state.players[p].remaining.filter(Boolean).length / 21;
-    if (!LAW_V[K.MORE]) { LAW_V[K.MORE] = 24; LAW_V[K.SAFE] = 9; LAW_V[K.WEAK] = 9; LAW_V[K.STRONG] = 9; }
+    if (!LAW_V[K.MORE]) { LAW_V[K.MORE] = 24; LAW_V[K.SAFE] = 9; LAW_V[K.WEAK] = 9; LAW_V[K.STRONG] = 9; LAW_V[K.SINK] = 7; }
     laws.forEach(function (l) {
       var key = l.target + ':' + l.kind;
       if (seen[key] || l.target < 0 || state.players[l.target].done) return;
@@ -286,7 +286,9 @@
       var m = moves[i], cells = moveIndices(state, m), k;
       var gain = 0, hurt = 0, law1 = law0;
       Engine.previewSpread(state, p, cells, state.laws ? function (s1) { law1 = lawsValue(s1, p, Engine.infectLaws(s1)); } : null).forEach(function (c) {
-        gain += c.size;
+        // SINK：自己刚放的那块沉了是损失；对手沉掉的棋子只是他少了，我没拿到
+        if (c.sink && c.from === p) { gain -= c.size; return; }
+        if (!c.sink) gain += c.size;
         hurt += c.size * (lead[c.from] > myT ? 0.7 : 0.4);    // 打压领先的对手更值
       });
       // 风险：新棋子的外圈里，某个对手已占的格子 + 他下一步最多能补的格子（够得着的空格，最多 4 格）过半

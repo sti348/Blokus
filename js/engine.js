@@ -103,11 +103,12 @@
   /* ================= 侵占：棋盘上的字 ================= */
 
   // 字：颜色（名词）、IS 和效果字
-  var NOUN = 1, IS = 2, MORE = 6, STRONG = 8, WEAK = 9, SAFE = 10;
+  var NOUN = 1, IS = 2, MORE = 6, STRONG = 8, WEAK = 9, SAFE = 10, SINK = 11;
   // 侵占（推字）：棋盘上开局摆着字，放下的棋子把贴着它的字推开，字沿直线滑到撞上东西为止。
   // 字沿上下左右连成「颜色 IS 效果」就成立，推散就失效：
-  //   SAFE 这个颜色的棋子不会被吃；WEAK 外圈被包一半就会被吃；STRONG 包住一半就能吃别人；MORE 每回合下两块
-  var INFECT_EFFECTS = [SAFE, WEAK, STRONG, MORE];
+  //   SAFE 这个颜色的棋子不会被吃；WEAK 外圈被包一半就会被吃；STRONG 包住一半就能吃别人；MORE 每回合下两块；
+  //   SINK 这个颜色的棋子被吃时，和吃它的那块棋子一起沉没（两块都从棋盘上消失，留下空格）
+  var INFECT_EFFECTS = [SAFE, WEAK, STRONG, MORE, SINK];
   // 蓝色（左上）那一片：[x, y, 字]；旗写成 [x, y, NOUN, dx, dy]（名词在 (x, y)，IS 在旁边 (x+dx, y+dy)）。
   // 其余三片绕中心转 90° 得到。自对弈比较了二十多种摆法（见 README）：
   //   SAFE 在自己旗口那一行，几步就能推进去；WEAK 在下一家旗口那一列，可以推给他；
@@ -116,6 +117,64 @@
     classic: [[4, 5, NOUN, 1, 0], [8, 5, SAFE], [5, 9, WEAK], [8, 8, MORE], [7, 7, STRONG], [2, 8, SAFE]]
   };
   var PUSH_LAYOUT = 'classic';
+
+  // 每局随机的摆法（同一个种子摆法相同，重放、联机、记录都只存种子）：仍然绕中心转 90° 对称，座位之间公平。
+  // 蓝方那一片里：旗在 (3..6, 3..6)、朝向随机；SAFE / STRONG / SINK 中随机一个摆在旗口那条线上，推一下就能进；
+  // MORE 在靠中央的 (6..9, 6..9)；其余效果字散在离起始角远一点的地方，字和字之间至少隔一格；开局不能有现成的句子
+  function seededRandom(seed) {
+    var a = (seed >>> 0) || 1;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function randomLayout(seed) {
+    var rnd = seededRandom(seed), pick = function (list) { return list[Math.floor(rnd() * list.length)]; };
+    var range = function (a, b) { return a + Math.floor(rnd() * (b - a + 1)); };
+    for (var tries = 0; tries < 400; tries++) {
+      var used = {}, out = [], ok = true;
+      var free = function (x, y, gap) {
+        if (x < 1 || y < 1 || x > 9 || y > 9) return false;
+        for (var k in used) {
+          var c = used[k];
+          if (Math.max(Math.abs(c[0] - x), Math.abs(c[1] - y)) < (gap ? 2 : 1)) return false;
+        }
+        return true;
+      };
+      var put = function (x, y, w) { used[x + ',' + y] = [x, y]; out.push(w); };
+      var nx = range(3, 6), ny = range(3, 6), d = pick(READ_DIRS);
+      var ix = nx + d[0], iy = ny + d[1], mx = ix + d[0], my = iy + d[1];
+      if (!free(ix, iy) || mx < 1 || my < 1 || mx > 9 || my > 9) continue;
+      put(nx, ny, [nx, ny, NOUN, d[0], d[1]]);
+      put(ix, iy, null);
+      used.mouth = [mx, my];
+      var starter = pick([SAFE, STRONG, SINK]), k = range(1, 3), sx = mx + d[0] * k, sy = my + d[1] * k;
+      if (!free(sx, sy, true) || sx + sy < 6) continue;
+      put(sx, sy, [sx, sy, starter]);
+      var rest = [MORE, WEAK, SAFE, STRONG, SINK].filter(function (e) { return e !== starter; });
+      rest.push(pick([SAFE, STRONG, SINK]));
+      for (var r = 0; r < rest.length && ok; r++) {
+        var placed = false;
+        for (var t = 0; t < 60 && !placed; t++) {
+          var x = rest[r] === MORE ? range(6, 9) : range(1, 9), y = rest[r] === MORE ? range(6, 9) : range(1, 9);
+          if (x + y < 6 || !free(x, y, true)) continue;
+          put(x, y, [x, y, rest[r]]);
+          placed = true;
+        }
+        ok = placed;
+      }
+      if (!ok) continue;
+      var L = out.filter(Boolean);
+      // 开局不能有现成的句子
+      var kind = new Int8Array(400), owner = new Int8Array(400).fill(-1);
+      pushLayout(L).forEach(function (w) { kind[w.y * 20 + w.x] = w.kind; owner[w.y * 20 + w.x] = w.owner; });
+      if (infectLaws({ wordKind: kind, wordOwner: owner, topo: { cols: 20, rows: 20 } }).length) continue;
+      return L;
+    }
+    return PUSH_LAYOUTS.classic;
+  }
   function pushLayout(name) {
     var L = Array.isArray(name) ? name : PUSH_LAYOUTS[name || PUSH_LAYOUT] || PUSH_LAYOUTS[PUSH_LAYOUT], out = [];
     for (var r = 0; r < 4; r++) {
@@ -275,18 +334,37 @@
 
   // 第 k 块棋子刚放下：结算它碰到的对手棋子，返回 [{ piece, from, to, by }]
   // 外圈过半才吃；吃子的一方 STRONG 或被吃的一方 WEAK 时一半就够，SAFE 时吃不掉
+  // SINK：被吃的棋子和刚放下的那块一起沉没，记作 { piece, from, to: -1, sink: true }
   function spread(state, k) {
-    var changes = [], p = state.pieces[k].owner, laws = state.laws || [];
+    var changes = [], sinks = [], p = state.pieces[k].owner, laws = state.laws || [];
     touchingPieces(state, k).forEach(function (q) {
       var Q = state.pieces[q];
-      if (Q.owner === p || lawHas(laws, Q.owner, SAFE)) return;
+      if (Q.owner === p || Q.owner < 0 || lawHas(laws, Q.owner, SAFE)) return;
       var r = rimShare(state, q, p), easy = lawHas(laws, Q.owner, WEAK) || lawHas(laws, p, STRONG);
       if (easy ? r.mine * 2 >= r.total : r.mine * 2 > r.total) {
+        if (lawHas(laws, Q.owner, SINK)) { sinks.push(q); return; }
         changes.push({ piece: q, from: Q.owner, to: p, by: k });
         recolor(state, q, p);
       }
     });
+    if (sinks.length) {
+      sinks.forEach(function (q) { changes.push({ piece: q, from: state.pieces[q].owner, to: -1, by: k, sink: true }); sinkPiece(state, q); });
+      changes.push({ piece: k, from: p, to: -1, by: k, sink: true });
+      sinkPiece(state, k);
+    }
     return changes;
+  }
+  function sinkPiece(state, q) {
+    var pc = state.pieces[q];
+    pc.owner = -1;
+    pc.sunk = true;
+    for (var i = 0; i < pc.cells.length; i++) { state.board[pc.cells[i]] = EMPTY; state.pieceAt[pc.cells[i]] = -1; }
+  }
+  function unsinkPiece(state, q, owner) {
+    var pc = state.pieces[q];
+    pc.owner = owner;
+    pc.sunk = false;
+    for (var i = 0; i < pc.cells.length; i++) { state.board[pc.cells[i]] = owner; state.pieceAt[pc.cells[i]] = q; }
   }
 
   // 试放一块棋子会吃掉哪些棋子（局面不变）：返回 [{ piece, from, to, size }]
@@ -299,12 +377,16 @@
     if (pushes.length) state.laws = infectLaws(state);
     var changes = spread(state, k);
     if (inspect) inspect(state, pushes);
-    for (i = changes.length - 1; i >= 0; i--) recolor(state, changes[i].piece, changes[i].from);
+    for (i = changes.length - 1; i >= 0; i--) {
+      if (changes[i].sink) unsinkPiece(state, changes[i].piece, changes[i].from);
+      else recolor(state, changes[i].piece, changes[i].from);
+    }
     if (pushes.length) undoPushes(state, pushes);
     state.laws = laws0;
+    var out = changes.map(function (c) { return { piece: c.piece, from: c.from, to: c.to, size: state.pieces[c.piece].size, sink: !!c.sink }; });
     for (i = 0; i < cells.length; i++) { state.board[cells[i]] = EMPTY; state.pieceAt[cells[i]] = -1; }
     state.pieces.pop();
-    return changes.map(function (c) { return { piece: c.piece, from: c.from, to: c.to, size: state.pieces[c.piece].size }; });
+    return out;
   }
 
   // 侵占模式的得分：棋盘上属于自己的格子数
@@ -719,7 +801,8 @@
    * 按座位生成对局配置。
    * entries: [{ seat, ...附加信息（name / type / level / owner 等）}]，按座位顺序。
    */
-  function buildConfig(mode, entries) {
+  // opts.seed：侵占模式每局随机摆字的种子（不给就用固定的经典摆法）
+  function buildConfig(mode, entries, opts) {
     var m = MODES[mode];
     var size = sizeFor(mode, entries.length);
     var height = heightFor(mode, entries.length);
@@ -741,6 +824,7 @@
       })
     };
     if (height) cfg.height = height;
+    if (m.infect && opts && Number.isInteger(opts.seed) && opts.seed > 0) cfg.seed = opts.seed;
     return cfg;
   }
 
@@ -795,7 +879,7 @@
       state.laws = [];
       state.bonus = [];
       state.returnTo = null;
-      pushLayout(config.layout).forEach(function (w) {
+      pushLayout(config.layout || (Number.isInteger(config.seed) ? randomLayout(config.seed) : null)).forEach(function (w) {
         if (w.x >= topo.cols || w.y >= topo.rows) return;
         var i = w.y * topo.cols + w.x;
         if (w.owner >= state.players.length || (w.kind === IS && w.ownerOf >= state.players.length)) return;      // 少于四人：没人用的颜色不摆
@@ -1215,9 +1299,10 @@
     previewSpread: previewSpread,
     _forbiddenMask: forbiddenMask,
     _anchorMask: anchorMask,
-    WORD: { NOUN: NOUN, IS: IS, MORE: MORE, STRONG: STRONG, WEAK: WEAK, SAFE: SAFE },
+    WORD: { NOUN: NOUN, IS: IS, MORE: MORE, STRONG: STRONG, WEAK: WEAK, SAFE: SAFE, SINK: SINK },
     INFECT_EFFECTS: INFECT_EFFECTS,
     PUSH_LAYOUTS: PUSH_LAYOUTS,
+    randomLayout: randomLayout,
     pushWords: pushWords,
     READ_DIRS: READ_DIRS,
     MODES: MODES,

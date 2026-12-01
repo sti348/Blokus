@@ -134,3 +134,15 @@ test('对局记录：导入的文件不可信，只取座位和动作并重新�
   assert.equal(Record.parse(f).actions[3].note, undefined);
   assert.equal(Record.parse(f).actions.length, st.actions.length);
 });
+
+test('侵占记录保存随机摆字的种子，读回后重放一致', () => {
+  const cfg = Engine.buildConfig('infect', [0, 1, 2, 3].map((i) => ({ seat: i, name: 'p' + i, type: 'ai', level: 'easy' })), { seed: 12345 });
+  const st = Engine.createGame(cfg);
+  for (let n = 0; n < 20 && !st.over; n++) {
+    const m = Engine.legalMoves(st, st.current)[0];
+    Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' });
+  }
+  const rec = Record.parse(JSON.parse(JSON.stringify(Record.fromGame(cfg, st.actions))));
+  assert.equal(rec.seed, 12345);
+  assert.equal(rec.actions.length, st.actions.length);
+});
