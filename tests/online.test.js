@@ -485,3 +485,35 @@ test('联机大厅：只列出有人连着的房间，摘要里没有玩家身�
   for (let i = 0; i < 50 && (await list()).some((r) => r.code === a); i++) await new Promise((r) => setTimeout(r, 40));
   assert.ok(!(await list()).some((r) => r.code === a));
 });
+
+test('服务器：房间里没人了就自动删除（留一小段时间给刷新重连）', async (t) => {
+  const server = await start(0, '127.0.0.1', { aiDelay: 1, emptyRoomMs: 150 });
+  const clients = [];
+  t.after(() => new Promise((r) => {
+    clients.forEach((c) => c.close());
+    server.closeAllConnections();
+    server.close(r);
+  }));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const exists = async (code) => (await fetch(`${base}/api/rooms/${code}`)).status === 200;
+  const tok = 'tokenEMPTYAAAAAAAAAAA';
+  const code = (await post(base, '/api/rooms', { token: tok, name: '甲', mode: 'infect' })).body.code;
+  // 连上又马上断开、在宽限时间内重连：房间还在
+  let c = sseClient(base, code, tok);
+  await c.ready; await c.waitFor((x) => x.room);
+  c.close();
+  await new Promise((r) => setTimeout(r, 50));
+  c = sseClient(base, code, tok);
+  clients.push(c);
+  await c.ready; await c.waitFor((x) => x.room);
+  await new Promise((r) => setTimeout(r, 250));
+  assert.ok(await exists(code), '有人连着就不删');
+  // 最后一个人离开：过了宽限时间就删掉
+  c.close();
+  for (let i = 0; i < 40 && await exists(code); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(!(await exists(code)), '没人了就删除');
+  // 建房后一直没人连进来，也会被删掉
+  const code2 = (await post(base, '/api/rooms', { token: tok, name: '甲', mode: 'classic' })).body.code;
+  for (let i = 0; i < 40 && await exists(code2); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(!(await exists(code2)));
+});

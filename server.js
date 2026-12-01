@@ -31,6 +31,8 @@ const MAX_ROOMS = 500;
 const MAX_CLIENTS_PER_ROOM = 32;
 const MAX_BODY = 16 * 1024;
 const IDLE_ROOM_MS = 30 * 60 * 1000;
+// 房间里一个人都没有了就删掉；留一小段时间给刷新页面、断线重连
+let EMPTY_ROOM_MS = 15 * 1000;
 let AI_DELAY = { fast: 250, normal: 650, slow: 1200 };
 // 「大模型」电脑等房主的浏览器落子，超时由服务器用大师电脑代下
 let LLM_WAIT_MS = 150 * 1000;
@@ -229,7 +231,9 @@ async function createRoom(req, res) {
   let code;
   do code = Online.makeCode(); while (rooms.has(code));
   const room = Online.createRoom({ code, host: pidOf(body.token), name: body.name, mode: body.mode, now: Date.now() });
-  rooms.set(code, { room, clients: new Set(), aiTimer: null, lastActive: Date.now() });
+  const entry = { room, clients: new Set(), aiTimer: null, emptyTimer: null, lastActive: Date.now() };
+  rooms.set(code, entry);
+  scheduleEmptyCheck(entry);     // 建了房却一直没人连进来，也会被删掉
   console.log('[room] %s created (%s)', code, room.mode);
   sendJson(res, 200, { code });
 }
@@ -239,6 +243,17 @@ function lobbyRooms() {
   const list = [];
   for (const entry of rooms.values()) if (entry.clients.size > 0) list.push(entry.room);
   return Online.lobbyList(list, Date.now());
+}
+
+function scheduleEmptyCheck(entry) {
+  clearTimeout(entry.emptyTimer);
+  entry.emptyTimer = setTimeout(() => {
+    if (entry.clients.size > 0 || rooms.get(entry.room.code) !== entry) return;
+    clearTimeout(entry.aiTimer);
+    rooms.delete(entry.room.code);
+    console.log('[room] %s removed (empty)', entry.room.code);
+  }, EMPTY_ROOM_MS);
+  if (entry.emptyTimer.unref) entry.emptyTimer.unref();
 }
 
 function stream(req, res, entry, token) {
@@ -252,6 +267,7 @@ function stream(req, res, entry, token) {
   res.write('retry: 2000\n\n');
   const client = { res, pid: pidOf(token) };
   entry.clients.add(client);
+  clearTimeout(entry.emptyTimer);
   entry.lastActive = Date.now();
   sse(res, 'hello', { pid: client.pid });
   sse(res, 'room', entry.room);
@@ -262,6 +278,7 @@ function stream(req, res, entry, token) {
     entry.clients.delete(client);
     entry.lastActive = Date.now();
     broadcastPeers(entry);
+    if (entry.clients.size === 0) scheduleEmptyCheck(entry);
     // 正在替大模型电脑落子的人掉线了：重新安排（没人能接手时由服务器代下）
     if (currentIsLLM(entry)) scheduleAI(entry);
   });
@@ -379,6 +396,7 @@ async function handle(req, res) {
 function start(port, host, opts) {
   if (opts && opts.aiDelay != null) AI_DELAY = { fast: opts.aiDelay, normal: opts.aiDelay, slow: opts.aiDelay };
   if (opts && opts.llmWait != null) LLM_WAIT_MS = opts.llmWait;
+  if (opts && opts.emptyRoomMs != null) EMPTY_ROOM_MS = opts.emptyRoomMs;
   if (opts && opts.llmProxy != null) llmProxyOn = !!opts.llmProxy;
   loadStats(opts && opts.statsFile);
   const server = http.createServer((req, res) => {

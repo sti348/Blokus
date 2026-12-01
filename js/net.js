@@ -192,20 +192,42 @@
   };
 
   // 联机大厅：共享存储里最近有动静的房间（文档内容不可信，逐个校验）
+  // 没有服务器替我们看谁还连着：房间里的人每 30 秒在 alive/房间号 写一次心跳，
+  // 大厅只列出 90 秒内有心跳的房间；心跳停了的房间顺手删掉（没人了就自动删除）
+  var BEAT_MS = 30 * 1000, BEAT_STALE_MS = 90 * 1000;
+  function docData(doc) { return typeof doc.data === 'function' ? doc.data() : doc.data; }
+  function docId(doc) { return typeof doc.id === 'string' ? doc.id : (doc.ref && doc.ref.id) || ''; }
+
   ArtifactNet.prototype.list = function () {
-    var col = this.db.collection('rooms');
-    function rooms(snap) {
-      var list = [];
-      (snap && snap.docs || []).forEach(function (doc) {
-        var room = Online.normalizeRoom(typeof doc.data === 'function' ? doc.data() : doc.data);
-        if (room) list.push(room);
-      });
-      return Online.lobbyList(list, Date.now());
-    }
+    var self = this, col = this.db.collection('rooms');
     // 先按最近活动取 80 个；存储不支持排序时退回读整个集合
-    return Promise.resolve().then(function () { return col.orderBy('updatedAt', 'desc').limit(80).get(); })
-      .catch(function () { return col.get(); })
-      .then(rooms, function (e) { throw dbError(e); });
+    var roomsP = Promise.resolve().then(function () { return col.orderBy('updatedAt', 'desc').limit(80).get(); })
+      .catch(function () { return col.get(); });
+    var aliveP = Promise.resolve().then(function () { return self.db.collection('alive').get(); }).catch(function () { return null; });
+    return Promise.all([roomsP, aliveP]).then(function (r) {
+      var now = Date.now(), beat = {}, list = [], stale = [];
+      (r[1] && r[1].docs || []).forEach(function (doc) {
+        var d = docData(doc) || {};
+        if (typeof d.t === 'number') beat[docId(doc)] = d.t;
+      });
+      (r[0] && r[0].docs || []).forEach(function (doc) {
+        var room = Online.normalizeRoom(docData(doc));
+        if (!room) return;
+        var last = Math.max(beat[room.code] || 0, room.updatedAt || 0);
+        if (now - last < BEAT_STALE_MS) list.push(room);
+        else stale.push(room.code);
+      });
+      if (self.canWrite !== false) stale.slice(0, 5).forEach(function (code) { self.removeRoom(code); });
+      return Online.lobbyList(list, now);
+    }, function (e) { throw dbError(e); });
+  };
+
+  ArtifactNet.prototype.removeRoom = function (code) {
+    var db = this.db;
+    return Promise.all([
+      Promise.resolve().then(function () { return db.doc('rooms/' + code).delete(); }),
+      Promise.resolve().then(function () { return db.doc('alive/' + code).delete(); })
+    ]).catch(function () {});
   };
 
   ArtifactNet.prototype.exists = function (code) {
@@ -223,6 +245,12 @@
     var ref = this.db.doc('rooms/' + code);
     h.onIdentity(token);
     h.onConnection(true);
+    if (this.canWrite !== false) {
+      var aliveRef = this.db.doc('alive/' + code);
+      var beat = function () { Promise.resolve().then(function () { return aliveRef.set({ t: Date.now() }); }).catch(function () {}); };
+      beat();
+      this.beat = setInterval(beat, BEAT_MS);
+    }
     this.unsub = ref.onSnapshot(function (snap) {
       if (!snap.exists) { h.onGone(); return; }
       var room = Online.normalizeRoom(snap.data());
@@ -279,6 +307,11 @@
   };
 
   ArtifactNet.prototype.disconnect = function () {
+    clearInterval(this.beat);
+    this.beat = null;
+    // 我是最后一个离开的人：直接删掉房间
+    var me = this.token, code = this.code;
+    if (code && this.canWrite !== false && Array.isArray(this.online) && !this.online.some(function (id) { return id !== me; })) this.removeRoom(code);
     if (this.unsub) this.unsub();
     this.unsub = null;
     if (this.named) this.named.leave().catch(function () {});
