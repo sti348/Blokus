@@ -370,8 +370,44 @@
     return { room: r };
   }
 
+  // 联机大厅里显示的房间摘要（不含对局记录和玩家 id）：{ code, host（房主昵称）, mode, status, seated, open, seats, updatedAt }
+  // seated：已经入座的真人；open：还空着、等人来坐的座位；seats：参战的座位（不算空位）
+  var LIST_IDLE_MS = 30 * 60 * 1000;
+  function roomSummary(room) {
+    var hostSeat = room.seats.filter(function (s) { return s.owner === room.host; })[0];
+    var seated = 0, open = 0, seats = 0;
+    room.seats.forEach(function (s) {
+      if (s.kind === 'off') return;
+      seats++;
+      if (s.kind === 'open') { if (s.owner) seated++; else open++; }
+    });
+    return {
+      code: room.code,
+      host: (hostSeat && hostSeat.name) || '',
+      mode: room.mode,
+      status: room.status,
+      seated: seated,
+      open: open,
+      seats: seats,
+      updatedAt: room.updatedAt
+    };
+  }
+  // 大厅列表：去掉结束的、半小时没动静的；等人的排前面，其次按最近活动
+  function lobbyList(rooms, now) {
+    now = now || Date.now();
+    return rooms.filter(function (r) { return r && r.status !== 'over' && now - (r.updatedAt || 0) < LIST_IDLE_MS; })
+      .map(roomSummary)
+      .sort(function (a, b) {
+        var wa = a.status === 'lobby' && a.open > 0 ? 0 : 1, wb = b.status === 'lobby' && b.open > 0 ? 0 : 1;
+        return wa - wb || b.updatedAt - a.updatedAt;
+      })
+      .slice(0, 50);
+  }
+
   return {
     SYSTEM: SYSTEM,
+    roomSummary: roomSummary,
+    lobbyList: lobbyList,
     SPEEDS: SPEEDS,
     LEVELS: LEVELS,
     makeCode: makeCode,

@@ -69,7 +69,8 @@
   function animMs(state) { return state && state.topo.dims === 3 ? DROP_MS : PLACE_MS; }
   // 侵占（推字）：棋子落下后，被推开的字再滑一会儿
   var SLIDE_MS = REDUCED_MOTION ? 0 : 380;
-  function animTotal(state) { return animMs(state) + (state && state.lastMove && state.lastMove.pushes && state.topo.dims !== 3 ? SLIDE_MS : 0); }
+  function lastSinks(state) { return state && state.lastMove && state.lastMove.changes ? state.lastMove.changes.filter(function (c) { return c.sink; }) : []; }
+  function animTotal(state) { return animMs(state) + (state && state.lastMove && (state.lastMove.pushes || lastSinks(state).length) && state.topo.dims !== 3 ? SLIDE_MS : 0); }
   function easeOutBack(x) { var c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
 
   function $(id) { return document.getElementById(id); }
@@ -527,6 +528,15 @@
       if (v < 0 || (animSet && animSet[i])) return;
       self.drawCell(L, i, colorOf(v));
     });
+    // 侵占 SINK：沉没的棋子（棋盘上已经空了）先照原样画着，棋子落下后缩小、变淡
+    var sinks = anim ? lastSinks(state) : [];
+    if (sinks.length && SLIDE_MS) {
+      var sT = clamp((now - anim.t0 - PLACE_MS * LAND_T) / SLIDE_MS, 0, 1);
+      if (sT < 1) sinks.forEach(function (c) {
+        if (c.piece === sinks[sinks.length - 1].piece && animT < 1) return;     // 刚放下的那块：落下动画还在画
+        state.pieces[c.piece].cells.forEach(function (i) { self.drawCell(L, i, colorOf(c.from), 1 - sT, 1 - 0.55 * sT); });
+      });
+    }
     // 侵占：上一步被吃掉的棋子描一圈亮边
     if (state.pieceAt && state.lastMove && state.lastMove.changes && !(anim && animT < 1)) {
       var g0 = this.ctx;
@@ -1602,6 +1612,8 @@
     $('setup').hidden = name !== 'setup';
     $('lobby').hidden = name !== 'lobby';
     $('game').hidden = name !== 'game';
+    if (name === 'setup' && prefs.tab === 'online' && netInfo.ready) setTimeout(renderOnlinePanel, 0);
+    else if (name !== 'setup') stopHall();
     if (name !== 'game') {
       if (table) table.hide();
       cancelAI();
@@ -3834,6 +3846,45 @@
     var rejoin = $('rejoin-room');
     rejoin.hidden = !(usable && last && last.code && !online);
     if (!rejoin.hidden) rejoin.textContent = t('online.rejoin', { code: last.code });
+    $('hall').hidden = !(usable && typeof net.list === 'function');
+    if (hallVisible() && !hall.timer) startHall();
+  }
+
+  /* ---------- 联机大厅：列出开着的房间，每 5 秒刷新 ---------- */
+
+  var hall = { timer: 0, busy: false };
+  function hallVisible() {
+    return prefs.tab === 'online' && !$('setup').hidden && !online && !!netInfo.net && typeof netInfo.net.list === 'function';
+  }
+  function startHall() {
+    stopHall();
+    if (!hallVisible()) return;
+    refreshHall();
+    hall.timer = setInterval(refreshHall, 5000);
+  }
+  function stopHall() {
+    clearInterval(hall.timer);
+    hall.timer = 0;
+  }
+  function refreshHall() {
+    if (!hallVisible()) { stopHall(); return; }
+    if (hall.busy || document.hidden) return;
+    hall.busy = true;
+    netInfo.net.list().then(renderHall, function () { renderHall(null); }).then(function () { hall.busy = false; });
+  }
+  function renderHall(list) {
+    var ul = $('hall-list'), empty = $('hall-empty');
+    empty.textContent = t(list ? 'hall.empty' : 'hall.error');
+    empty.hidden = !!(list && list.length);
+    ul.innerHTML = (list || []).map(function (r) {
+      var waiting = r.status === 'lobby' && r.open > 0;
+      var status = r.status === 'playing' ? th('hall.playing') : waiting ? th('hall.waiting', { n: r.open }) : th('hall.ready');
+      var people = th('hall.people', { n: r.seated, m: r.seated + r.open });
+      return '<li class="hall-row' + (waiting ? ' waiting' : '') + '">' + modeIcon(r.mode) +
+        '<div class="hall-info"><b>' + th('hall.room', { name: r.host || t('player.default') }) + '</b>' +
+        '<small>' + escapeHtml(modeLabel(r.mode)) + ' · ' + people + ' · ' + status + '</small></div>' +
+        '<button type="button" class="btn' + (waiting ? ' primary' : '') + ' small" data-join="' + escapeHtml(r.code) + '">' + th(waiting ? 'online.join' : 'hall.watch') + '</button></li>';
+    }).join('');
   }
 
   function showOnlineError(msg) {
@@ -4415,7 +4466,7 @@
         prefs.tab = t[1];
         savePrefs();
         renderSetup();
-        if (t[1] === 'online') ensureNet();
+        if (t[1] === 'online') { ensureNet(); if (netInfo.ready) renderOnlinePanel(); } else stopHall();
       });
     });
 
@@ -4490,6 +4541,13 @@
       joinRoom(code).then(function () { setOnlineBusy(false); });
     }
     $('join-room').addEventListener('click', doJoin);
+    $('hall-refresh').addEventListener('click', function () { refreshHall(); });
+    $('hall-list').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-join]');
+      if (!b) return;
+      setOnlineBusy(true);
+      joinRoom(b.dataset.join).then(function () { setOnlineBusy(false); });
+    });
     $('join-code').addEventListener('keydown', function (e) { if (e.key === 'Enter') doJoin(); });
     $('rejoin-room').addEventListener('click', function () {
       var last = load(STORE_ONLINE);

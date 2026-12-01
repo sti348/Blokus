@@ -445,3 +445,43 @@ test('联机侵占：开局时生成摆字种子，房间数据读回后种子�
   const back = Online.normalizeRoom(JSON.parse(JSON.stringify(res.room)));
   assert.equal(back.game.config.seed, seed);
 });
+
+test('联机大厅：只列出有人连着的房间，摘要里没有玩家身份和对局记录；等人的房间排在前面', async (t) => {
+  const server = await start(0, '127.0.0.1', { aiDelay: 1 });
+  const clients = [];
+  t.after(() => new Promise((r) => {
+    clients.forEach((c) => c.close());
+    server.closeAllConnections();
+    server.close(r);
+  }));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const list = async () => (await fetch(base + '/api/rooms').then((r) => r.json())).rooms;
+  assert.deepEqual(await list(), []);
+  const tokA = 'tokenHALLAAAAAAAAAAAA', tokB = 'tokenHALLBBBBBBBBBBBB';
+  const a = (await post(base, '/api/rooms', { token: tokA, name: '<b>甲</b>', mode: 'infect' })).body.code;
+  const b = (await post(base, '/api/rooms', { token: tokB, name: '乙', mode: 'classic' })).body.code;
+  assert.deepEqual(await list(), [], '没人连着的房间不列出');
+  const ca = sseClient(base, a, tokA), cb = sseClient(base, b, tokB);
+  clients.push(ca, cb);
+  await Promise.all([ca.ready, cb.ready]);
+  await ca.waitFor((c) => c.room);
+  let rooms = await list();
+  assert.equal(rooms.length, 2);
+  const ra = rooms.find((r) => r.code === a);
+  assert.deepEqual(Object.keys(ra).sort(), ['code', 'host', 'mode', 'open', 'seated', 'seats', 'status', 'updatedAt']);
+  assert.equal(ra.mode, 'infect');
+  assert.equal(ra.status, 'lobby');
+  assert.equal(ra.seated, 1);
+  assert.equal(ra.open, 1);
+  // 乙的房间把空位改成电脑后开局：变成「对局中」，排到等人的房间后面
+  await post(base, `/api/rooms/${b}/op`, { token: tokB, op: { type: 'seat', seat: 1, kind: 'ai', level: 'easy' } });
+  await post(base, `/api/rooms/${b}/op`, { token: tokB, op: { type: 'start' } });
+  await cb.waitFor((c) => c.room && c.room.status === 'playing');
+  rooms = await list();
+  assert.deepEqual(rooms.map((r) => r.code), [a, b]);
+  assert.equal(rooms[1].status, 'playing');
+  // 房主断开后房间从大厅消失
+  ca.close();
+  for (let i = 0; i < 50 && (await list()).some((r) => r.code === a); i++) await new Promise((r) => setTimeout(r, 40));
+  assert.ok(!(await list()).some((r) => r.code === a));
+});

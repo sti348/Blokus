@@ -90,6 +90,14 @@
           <label class="field-label" for="nick" data-i18n="online.nick">Your nickname</label>
           <input type="text" id="nick" maxlength="12" data-i18n-attr="placeholder:player.default" placeholder="Player" autocomplete="nickname">
         </div>
+        <div class="hall" id="hall" hidden>
+          <div class="hall-head">
+            <span class="field-label" data-i18n="hall.title">Open rooms</span>
+            <button type="button" class="btn ghost small" id="hall-refresh" data-i18n="hall.refresh">Refresh</button>
+          </div>
+          <ul class="hall-list" id="hall-list" aria-live="polite"></ul>
+          <p class="hall-empty" id="hall-empty" data-i18n="hall.empty" hidden>No open rooms yet — create one below.</p>
+        </div>
         <div class="online-grid">
           <div class="online-card">
             <span class="field-label" data-i18n="online.createTitle">Start a new room</span>

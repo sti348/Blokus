@@ -7,6 +7,7 @@
  *
  * 提供静态页面和联机接口：
  *   GET  /api/info                     探测服务器
+ *   GET  /api/rooms                    联机大厅：有人在的房间摘要 -> { rooms: [{ code, host, mode, status, seated, open, seats, updatedAt }] }
  *   POST /api/rooms                    建房  { token, name, mode } -> { code }
  *   GET  /api/rooms/:code/stream       SSE 推送房间状态（?token=）
  *   POST /api/rooms/:code/op           房间操作 { token, op }
@@ -233,6 +234,13 @@ async function createRoom(req, res) {
   sendJson(res, 200, { code });
 }
 
+// 联机大厅：只列出还有人连着的房间（房主关掉页面后，房间不再出现在大厅里）
+function lobbyRooms() {
+  const list = [];
+  for (const entry of rooms.values()) if (entry.clients.size > 0) list.push(entry.room);
+  return Online.lobbyList(list, Date.now());
+}
+
 function stream(req, res, entry, token) {
   if (entry.clients.size >= MAX_CLIENTS_PER_ROOM) return sendJson(res, 503, { error: '房间人数已满' });
   res.writeHead(200, {
@@ -343,6 +351,7 @@ async function handle(req, res) {
   if (p === '/api/stats/play' && req.method === 'POST') return countPlay(req, res);
   if (p === '/api/llm' && req.method === 'POST') return llmProxy(req, res);
   if (p === '/api/rooms' && req.method === 'POST') return createRoom(req, res);
+  if (p === '/api/rooms' && req.method === 'GET') return sendJson(res, 200, { rooms: lobbyRooms() });
   const one = /^\/api\/rooms\/([A-Za-z0-9]{5})$/.exec(p);
   if (one && req.method === 'GET') {
     return rooms.has(one[1].toUpperCase())

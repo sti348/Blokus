@@ -71,6 +71,11 @@
     return this.request('POST', 'api/rooms', { token: token, name: name, mode: mode }).then(function (d) { return d.code; });
   };
 
+  // 联机大厅：房间摘要列表
+  ServerNet.prototype.list = function () {
+    return this.request('GET', 'api/rooms').then(function (d) { return Array.isArray(d.rooms) ? d.rooms : []; });
+  };
+
   ServerNet.prototype.exists = function (code) {
     return this.request('GET', 'api/rooms/' + code).then(function () { return true; }, function (e) {
       if (e.code === 'no_room') return false;
@@ -184,6 +189,23 @@
       });
     }
     return attempt();
+  };
+
+  // 联机大厅：共享存储里最近有动静的房间（文档内容不可信，逐个校验）
+  ArtifactNet.prototype.list = function () {
+    var col = this.db.collection('rooms');
+    function rooms(snap) {
+      var list = [];
+      (snap && snap.docs || []).forEach(function (doc) {
+        var room = Online.normalizeRoom(typeof doc.data === 'function' ? doc.data() : doc.data);
+        if (room) list.push(room);
+      });
+      return Online.lobbyList(list, Date.now());
+    }
+    // 先按最近活动取 80 个；存储不支持排序时退回读整个集合
+    return Promise.resolve().then(function () { return col.orderBy('updatedAt', 'desc').limit(80).get(); })
+      .catch(function () { return col.get(); })
+      .then(rooms, function (e) { throw dbError(e); });
   };
 
   ArtifactNet.prototype.exists = function (code) {
