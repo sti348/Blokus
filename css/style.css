@@ -1533,6 +1533,6 @@ dialog.tour[open] { animation: fade-in .25s ease-out; }
 .pcard-tags i { font-style: normal; font-weight: 700; font-size: 10.5px; letter-spacing: .03em; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--ink); }
 /* 成句：托盘里印字棋子的标签、落子前的成句提示 */
 .piece-btn { position: relative; }
-.word-hint { margin: 8px 0 0; padding: 7px 10px; border-radius: var(--r-sm, 8px); background: color-mix(in srgb, var(--c) 14%, var(--surface)); border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); font-weight: 600; font-size: 13px; color: var(--ink); }
+.word-hint { white-space: pre-line; margin: 8px 0 0; padding: 7px 10px; border-radius: var(--r-sm, 8px); background: color-mix(in srgb, var(--c) 14%, var(--surface)); border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); font-weight: 600; font-size: 13px; color: var(--ink); }
 .tu-tip.word-tip { color: #fff; font-weight: 600; }
 

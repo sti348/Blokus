@@ -219,12 +219,18 @@
   function lawsValue(state, p, laws) {
     var K = Engine.WORD, seen = {}, v = 0, left = state.players[p].remaining.filter(Boolean).length / 21;
     if (!LAW_V[K.MORE]) { LAW_V[K.MORE] = 24; LAW_V[K.SAFE] = 9; LAW_V[K.WEAK] = 9; LAW_V[K.STRONG] = 9; LAW_V[K.SINK] = 7; }
+    // 快要互换时（这一轮之内），句子按换完之后的效果算一半
+    var sw = Engine.nextSwap ? Engine.nextSwap(state) : null, soon = sw && sw.inMoves <= state.players.length;
+    function one(target, kind) {
+      var mine = target === p, good = (kind !== K.WEAK) === mine;
+      return (good ? 1 : -1) * LAW_V[kind] * left * (mine ? 1 : 0.5);
+    }
     laws.forEach(function (l) {
       var key = l.target + ':' + l.kind;
       if (seen[key] || l.target < 0 || state.players[l.target].done) return;
       seen[key] = true;
-      var mine = l.target === p, good = (l.kind !== K.WEAK) === mine;
-      v += (good ? 1 : -1) * LAW_V[l.kind] * left * (mine ? 1 : 0.5);
+      var after = soon && (l.kind === sw.a ? sw.b : l.kind === sw.b ? sw.a : l.kind);
+      v += soon && after !== l.kind ? (one(l.target, l.kind) + one(l.target, after)) / 2 : one(l.target, l.kind);
     });
     return v + POT_W * lawPotential(state, p, left);
   }

@@ -783,3 +783,34 @@ test('推字随机摆法：同一个种子摆法相同、不同种子不同；�
   assert.deepEqual([...again.wordKind], [...st.wordKind]);
   assert.deepEqual([...again.board], [...st.board]);
 });
+
+test('推字互换：每 5 手两种效果字全部对调；提前算出的下一次互换和实际发生的一致；没有种子的对局不换', () => {
+  const K = Engine.WORD;
+  const cfg = Engine.buildConfig('infect', [0, 1, 2, 3].map((i) => ({ seat: i })), { seed: 4242 });
+  const st = Engine.createGame(cfg);
+  let seed = 11, swaps = 0;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  while (!st.over && st.actions.length < 40) {
+    const next = Engine.nextSwap(st);
+    const count = (k) => [...st.wordKind].filter((x) => x === k).length;
+    const before = next && [count(next.a), count(next.b)];
+    const m = AI.chooseMove(st, 'normal', { rng: rnd });
+    const e0 = st.events.length;
+    Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' });
+    const ev = st.events.slice(e0).find((e) => e.type === 'swap');
+    if (next && next.inMoves === 1) {
+      assert.ok(ev, '到点就换');
+      assert.deepEqual([ev.a, ev.b], [next.a, next.b], '和提前算出的一样');
+      assert.deepEqual([count(next.b), count(next.a)], before, '两种字的个数对调');
+      swaps++;
+    } else assert.ok(!ev);
+  }
+  assert.equal(swaps, 8);
+  assert.ok(st.actions.length >= 40);
+  const again = Engine.replay(JSON.parse(JSON.stringify(cfg)), st.actions);
+  assert.deepEqual([...again.wordKind], [...st.wordKind]);
+  // 没有种子：不换
+  const plain = infectGame(true);
+  assert.equal(Engine.nextSwap(plain), null);
+  void K;
+});

@@ -70,7 +70,11 @@
   // 侵占（推字）：棋子落下后，被推开的字再滑一会儿
   var SLIDE_MS = REDUCED_MOTION ? 0 : 380;
   function lastSinks(state) { return state && state.lastMove && state.lastMove.changes ? state.lastMove.changes.filter(function (c) { return c.sink; }) : []; }
-  function animTotal(state) { return animMs(state) + (state && state.lastMove && (state.lastMove.pushes || lastSinks(state).length) && state.topo.dims !== 3 ? SLIDE_MS : 0); }
+  function animTotal(state) {
+    var lm = state && state.lastMove;
+    if (!lm || state.topo.dims === 3) return animMs(state);
+    return animMs(state) + (lm.swap ? SLIDE_MS * 2 : lm.pushes || lastSinks(state).length ? SLIDE_MS : 0);
+  }
   function easeOutBack(x) { var c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
 
   function $(id) { return document.getElementById(id); }
@@ -692,6 +696,16 @@
       if (state.wordKind[i] === K.NOUN && l >= 0) this.outline(L, [i, l], colorOf(state.wordOwner[i]), Math.max(2, L.inr * 0.16));
       g.restore();
     }, this);
+    // 刚互换过的字：金色闪一下
+    if (anim && state.lastMove && state.lastMove.swap && SLIDE_MS) {
+      var wT = clamp((now - anim.t0 - PLACE_MS * LAND_T) / (SLIDE_MS * 2), 0, 1), sw = state.lastMove.swap;
+      if (wT < 1) {
+        g.save();
+        g.globalAlpha = 1 - wT;
+        cells.forEach(function (i) { if (state.wordKind[i] === sw.a || state.wordKind[i] === sw.b) self.outline(L, [i], '#ffd34d', Math.max(2.5, L.inr * 0.22)); });
+        g.restore();
+      }
+    }
     // 空着的旗口：描一圈虚线框（旗主人的颜色），提示效果字要滑进这里
     if (!slide) {
       var cols = L.topo.cols, rows = L.topo.rows;
@@ -1858,6 +1872,7 @@
       if (ev.type === 'blocked') notes.push(t('toast.blocked', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'resign') notes.push(t('toast.stopped', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'law') notes.push(lawNote(st, ev.on, ev.off));
+      else if (ev.type === 'swap') notes.push(t('infect.swap', { a: wordText(ev.a), b: wordText(ev.b) }));
       else if (ev.type === 'infect') notes.push(infectNote(st, ev.changes.map(function (c) { return { from: c.from, to: c.to, size: st.pieces[c.piece].size, sink: !!c.sink }; })));
       else if (ev.type === 'bonus' && st.pieceAt) notes.push(t('infect.more', { name: nameOf(st.players[ev.player]) }));
     }
@@ -1876,11 +1891,14 @@
   function lawsNow() {
     var st = game.state;
     if (!st || !st.pieceAt) return '';
-    // 还没有句子：说明四个效果字
-    if (!st.laws || !st.laws.length) return st.wordLink && !st.over ? t('law.legend') : '';
+    // 下一次互换（每 5 手一次，提前知道换什么）
+    var sw = st.wordLink && !st.over ? Engine.nextSwap(st) : null;
+    var next = sw ? '\n' + t('law.next', { a: wordText(sw.a), b: wordText(sw.b), n: sw.inMoves }) : '';
+    // 还没有句子：说明效果字
+    if (!st.laws || !st.laws.length) return st.wordLink && !st.over ? t('law.legend') + next : '';
     var seen = {};
     return t('law.now', { s: st.laws.filter(function (l) { var k = l.target + ':' + l.kind; if (seen[k]) return false; seen[k] = true; return true; })
-      .map(function (l) { return lawText(st, l); }).join(t('list.sep')) });
+      .map(function (l) { return lawText(st, l); }).join(t('list.sep')) }) + next;
   }
 
   // 侵占：一步棋吃掉的格子，例如「绿方电脑 吃掉红方电脑 5 格」；changes：[{ from, to, size }]

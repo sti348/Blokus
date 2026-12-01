@@ -117,6 +117,40 @@
     classic: [[4, 5, NOUN, 1, 0], [8, 5, SAFE], [5, 9, WEAK], [8, 8, MORE], [7, 7, STRONG], [2, 8, SAFE]]
   };
   var PUSH_LAYOUT = 'classic';
+  var SWAP_ROUNDS = 1;     // 每几轮互换一次（0 = 不换）
+
+  // 每轮互换：随机挑两种场上有的效果字，全部对调（例如 SAFE ↔ WEAK）。由种子和轮数决定，
+  // 所以下一次换什么可以提前算出来给玩家看。只在有种子的对局里换
+  // 互换的间隔比一轮多一手（4 人时每 5 手换一次），这样每次换完先动手的人轮流变，不总是同一个座位先应对
+  function roundLength(state) { return state.players.length + 1; }
+  function swapAt(state, k) {
+    if (!SWAP_ROUNDS || !Number.isInteger(state.seed) || !state.wordLink) return null;
+    var kinds = INFECT_EFFECTS.filter(function (e) { return Array.prototype.indexOf.call(state.wordKind, e) >= 0; });
+    if (kinds.length < 2) return null;
+    var rnd = seededRandom(state.seed * 7919 + k * 104729 + 1);
+    var i = Math.floor(rnd() * kinds.length), j = Math.floor(rnd() * (kinds.length - 1));
+    if (j >= i) j++;
+    return { a: kinds[i], b: kinds[j], round: k };
+  }
+  // 这一步之后是否该互换；nextSwap 给界面用：下一次互换的内容和还剩几手
+  function swapDue(state) {
+    var len = roundLength(state) * SWAP_ROUNDS, n = state.actions.length;
+    return len && n % len === 0 ? swapAt(state, n / len) : null;
+  }
+  function nextSwap(state) {
+    var len = roundLength(state) * SWAP_ROUNDS;
+    if (!len) return null;
+    var n = state.actions.length, k = Math.floor(n / len) + 1, sw = swapAt(state, k);
+    if (sw) sw.inMoves = k * len - n;
+    return sw;
+  }
+  function swapWords(state, sw) {
+    var kind = state.wordKind;
+    for (var i = 0; i < kind.length; i++) {
+      if (kind[i] === sw.a) kind[i] = sw.b;
+      else if (kind[i] === sw.b) kind[i] = sw.a;
+    }
+  }
 
   // 每局随机的摆法（同一个种子摆法相同，重放、联机、记录都只存种子）：仍然绕中心转 90° 对称，座位之间公平。
   // 蓝方那一片里：旗在 (3..6, 3..6)、朝向随机；SAFE / STRONG / SINK 中随机一个摆在旗口那条线上，推一下就能进；
@@ -876,6 +910,7 @@
       state.wordKind = new Int8Array(topo.n);             // 棋盘上的字
       state.wordOwner = new Int8Array(topo.n).fill(-1);   // 颜色名词是谁的颜色
       state.wordLink = new Int16Array(topo.n).fill(-1);   // 旗「颜色 IS」两格互相指着对方
+      if (Number.isInteger(config.seed)) state.seed = config.seed;
       state.laws = [];
       state.bonus = [];
       state.returnTo = null;
@@ -1224,6 +1259,14 @@
       }
       // MORE：每回合多下一块（多下的那一块之后不再续）
       if (!state.extra && lawHas(state.laws, p, MORE)) state.bonus.push(p);
+      // 每轮（所有人各下一手）结束：两种效果字互换
+      var sw = swapDue(state);
+      if (sw) {
+        swapWords(state, sw);
+        state.lastMove.swap = sw;
+        state.events.push({ type: 'swap', player: p, a: sw.a, b: sw.b, at: state.actions.length });
+        updateLaws(state, p);
+      }
     }
     advance(state);
     return null;
@@ -1303,6 +1346,7 @@
     INFECT_EFFECTS: INFECT_EFFECTS,
     PUSH_LAYOUTS: PUSH_LAYOUTS,
     randomLayout: randomLayout,
+    nextSwap: nextSwap,
     pushWords: pushWords,
     READ_DIRS: READ_DIRS,
     MODES: MODES,
