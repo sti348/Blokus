@@ -299,19 +299,8 @@
       var transformToOrient = new Array(geom.rotations * 2);
       for (var flip = 0; flip < 2; flip++) {
         for (var rot = 0; rot < geom.rotations; rot++) {
-          var cells, words = null;
-          if (raw.words) {
-            // 印着字的棋子（成句模式）：字跟着格子一起转；字的排法不同就算不同的朝向
-            var pairs = raw.cells.map(function (c, i) { return { c: geom.transformCell(c, rot, flip), w: raw.words[i] }; });
-            var pbx = bbox(pairs.map(function (q) { return q.c; }));
-            pairs.forEach(function (q) { q.c = [q.c[0] - pbx.minX, q.c[1] - pbx.minY]; });
-            pairs.sort(function (a, b) { return a.c[1] - b.c[1] || a.c[0] - b.c[0]; });
-            cells = pairs.map(function (q) { return q.c; });
-            words = pairs.map(function (q) { return q.w; });
-          } else {
-            cells = geom.normalize(raw.cells.map(function (c) { return geom.transformCell(c, rot, flip); }));
-          }
-          var key = keyOf(cells) + (words ? '|' + words.join(',') : '');
+          var cells = geom.normalize(raw.cells.map(function (c) { return geom.transformCell(c, rot, flip); }));
+          var key = keyOf(cells);
           if (!(key in byKey)) {
             var cb = bbox(cells);
             var polys = cells.map(function (c) { return geom.cellPoly(c[0], c[1]); });
@@ -330,8 +319,7 @@
               boxW: pb.maxX - pb.minX,
               boxH: pb.maxY - pb.minY,
               rot: rot,
-              flip: flip,
-              words: words
+              flip: flip
             });
             maxBox = Math.max(maxBox, pb.maxX - pb.minX, pb.maxY - pb.minY);
           }
@@ -765,19 +753,8 @@
     SETS[kind].pieces.forEach(function (piece) { piece.label = labelOf(kind, piece); });
   });
 
-  // 成句模式用的方块棋子：layout 按棋子编号给出每一格印的字（和 cells 的顺序对应，0 = 不印字）
-  function wordSet(layout) {
-    var raws = SQUARE_RAW.map(function (raw) {
-      return { id: raw.id, name: raw.name, cells: raw.cells, words: layout[raw.id] || raw.cells.map(function () { return 0; }) };
-    });
-    var set = buildSet(SQUARE, raws);
-    set.pieces.forEach(function (piece) { piece.label = labelOf('square', piece); });
-    return set;
-  }
-
   return {
     SETS: SETS,
-    wordSet: wordSet,
     GEOMETRY: { square: SQUARE, tri: TRI, hex: HEX },
     HEX_DIRS: HEX_DIRS,
     HEX_APEX: HEX_APEX,

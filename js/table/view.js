@@ -430,20 +430,6 @@ export function createTableView(host, api) {
       });
     });
     V.surface = frameTop + 0.04;
-    // 成句：开局就在棋盘上的中立 IS
-    if (st.wordKind && !st.pieceAt && B.kind === 'square') {
-      const neutralMat = new THREE.MeshStandardMaterial({ color: '#8b8f98', roughness: 0.5 });
-      st.wordKind.forEach((k, i) => {
-        if (!k || st.wordOwner[i] >= 0) return;
-        const poly = B.cellPoly(i), c = B.cellCenter(i);
-        const block = new THREE.Mesh(cellGeometry(poly, frameTop + 0.03, B.pieceH, 0.9, 0.06), neutralMat);
-        block.castShadow = true; block.receiveShadow = true;
-        const label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(wordText(k)), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
-        label.userData.sharedGeo = true;
-        label.position.set(c[0], frameTop + 0.03 + B.pieceH + 0.006, c[2]);
-        boardGroup.add(block, label);
-      });
-    }
   }
 
   /* ================= 棋子 ================= */
@@ -461,7 +447,7 @@ export function createTableView(host, api) {
     return new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.75 });
   }
 
-  // 成句：印着字的棋子在那一格顶面贴一张字（贴图按文字缓存）
+  // 侵占：字砖顶面贴的字（贴图按文字缓存）
   const wordTex = new Map();
   function wordTexture(text) {
     if (wordTex.has(text)) return wordTex.get(text);
@@ -488,39 +474,13 @@ export function createTableView(host, api) {
     return tex;
   }
   const labelGeo = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
-  const WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK', 10: 'SAFE' };
+  const WORD_NAMES = { 2: 'IS', 6: 'MORE', 8: 'STRONG', 9: 'WEAK', 10: 'SAFE' };
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
-  // 成句：棋子上每个印字的格子贴一张字（换朝向时字的排法也会变，所以整组重贴）
-  function applyLabel(pc, orient) {
-    const st = api.state();
-    const o = st && st.wordKind && st.set.pieces[pc.piece].orients[orient];
-    const key = o && o.words ? orient : -1;
-    if (pc.labelKey === key) return;
-    pc.labelKey = key;
-    (pc.labels || []).forEach((m) => { pc.mesh.remove(m); m.material.dispose(); });
-    pc.labels = [];
-    if (key < 0) return;
-    const shape = Geom.orientShape(st.set, pc.piece, orient);
-    o.words.forEach((w, k) => {
-      if (!w) return;
-      const col = st.players[pc.player].color;
-      const m = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(wordText(w, col)), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
-      m.userData.sharedGeo = true;
-      m.raycast = () => {};
-      m.renderOrder = 2;
-      m.position.set(shape[k].c[0], V.board.pieceH / 2 + 0.006, shape[k].c[2]);
-      m.userData.k = k;
-      pc.mesh.add(m);
-      pc.labels.push(m);
-    });
-  }
-
   function applyGeo(pc, orient) {
     const g = geoFor(pc.piece, orient);
     pc.mesh.geometry = g.geo;
-    applyLabel(pc, orient);
     if (g.lines) {
       if (!pc.lines) {
         pc.lines = new THREE.LineSegments(g.lines, pc.lineMat);
@@ -675,17 +635,6 @@ export function createTableView(host, api) {
         pc.colorHex = hex;
         pc.mat.color.set(hex); pc.mat.emissive.set(hex);
         if (pc.lineMat && pc.lineMat.color) pc.lineMat.color.set(hex).multiplyScalar(0.45);
-      }));
-    }
-    // 成句：用过的效果字变淡
-    if (st.wordSpent) {
-      V.P.forEach((list) => list.forEach((pc) => {
-        if (pc.where !== 'board' || !pc.action || !pc.labels) return;
-        const o = st.set.pieces[pc.piece].orients[pc.action.orient];
-        pc.labels.forEach((m) => {
-          const k = m.userData.k, cell = (pc.action.y + o.flat[k * 2 + 1]) * st.topo.cols + pc.action.x + o.flat[k * 2];
-          m.material.opacity = st.wordSpent[cell] ? 0.35 : 1;
-        });
       }));
     }
     syncWords(animateNew);

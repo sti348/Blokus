@@ -97,51 +97,17 @@
         { color: 'red', label: '红', start: [19, 19] },
         { color: 'green', label: '绿', start: [0, 19] }
       ]
-    },
-    // 成句：标准棋盘，每块棋子都印着一个字；字借棋盘上中立的 IS 连成「颜色 IS 效果」就生效一次。
-    // 没有靠句子直接获胜的字，胜负仍按剩下的格子数
-    words: {
-      name: '成句',
-      shape: 'square',
-      size: 20,
-      words: true,
-      seats: [
-        { color: 'blue', label: '蓝', start: [0, 0] },
-        { color: 'yellow', label: '黄', start: [19, 0] },
-        { color: 'red', label: '红', start: [19, 19] },
-        { color: 'green', label: '绿', start: [0, 19] }
-      ]
     }
   };
 
-  /* ================= 成句：印着字的棋子 ================= */
+  /* ================= 侵占：棋盘上的字 ================= */
 
-  // 字：颜色（名词）、IS、NOT，以及效果 STOP / MORE / FREE（没有 WIN：句子只改变节奏，胜负仍按格子数）。
-  // 玩家手里没有 IS（自己的 IS 不能边贴自己的颜色，只会送给对手）：IS 只有棋盘上那 8 个中立的
-  var NOUN = 1, IS = 2, NOT = 4, STOP = 5, MORE = 6, FREE = 7, STRONG = 8, WEAK = 9, SAFE = 10;
-  var EFFECTS = [STOP, MORE, FREE];
-  // 每块棋子每一格印的字，和 js/pieces.js 里 cells 的顺序对应：
-  //   N 自己的颜色  I IS  S STOP  M MORE  F FREE  T NOT  . 不印字
-  // 有的棋子每格都有字，有的只有一两格。同一块棋子里不能自带一句完整的话（见 checkLayout）。
-  // 「颜色 IS」连在一起的棋子：把 IS 那头对准场上任何人的效果字，一步就给自己成句；
-  // 「IS STOP」连在一起的棋子：把 IS 那头对准对手的颜色，一步就让他停一回合
-  var WORD_LETTERS = { N: NOUN, I: IS, S: STOP, M: MORE, F: FREE, T: NOT, '.': 0 };
-  // 自对弈调出来的排布：效果字用过就失效，所以每种效果字的个数大致就是它一局能触发的次数
-  // （MORE 两个：多了会人人连走、先手占便宜；FREE 四个；STOP 十个，三块「IS STOP」组合；NOT 五个）
-  var WORD_LAYOUT = {
-    I1: 'N', I2: 'NI', I3: 'STF', V3: '.N.', I4: 'IS..', L4: '.S..', T4: '.F..', S4: 'N..I', O4: 'M...',
-    F5: 'FSTTS', I5: 'T...T', L5: 'IS...', N5: 'IS...', P5: '....N', T5: '....F', U5: 'NN...', V5: 'S...S',
-    W5: '..N..', X5: 'M....', Y5: '.I..N', Z5: '..S..'
-  };
-  var WORD_ARRAYS = {};
-  Object.keys(WORD_LAYOUT).forEach(function (id) { WORD_ARRAYS[id] = WORD_LAYOUT[id].split('').map(function (ch) { return WORD_LETTERS[ch]; }); });
-  var WORD_SET = Pieces.wordSet(WORD_ARRAYS);
-
+  // 字：颜色（名词）、IS 和效果字
+  var NOUN = 1, IS = 2, MORE = 6, STRONG = 8, WEAK = 9, SAFE = 10;
   // 侵占（推字）：棋盘上开局摆着字，放下的棋子把贴着它的字推开，字沿直线滑到撞上东西为止。
   // 字沿上下左右连成「颜色 IS 效果」就成立，推散就失效：
   //   SAFE 这个颜色的棋子不会被吃；WEAK 外圈被包一半就会被吃；STRONG 包住一半就能吃别人；MORE 每回合下两块
   var INFECT_EFFECTS = [SAFE, WEAK, STRONG, MORE];
-  // 蓝色（左上）那一片的字，[x, y, 字]；其余三片绕中心转 90° 得到（名词换成那个座位的颜色）
   // 蓝色（左上）那一片：[x, y, 字]；旗写成 [x, y, NOUN, dx, dy]（名词在 (x, y)，IS 在旁边 (x+dx, y+dy)）。
   // 其余三片绕中心转 90° 得到。自对弈比较了二十多种摆法（见 README）：
   //   SAFE 在自己旗口那一行，几步就能推进去；WEAK 在下一家旗口那一列，可以推给他；
@@ -167,133 +133,8 @@
     return out;
   }
 
-  // 每块棋子印了哪些字（按棋子下标）
-  var PIECE_WORDS = WORD_SET.pieces.map(function (pc) { return (WORD_ARRAYS[pc.id] || []).filter(Boolean); });
-  // 同一块棋子里不能自带「颜色 IS 效果 / NOT」，否则一放下就自己成句
-  (function checkLayout() {
-    WORD_SET.pieces.forEach(function (pc) {
-      pc.orients.forEach(function (o) {
-        var at = {};
-        o.cells.forEach(function (c, k) { at[c[0] + ',' + c[1]] = o.words[k]; });
-        o.cells.forEach(function (c, k) {
-          if (o.words[k] !== NOUN) return;
-          [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
-            var b = at[(c[0] + d[0]) + ',' + (c[1] + d[1])], e = at[(c[0] + 2 * d[0]) + ',' + (c[1] + 2 * d[1])];
-            if (b === IS && (EFFECTS.indexOf(e) >= 0 || e === NOT)) throw new Error('piece ' + pc.id + ' carries a whole sentence');
-          });
-        });
-      });
-    });
-  })();
-  // 玩家 t 现在是否对效果 prop 免疫（immune 里存护盾到第几步为止）
-  function isImmune(state, t, prop) {
-    var pl = state.players[t], v = pl && pl.immune && pl.immune[prop];
-    return v === true || (typeof v === 'number' && state.actions.length < v);
-  }
-  // STOP：跳过下一个回合，回来后下一块不用角接（试玩：只跳过不补偿时，被 STOP 的人胜率从 25% 掉到 7%，
-  // 而放 STOP 几乎没有代价；补上 FREE 后回到两到三成，被围住的人也能跳出去）
-  var STOP_TURNS = 1;
-  // 效果字（STOP / MORE / FREE / NOT）成过一次句就用掉了；颜色和 IS 可以反复用
-  // （试玩：不用掉时，场上一个 MORE 四面八方人人都能接，一局多走九回合）
-  var SPEND = true;
-  // 护盾「颜色 IS NOT」只管两轮（试玩：整局有效时人人在家门口先上护盾，STOP 再也打不进去）
-  var SHIELD_ROUNDS = 2;
-  // 开局摆好、不属于任何人的 IS（绕中心转 90° 对称，每个座位面对的局面相同）：
-  // 中央 4 个是打架的地方；每人家门口 1 个，对手很晚才够得着，可以慢慢凑给自己的加成句
-  // （试玩：IS 都在中间时，自己要走两步才成句，三个对手一步就能堵上，加成句一次都没凑成过）
-  var NEUTRAL_IS = [[7, 9], [10, 7], [12, 10], [9, 12], [5, 5], [14, 5], [14, 14], [5, 14]];
-
-  // 这块棋子印的字（不是成句模式返回空数组）
-  function pieceWords(state, pieceIndex) {
-    return state.wordKind ? PIECE_WORDS[pieceIndex] || [] : [];
-  }
-
-  // 落子后印字的格子：[{ cell, word }]
-  function wordCellsOf(state, pieceIndex, orient, x, y) {
-    if (!state.wordKind) return [];
-    var o = state.set.pieces[pieceIndex].orients[orient], out = [];
-    if (!o.words) return out;
-    for (var k = 0; k < o.words.length; k++) {
-      if (o.words[k]) out.push({ cell: (y + o.flat[k * 2 + 1]) * state.topo.cols + x + o.flat[k * 2], word: o.words[k] });
-    }
-    return out;
-  }
-
-  // 把一步棋上的字写到试算用（或真实）的字表里，返回经过这些新字的句子（同一句只算一次）
-  function sentencesOfMove(state, words, p) {
-    words.forEach(function (w) { state.wordKind[w.cell] = w.word; state.wordOwner[w.cell] = p; });
-    // 同一句只算一次；同一个效果字一步里也只能用一次
-    var seen = {}, out = [];
-    words.forEach(function (w) {
-      sentencesWith(state, w.cell).forEach(function (s) {
-        var key = s.cells.join(','), eff = 'e' + s.cells[2];
-        if (!seen[key] && !(SPEND && seen[eff])) { seen[key] = seen[eff] = true; out.push(s); }
-      });
-    });
-    return out;
-  }
-
   // 读句子的四个方向：四个座位在棋盘四角，只按从左往右、从上往下读会偏向某些座位，所以四个方向都算
   var READ_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-
-  /**
-   * 经过 cell 的句子：「名词 IS 效果」或「名词 IS NOT」（对 STOP 免疫），沿上下左右任一方向连续排列。
-   * 返回 [{ target（名词那个颜色的玩家）, prop, not, cells }]；kind / owner 可以传入试算用的数组
-   */
-  function sentencesWith(state, cell, kind, owner) {
-    kind = kind || state.wordKind;
-    owner = owner || state.wordOwner;
-    var cols = state.topo.cols, rows = state.topo.rows, out = [];
-    var x0 = cell % cols, y0 = (cell - x0) / cols;
-    READ_DIRS.forEach(function (d) {
-      for (var back = 0; back < 3; back++) {
-        var sx = x0 - d[0] * back, sy = y0 - d[1] * back;
-        if (sx < 0 || sy < 0 || sx >= cols || sy >= rows) break;
-        var at = function (k) {
-          var x = sx + d[0] * k, y = sy + d[1] * k;
-          return x >= 0 && y >= 0 && x < cols && y < rows ? y * cols + x : -1;
-        };
-        var a = at(0), b = at(1), c = at(2), e = at(3);
-        if (back > 2 || a < 0 || b < 0 || c < 0 || kind[a] !== NOUN || kind[b] !== IS) continue;
-        if (state.wordSpent && state.wordSpent[c]) continue;
-        if (EFFECTS.indexOf(kind[c]) >= 0) out.push({ target: owner[a], prop: kind[c], not: false, cells: [a, b, c] });
-        // 「颜色 IS NOT」：护盾，本局不再被 STOP（也把自己句子的空位占住）
-        else if (kind[c] === NOT) out.push({ target: owner[a], prop: STOP, not: true, cells: [a, b, c] });
-      }
-    });
-    return out;
-  }
-
-  /**
-   * 句子成立的那一刻生效一次（字不会移动，所以经过新放的字的句子一定是新句子）。
-   * 先处理 NOT（护盾），再处理效果。STOP：跳过下一个回合、回来后下一块不用角接；
-   * MORE：马上多走一回合；FREE：下一块棋子不用角接（已经被卡住的玩家因此重新获得机会）
-   */
-  function fireSentences(state, by, list) {
-    list.sort(function (a, b) { return (b.not ? 1 : 0) - (a.not ? 1 : 0); });
-    list.forEach(function (s) {
-      var pl = state.players[s.target];
-      if (SPEND && state.wordSpent && s.cells.length === 3) state.wordSpent[s.cells[2]] = 1;
-      var ev = { type: 'rule', player: by, target: s.target, prop: s.prop, not: s.not, cells: s.cells, at: state.actions.length };
-      if (!pl) return;
-      if (s.not) {
-        pl.immune[s.prop] = state.actions.length + SHIELD_ROUNDS * state.players.length;
-        if (s.prop === STOP) pl.skip = 0;
-        if (s.prop === FREE) pl.free = 0;
-      } else if (isImmune(state, s.target, s.prop) || pl.resigned) {
-        ev.shielded = true;
-        } else if (s.prop === STOP) {
-        pl.skip += STOP_TURNS;
-        pl.free = 1;
-      } else if (s.prop === MORE) {
-        if (!pl.done) state.bonus.push(s.target);
-      } else if (s.prop === FREE) {
-        pl.free = 1;
-        pl.done = false;
-      }
-      state.events.push(ev);
-    });
-  }
 
   /* ================= 侵占：包围 ================= */
 
@@ -862,7 +703,7 @@
     return c[0] >= 0 && c[1] >= 0 && c[0] < topo.cols && c[1] < topo.rows && topo.valid[c[1] * topo.cols + c[0]] === 1;
   }
 
-  function setFor(mode) { return mode === 'words' ? WORD_SET : SETS[(isMode(mode) ? MODES[mode] : MODES.classic).shape]; }
+  function setFor(mode) { return SETS[(isMode(mode) ? MODES[mode] : MODES.classic).shape]; }
 
   // 按人数取棋盘大小；没有对应人数时取最接近的更大一档
   function sizeFor(mode, playerCount) {
@@ -961,25 +802,6 @@
         if (w.link) { var j = (w.y + w.link[1]) * topo.cols + w.x + w.link[0]; state.wordLink[i] = j; state.wordLink[j] = i; }
       });
       state.laws = infectLaws(state);
-    }
-    if (MODES[mode].words) {
-      state.wordKind = new Int8Array(topo.n);
-      state.wordOwner = new Int8Array(topo.n).fill(-1);
-      state.wordSpent = new Uint8Array(topo.n);   // 用过的效果字（成过一次句就失效）
-      state.winners = null;
-      state.bonus = [];         // MORE：马上要多走一回合的玩家
-      state.returnTo = null;    // 多走的回合结束后，轮回到谁
-      NEUTRAL_IS.forEach(function (c) {
-        var i = c[1] * topo.cols + c[0];
-        board[i] = BLOCKED;     // 谁都不能压在上面
-        state.wordKind[i] = IS;
-        state.wordOwner[i] = -1;
-      });
-      state.players.forEach(function (pl) {
-        pl.skip = 0;            // STOP：还要跳过几个回合
-        pl.free = 0;            // FREE：下一块棋子不用角接
-        pl.immune = {};         // NOT：对哪些效果免疫
-      });
     }
     settle(state);
     return state;
@@ -1088,11 +910,6 @@
     var mark = new Uint8Array(n);
     var list = [];
     var i;
-    // 成句 FREE：这一块不用角接，任何不禁止的空格都行
-    if (player.free > 0) {
-      for (i = 0; i < n; i++) if (!forb[i]) { mark[i] = 1; list.push(i); }
-      return { mark: mark, list: list };
-    }
     if (player.placed === 0) {
       for (i = 0; i < player.startIdx.length; i++) {
         var s = player.startIdx[i];
@@ -1218,7 +1035,6 @@
       var e = topo.edges[idx[i]];
       for (k = 0; k < e.length; k++) if (board[e[k]] === p) return 'edge';
     }
-    if (player.free > 0) return null;
     if (player.placed === 0) {
       for (i = 0; i < idx.length; i++) if (player.startIdx.indexOf(idx[i]) >= 0) return null;
       return 'start';
@@ -1234,19 +1050,12 @@
   function settle(state) {
     var n = state.players.length;
     var limit = n + 1;
-    state.players.forEach(function (pl) { limit += (pl.skip || 0) * n; });
     for (var tries = 0; tries < limit; tries++) {
       var pl = state.players[state.current];
       if (!pl.done) {
-        // 成句 STOP：这一回合跳过
-        if (pl.skip > 0) {
-          pl.skip--;
-          state.events.push({ type: 'skip', player: state.current, at: state.actions.length });
-        } else {
-          if (hasAnyMove(state, state.current)) return;
-          pl.done = true;
-          state.events.push({ type: 'blocked', player: state.current, at: state.actions.length });
-        }
+        if (hasAnyMove(state, state.current)) return;
+        pl.done = true;
+        state.events.push({ type: 'blocked', player: state.current, at: state.actions.length });
       }
       if (state.players.every(function (q) { return q.done; })) break;
       state.current = (state.current + 1) % n;
@@ -1262,10 +1071,10 @@
       state.events.push({ type: 'over', at: state.actions.length });
       return;
     }
-    // 成句 MORE：马上多走一回合（之后轮回到原来的下一位）
+    // 侵占 MORE：马上多走一回合（之后轮回到原来的下一位）
     while (state.bonus && state.bonus.length) {
       var t = state.bonus.shift(), bp = state.players[t];
-      if (!bp.done && !(bp.skip > 0) && hasAnyMove(state, t)) {
+      if (!bp.done && hasAnyMove(state, t)) {
         if (state.returnTo == null) state.returnTo = (state.current + 1) % n;
         state.current = t;
         state.extra = true;
@@ -1330,14 +1139,6 @@
       }
       // MORE：每回合多下一块（多下的那一块之后不再续）
       if (!state.extra && lawHas(state.laws, p, MORE)) state.bonus.push(p);
-    }
-    if (state.wordSpent) {
-      if (player.free > 0) player.free--;        // FREE 用在了这一块上
-      var said = sentencesOfMove(state, wordCellsOf(state, action.piece, action.orient, action.x, action.y), p);
-      if (said.length) {
-        state.lastMove.rules = said;
-        fireSentences(state, p, said);
-      }
     }
     advance(state);
     return null;
@@ -1413,21 +1214,11 @@
     previewSpread: previewSpread,
     _forbiddenMask: forbiddenMask,
     _anchorMask: anchorMask,
-    WORD: { NOUN: NOUN, IS: IS, NOT: NOT, STOP: STOP, MORE: MORE, FREE: FREE, STRONG: STRONG, WEAK: WEAK, SAFE: SAFE },
+    WORD: { NOUN: NOUN, IS: IS, MORE: MORE, STRONG: STRONG, WEAK: WEAK, SAFE: SAFE },
     INFECT_EFFECTS: INFECT_EFFECTS,
     PUSH_LAYOUTS: PUSH_LAYOUTS,
     pushWords: pushWords,
-    WORD_EFFECTS: EFFECTS,
-    WORD_LAYOUT: WORD_LAYOUT,
-    WORD_SET: WORD_SET,
-    STOP_TURNS: STOP_TURNS,
-    NEUTRAL_IS: NEUTRAL_IS,
     READ_DIRS: READ_DIRS,
-    pieceWords: pieceWords,
-    wordCellsOf: wordCellsOf,
-    sentencesOfMove: sentencesOfMove,
-    sentencesWith: sentencesWith, isImmune: isImmune, SHIELD_ROUNDS: SHIELD_ROUNDS,
-    _fireSentences: fireSentences,
     MODES: MODES,
     SETS: SETS,
     isMode: isMode,

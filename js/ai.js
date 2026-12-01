@@ -208,236 +208,6 @@
     return best;
   }
 
-  /* ---------- 成句：棋子上的字连成句子 ---------- */
-
-  // 玩家 o 手里还有没有印着这个字的棋子
-  function holdsWord(state, o, word) {
-    var pl = state.players[o];
-    if (!pl || pl.done || pl.resigned) return false;
-    for (var pi = 0; pi < pl.remaining.length; pi++) if (pl.remaining[pi] && Engine.pieceWords(state, pi).indexOf(word) >= 0) return true;
-    return false;
-  }
-
-  // 每块棋子能「一步接上」的两个相邻字：open 端朝外。
-  //   front：w1 在前、w2 在后，w2 后面那格在棋子外（「颜色 IS」对准场上的效果字）
-  //   back：w1 前面那格在棋子外（「IS STOP」对准场上的颜色）
-  var PAIRS = null, PAIRS_SET = null;
-  function piecePairs(set) {
-    set = set || Engine.WORD_SET;
-    if (PAIRS && PAIRS_SET === set) return PAIRS;
-    PAIRS_SET = set;
-    PAIRS = set.pieces.map(function (pc) {
-      if (!pc.orients[0].words) return {};
-      var o = pc.orients[0], at = {}, out = {};
-      o.cells.forEach(function (c, k) { at[c[0] + ',' + c[1]] = o.words[k]; });
-      o.cells.forEach(function (c, k) {
-        var w1 = o.words[k];
-        if (!w1) return;
-        [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
-          var w2 = at[(c[0] + d[0]) + ',' + (c[1] + d[1])];
-          if (!w2) return;
-          if (!((c[0] + 2 * d[0]) + ',' + (c[1] + 2 * d[1]) in at)) out['f' + w1 + ',' + w2] = true;
-          if (!((c[0] - d[0]) + ',' + (c[1] - d[1]) in at)) out['b' + w1 + ',' + w2] = true;
-        });
-      });
-      return out;
-    });
-    return PAIRS;
-  }
-  function holdsPair(state, o, w1, w2, front) {
-    var pl = state.players[o];
-    if (!pl || pl.done || pl.resigned) return false;
-    var pairs = piecePairs(state.set), key = (front ? 'f' : 'b') + w1 + ',' + w2;
-    for (var pi = 0; pi < pl.remaining.length; pi++) if (pl.remaining[pi] && pairs[pi] && pairs[pi][key]) return true;
-    return false;
-  }
-
-  /**
-   * 站在玩家 p 的角度，效果 prop 落到玩家 t 身上值多少分（正 = 对 p 有利）。
-   * STOP 让人跳过 1 回合（之后送一次 FREE）；MORE 多走一回合；FREE 下一块随便放
-   */
-  function effectValue(state, p, t, prop) {
-    var K = Engine.WORD, pl = state.players[t];
-    if (!pl || pl.resigned || Engine.isImmune(state, t, prop)) return 0;
-    var mine = t === p;
-    var opp = Math.max(1, state.players.length - 1);
-    if (prop === K.STOP) {
-      if (mine) return -30;
-      if (pl.done) return 0;
-      // 越领先的对手越值得让他停：按两人已放下的格子差加分
-      var lead = (state.set.total - pl.remainingSquares) - (state.set.total - state.players[p].remainingSquares);
-      return (18 + Math.max(0, Math.min(20, lead)) * 0.8) * 3 / (opp + 2);
-    }
-    if (prop === K.MORE) return mine ? 35 : (pl.done ? 0 : -20 * 3 / (opp + 2));
-    if (prop === K.FREE) return mine ? 12 : -10 * 3 / (opp + 2);
-    return 0;
-  }
-  // 一句话（可能是 NOT 句）对 p 的价值：NOT 句等于「以后挡掉这个效果」，按效果价值的三成算
-  function sentenceValue(state, p, s) {
-    var v = effectValue(state, p, s.target, s.prop);
-    if (!s.not) return v;
-    // 护盾只管两轮：按挡掉一次 STOP 的一成多算
-    return -0.12 * v;
-  }
-
-  /**
-   * 现在「再放一个字就成句」的空格：[{ cell, need（要放的字）, target, prop, not, by（谁能放） }]
-   * 同色不能边贴：补的字不能和它边贴的字同一个主人
-   */
-  function openings(state) {
-    var K = Engine.WORD, kind = state.wordKind, owner = state.wordOwner, board = state.board;
-    var cols = state.topo.cols, rows = state.topo.rows, n = state.players.length, out = [];
-    var EFF = Engine.WORD_EFFECTS;
-    function free(i) { return i >= 0 && board[i] === EMPTY && kind[i] === 0; }
-    var spent = state.wordSpent;
-    function eff(i) { return i >= 0 && EFF.indexOf(kind[i]) >= 0 && !(spent && spent[i]); }
-    function placers(word, not1, not2, only) {
-      var list = [];
-      for (var o = 0; o < n; o++) {
-        if (only != null && o !== only) continue;
-        if (o === not1 || o === not2) continue;
-        if (holdsWord(state, o, word)) list.push(o);
-      }
-      return list;
-    }
-    function add(cell, need, target, prop, not, by, cells) {
-      if (by.length) out.push({ cell: cell, cells: cells || [cell], need: need, target: target, prop: prop, not: not, by: by });
-    }
-    function line(a, b, c, d) {
-      // 「名词 IS 效果」
-      if (kind[a] === K.NOUN && kind[b] === K.IS && free(c)) {
-        EFF.forEach(function (e) { add(c, e, owner[a], e, false, placers(e, owner[b], -1)); });
-        add(c, K.NOT, owner[a], K.STOP, true, placers(K.NOT, owner[b], -1));   // 「颜色 IS NOT」：对 STOP 免疫
-      }
-      if (free(a) && kind[b] === K.IS && eff(c)) {
-        for (var t = 0; t < n; t++) if (t !== owner[b]) add(a, K.NOUN, t, kind[c], false, placers(K.NOUN, -1, -1, t));
-      }
-      if (kind[a] === K.NOUN && free(b) && eff(c)) {
-        add(b, K.IS, owner[a], kind[c], false, placers(K.IS, owner[a], owner[c]));
-      }
-      // 两个空格 + 效果字：拿着「颜色 IS」棋子的人一步就能给自己成句
-      if (free(a) && free(b) && (eff(c) || (kind[c] === K.NOT && !(spent && spent[c])))) {
-        for (var q = 0; q < n; q++) {
-          if (q !== owner[c] && holdsPair(state, q, K.NOUN, K.IS, true)) {
-            add(a, K.NOUN, q, kind[c] === K.NOT ? K.STOP : kind[c], kind[c] === K.NOT, [q], [a, b]);
-          }
-        }
-      }
-      // 颜色 + 两个空格：拿着「IS 效果」棋子的对手一步就能成句
-      if (kind[a] === K.NOUN && free(b) && free(c)) {
-        EFF.concat([K.NOT]).forEach(function (e) {
-          var by = [];
-          for (var q = 0; q < n; q++) if (q !== owner[a] && holdsPair(state, q, K.IS, e, false)) by.push(q);
-          add(b, K.IS, owner[a], e === K.NOT ? K.STOP : e, e === K.NOT, by, [b, c]);
-        });
-      }
-
-    }
-    // 四个方向都读（和引擎一致）
-    for (var y = 0; y < rows; y++) {
-      for (var x = 0; x < cols; x++) {
-        var i = y * cols + x;
-        Engine.READ_DIRS.forEach(function (d) {
-          var x2 = x + 2 * d[0], y2 = y + 2 * d[1], x3 = x + 3 * d[0], y3 = y + 3 * d[1];
-          if (x2 < 0 || y2 < 0 || x2 >= cols || y2 >= rows) return;
-          var step = d[0] + d[1] * cols;
-          var far = x3 >= 0 && y3 >= 0 && x3 < cols && y3 < rows ? i + 3 * step : -1;
-          line(i, i + step, i + 2 * step, far);
-        });
-      }
-    }
-    return out.filter(function (o) { return o.prop >= 0; });
-  }
-
-  // 每个空格对 p 的威胁：对手能补上、而且结果对 p 不利（取最坏的那种）
-  function threatMap(state, p) {
-    var map = {};
-    openings(state).forEach(function (o) {
-      var v = sentenceValue(state, p, o);
-      var byOpp = o.by.some(function (q) {
-        if (q === p) return false;
-        // 补字的人自己觉得有利才会补
-        var gain = sentenceValue(state, q, o);
-        return gain > 0;
-      });
-      // 要补两格的空位：对手得拿着合适的组合棋子、还要角接得上，按三成五算，分到两格上
-      var w = o.cells.length > 1 ? 0.35 : 1;
-      if (byOpp && v < 0) o.cells.forEach(function (c) { map[c] = Math.max(map[c] || 0, -v * w); });
-    });
-    return map;
-  }
-  function sumMap(m) { var s = 0; for (var k in m) s += m[k]; return s; }
-
-  // p 自己再放一个字就能成句、而且对 p 有利的空格，总价值
-  function chancesFor(state, p) {
-    var total = 0;
-    openings(state).forEach(function (o) {
-      if (o.by.indexOf(p) < 0) return;
-      var v = sentenceValue(state, p, o);
-      if (v > 0) total += Math.min(v, 120) * (o.cells.length > 1 ? 0.5 : 1);
-    });
-    return total;
-  }
-
-  /**
-   * 成句模式下先看字：
-   *   （普通及以上）每步算「字的效果 + 堵住对手的空格 − 新留给对手的空格」，明显有利的直接下，明显吃亏的不下
-   * 返回缩小后的 { moves }；不是成句模式返回 null
-   */
-  function wordPlan(state, p, moves, level, rng) {
-    if (!state.wordSpent || !moves.length) return null;          // 只在成句模式
-    var kind = state.wordKind, owner = state.wordOwner, cols = state.topo.cols, rows = state.topo.rows;
-    var threats0 = threatMap(state, p), harm0 = sumMap(threats0), chance0 = chancesFor(state, p);
-    // 离已有的字（含中立 IS）两格以内的格子：新放的字只有落在这里才可能造出新句子或新空格
-    var near = new Uint8Array(kind.length);
-    for (var c = 0; c < kind.length; c++) {
-      if (!kind[c]) continue;
-      var cx = c % cols, cy = (c - cx) / cols;
-      for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) {
-        if (Math.abs(dx) + Math.abs(dy) > 2) continue;
-        var x = cx + dx, y = cy + dy;
-        if (x >= 0 && y >= 0 && x < cols && y < rows) near[y * cols + x] = 1;
-      }
-    }
-    var scored = [];
-    for (var i = 0; i < moves.length; i++) {
-      var m = moves[i];
-      var cells = moveIndices(state, m), k;
-      var bonus = 0, blocked = 0;
-      // 堵住对手的空格
-      for (k = 0; k < cells.length; k++) if (threats0[cells[k]]) blocked += threats0[cells[k]];
-      bonus += blocked * 0.8;
-      var words = Engine.wordCellsOf(state, m.piece, m.orient, m.x, m.y);
-      var hot = false;
-      for (k = 0; k < words.length; k++) if (near[words[k].cell]) hot = true;
-      if (hot) {
-        for (k = 0; k < cells.length; k++) state.board[cells[k]] = p;
-        state.players[p].remaining[m.piece] = false;
-        Engine.sentencesOfMove(state, words, p).forEach(function (s) { bonus += sentenceValue(state, p, s); });
-        var harm1 = sumMap(threatMap(state, p));
-        var chance1 = chancesFor(state, p);
-        state.players[p].remaining[m.piece] = true;
-        for (k = 0; k < cells.length; k++) state.board[cells[k]] = EMPTY;
-        for (k = 0; k < words.length; k++) { kind[words[k].cell] = 0; owner[words[k].cell] = -1; }
-        // 新留给对手的空格（扣掉这步顺便堵掉的）
-        var given = harm1 - (harm0 - blocked);
-        if (given > 0) bonus -= given * 0.5;
-        // 给自己造出「再放一个字就成句」的机会（对手可能会来堵，打个折扣）
-        if (chance1 > chance0) bonus += (chance1 - chance0) * 0.3;
-      }
-      scored.push({ m: m, bonus: bonus });
-    }
-    var safe = scored.map(function (s) { return s.m; });
-    if (level === 'easy') return { moves: safe };
-    var best = scored.reduce(function (a, b) { return b.bonus > a.bonus ? b : a; });
-    if (best.bonus >= 15 && (level !== 'normal' || rng() < 0.6)) {
-      var top = scored.filter(function (s) { return s.bonus >= best.bonus - 3; }).map(function (s) { return s.m; });
-      return { moves: top };
-    }
-    var ok = scored.filter(function (s) { return s.bonus > -15; }).map(function (s) { return s.m; });
-    return { moves: ok.length ? ok : safe };
-  }
-
   /* ---------- 侵占：外圈过半被包住的对手棋子归你 ---------- */
 
   /**
@@ -629,7 +399,7 @@
     this.p = state.current;
     this.rng = o.rng || Math.random;
     var all = Engine.legalMoves(state, this.p);
-    var plan = wordPlan(state, this.p, all, 'expert', this.rng) || infectPlan(state, this.p, all, 'expert', this.rng);
+    var plan = infectPlan(state, this.p, all, 'expert', this.rng);
     if (plan && plan.bonus) {
       // 侵占：推演不模拟吃子——先给所有走法打分、加上吃子 / 被吃的估值，再挑前几步去推演
       var byKey = {};
@@ -744,11 +514,11 @@
     var moves = Engine.legalMoves(state, p);
     if (!moves.length) return null;
     if (moves.length === 1) return moves[0];
-    var plan = wordPlan(state, p, moves, level, rng) || infectPlan(state, p, moves, level, rng);
+    var plan = infectPlan(state, p, moves, level, rng);
     if (plan) {
       if (plan.move) return plan.move;
       if (plan.bonus) opts = Object.assign({}, opts, { bonus: plan.bonus, bonusW: INFECT_W });
-      // 字限制了可选的走法时，大师也只在这些走法里比较
+      // 侵占的估值筛过走法时，大师也只在这些走法里比较
       if (plan.moves.length < moves.length && level === 'expert') return chooseHard(state, p, plan.moves, rng, opts);
       moves = plan.moves;
       if (moves.length === 1) return moves[0];
@@ -764,10 +534,7 @@
     chooseMove: chooseMove,
     rankMoves: rankMoves,
     ExpertSearch: ExpertSearch,
-    _wordPlan: wordPlan,
     _infectPlan: infectPlan,
-    _openings: openings,
-    _effectValue: effectValue,
     // 暴露给调参脚本
     _weights: { NORMAL_W: NORMAL_W, HARD_QUICK_W: HARD_QUICK_W, HARD_DEEP_W: HARD_DEEP_W }
   };
