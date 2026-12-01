@@ -300,7 +300,8 @@
     var changes = spread(state, k);
     if (inspect) inspect(state, pushes);
     for (i = changes.length - 1; i >= 0; i--) recolor(state, changes[i].piece, changes[i].from);
-    if (pushes.length) { undoPushes(state, pushes); state.laws = laws0; }
+    if (pushes.length) undoPushes(state, pushes);
+    state.laws = laws0;
     for (i = 0; i < cells.length; i++) { state.board[cells[i]] = EMPTY; state.pieceAt[cells[i]] = -1; }
     state.pieces.pop();
     return changes.map(function (c) { return { piece: c.piece, from: c.from, to: c.to, size: state.pieces[c.piece].size }; });

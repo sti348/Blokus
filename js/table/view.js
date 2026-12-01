@@ -663,7 +663,15 @@ export function createTableView(host, api) {
     (st.laws || []).forEach((l) => l.cells.forEach((c) => { hot[c] = 1; }));
     const cells = [];
     st.wordKind.forEach((k, i) => { if (k) cells.push(i); });
-    const sig = cells.map((i) => i + ':' + st.wordKind[i] + ':' + st.wordOwner[i] + (hot[i] ? '*' : '')).join(',');
+    // 空着的旗口（画一块旗主人颜色的半透明垫子）
+    const cols = st.topo.cols, rows = st.topo.rows, mouths = [];
+    cells.forEach((a) => {
+      const b = st.wordLink[a];
+      if (st.wordKind[a] !== Engine.WORD.NOUN || b < 0) return;
+      const mx = 2 * (b % cols) - a % cols, my = 2 * Math.floor(b / cols) - Math.floor(a / cols);
+      if (mx >= 0 && my >= 0 && mx < cols && my < rows && st.board[my * cols + mx] === Engine.EMPTY) mouths.push([my * cols + mx, st.wordOwner[a]]);
+    });
+    const sig = cells.map((i) => i + ':' + st.wordKind[i] + ':' + st.wordOwner[i] + (hot[i] ? '*' : '')).join(',') + '|' + mouths.join(';');
     if (sig === V.wordSig) return;
     V.wordSig = sig;
     V.wordAnims = [];
@@ -671,6 +679,11 @@ export function createTableView(host, api) {
     const moved = {};
     if (animate && st.lastMove && st.lastMove.pushes && st.actions.length > V.actionsSeen) st.lastMove.pushes.forEach((q) => { moved[q.to] = q.from; });
     const B = V.board, top = V.surface - 0.01;
+    mouths.forEach(([m, o]) => {
+      const pad = new THREE.Mesh(polyGeometry(B.cellPoly(m), V.surface + 0.004, 0.8), new THREE.MeshBasicMaterial({ color: COLORS[st.players[o].color] || '#888888', transparent: true, opacity: 0.35, depthWrite: false }));
+      pad.raycast = () => {};
+      wordGroup.add(pad);
+    });
     cells.forEach((i) => {
       const k = st.wordKind[i], o = st.wordOwner[i];
       const hex = k === Engine.WORD.NOUN && o >= 0 ? COLORS[st.players[o].color] || '#888888' : '#8b8f98';

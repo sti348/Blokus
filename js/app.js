@@ -681,6 +681,20 @@
       if (state.wordKind[i] === K.NOUN && l >= 0) this.outline(L, [i, l], colorOf(state.wordOwner[i]), Math.max(2, L.inr * 0.16));
       g.restore();
     }, this);
+    // 空着的旗口：描一圈虚线框（旗主人的颜色），提示效果字要滑进这里
+    if (!slide) {
+      var cols = L.topo.cols, rows = L.topo.rows;
+      cells.forEach(function (a) {
+        var b = state.wordLink[a];
+        if (state.wordKind[a] !== K.NOUN || b < 0) return;
+        var ax = a % cols, ay = (a - ax) / cols, bx = b % cols, by = (b - bx) / cols, mx = 2 * bx - ax, my = 2 * by - ay;
+        if (mx < 0 || my < 0 || mx >= cols || my >= rows || state.board[my * cols + mx] !== EMPTY) return;
+        g.save();
+        g.globalAlpha = 0.7;
+        self.outline(L, [my * cols + mx], colorOf(state.wordOwner[a]), Math.max(1.5, L.inr * 0.12), [L.k * 0.14, L.k * 0.1]);
+        g.restore();
+      });
+    }
     // 成立的句子：三格一起描金边（滑动结束后才亮）
     if (!slide && (state.laws || []).length) {
       g.save();
@@ -1847,7 +1861,9 @@
   // 没在试放时，提示栏列出现在成立的句子
   function lawsNow() {
     var st = game.state;
-    if (!st || !st.pieceAt || !st.laws || !st.laws.length) return '';
+    if (!st || !st.pieceAt) return '';
+    // 还没有句子：说明四个效果字
+    if (!st.laws || !st.laws.length) return st.wordLink && !st.over ? t('law.legend') : '';
     var seen = {};
     return t('law.now', { s: st.laws.filter(function (l) { var k = l.target + ':' + l.kind; if (seen[k]) return false; seen[k] = true; return true; })
       .map(function (l) { return lawText(st, l); }).join(t('list.sep')) });
@@ -1863,7 +1879,6 @@
     });
     return out.join(t('list.sep'));
   }
-
   function afterAction() {
     var notes = processEvents();
     saveGame();
