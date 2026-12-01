@@ -766,12 +766,11 @@
   });
 
   // 成句模式用的方块棋子：layout 按棋子编号给出每一格印的字（和 cells 的顺序对应，0 = 不印字）
-  // extras：额外的印字棋子 [{ id, name, cells, words }]（侵占模式的字块）
-  function wordSet(layout, extras) {
+  function wordSet(layout) {
     var raws = SQUARE_RAW.map(function (raw) {
       return { id: raw.id, name: raw.name, cells: raw.cells, words: layout[raw.id] || raw.cells.map(function () { return 0; }) };
     });
-    var set = buildSet(SQUARE, raws.concat(extras || []));
+    var set = buildSet(SQUARE, raws);
     set.pieces.forEach(function (piece) { piece.label = labelOf('square', piece); });
     return set;
   }

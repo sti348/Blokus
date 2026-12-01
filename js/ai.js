@@ -444,11 +444,11 @@
    * 侵占模式下先看包围：每步算「吃到的格子 + 对手少掉的格子 − 下一轮被对手包住的风险」，
    * 明显有利的只在这些里选，明显吃亏的不下。返回缩小后的 { moves }；不是侵占模式返回 null
    */
-  // 句子对 p 值多少（按格子折算，乘上还剩多少局）：自己 SAFE / MORE / TELE、对手 WEAK 是好事
+  // 句子对 p 值多少（按格子折算，乘上还剩多少局）：自己 SAFE / STRONG / MORE、对手 WEAK 是好事
   var LAW_V = {};
   function lawsValue(state, p, laws) {
     var K = Engine.WORD, seen = {}, v = 0, left = state.players[p].remaining.filter(Boolean).length / 21;
-    if (!LAW_V[K.MORE]) { LAW_V[K.MORE] = 24; LAW_V[K.TELE] = 10; LAW_V[K.SAFE] = 9; LAW_V[K.WEAK] = 9; }
+    if (!LAW_V[K.MORE]) { LAW_V[K.MORE] = 24; LAW_V[K.SAFE] = 9; LAW_V[K.WEAK] = 9; LAW_V[K.STRONG] = 9; }
     laws.forEach(function (l) {
       var key = l.target + ':' + l.kind;
       if (seen[key] || l.target < 0 || state.players[l.target].done) return;
@@ -532,7 +532,8 @@
           if (board[rim[k]] === opp[a].o) has++;
           else if (board[rim[k]] === EMPTY && opp[a].mark[rim[k]]) reach++;
         }
-        if (!safeMe && ((has + Math.min(reach, 4)) * 2 > rim.length || (weakMe && (has + Math.min(reach, 4)) * 2 >= rim.length)) && has > 0) risk = cells.length * 0.6;
+        var half = weakMe || (state.laws || []).some(function (l) { return l.target === opp[a].o && l.kind === Engine.WORD.STRONG; });
+        if (!safeMe && ((has + Math.min(reach, 4)) * 2 > rim.length || (half && (has + Math.min(reach, 4)) * 2 >= rim.length)) && has > 0) risk = cells.length * 0.6;
       }
       scored.push({ m: m, bonus: gain + hurt - risk + (law1 - law0) });
     }
@@ -556,7 +557,7 @@
   function greedyMove(state, o, rng, w, noise) {
     var moves = Engine.legalMoves(state, o);
     if (!moves.length) return null;
-    // 侵占的 TELE（不用角接）走法成千上万：推演里只抽一部分看
+    // 走法太多时（比如残局大片空地），推演里只抽一部分看
     if (moves.length > GREEDY_CAP) {
       var pick = [];
       for (var j = 0; j < GREEDY_CAP; j++) pick.push(moves[Math.floor(rng() * moves.length)]);
@@ -611,6 +612,7 @@
   }
 
   var EXPERT_OPTS = { width: 8, rounds: 2, runs: 4, noise: 4, keep: 1 };
+  var EXPERT_INFECT_KEEP = 4;     // 自对弈：1 时大师对三个普通只赢 28%，2 → 36%，4 → 42%，8 → 38%
 
   /**
    * 大师搜索：困难电脑先挑出 width 个候选，每个候选往后推演 rounds 轮（所有人按贪心选法、
@@ -636,6 +638,8 @@
       this.ranked.forEach(function (c) { c.score += INFECT_W * (byKey[c.move.piece + ':' + c.move.orient + ':' + c.move.x + ':' + c.move.y] || 0); });
       this.ranked.sort(function (a, b) { return b.score - a.score; });
       this.ranked = this.ranked.slice(0, o.width);
+      // 推演不模拟推字和吃子，只当参考：更看重上面这个估值
+      if (!opts || opts.keep == null) o.keep = EXPERT_INFECT_KEEP;
     } else {
       this.ranked = plan && plan.move ? rankMoves(state, 1, [plan.move]) : rankMoves(state, o.width, plan && plan.moves);
     }

@@ -218,7 +218,8 @@ export function createTableView(host, api) {
   const boardGroup = new THREE.Group();
   const pieceGroup = new THREE.Group();
   const markGroup = new THREE.Group();
-  play.add(boardGroup, pieceGroup, markGroup);
+  const wordGroup = new THREE.Group();
+  play.add(boardGroup, pieceGroup, markGroup, wordGroup);
 
   const V = {
     board: null, key: '', angles: [], P: [], held: null, heldOrient: -1, heldPos: new THREE.Vector3(),
@@ -430,7 +431,7 @@ export function createTableView(host, api) {
     });
     V.surface = frameTop + 0.04;
     // 成句：开局就在棋盘上的中立 IS
-    if (st.wordKind && B.kind === 'square') {
+    if (st.wordKind && !st.pieceAt && B.kind === 'square') {
       const neutralMat = new THREE.MeshStandardMaterial({ color: '#8b8f98', roughness: 0.5 });
       st.wordKind.forEach((k, i) => {
         if (!k || st.wordOwner[i] >= 0) return;
@@ -487,7 +488,7 @@ export function createTableView(host, api) {
     return tex;
   }
   const labelGeo = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
-  const WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK' };
+  const WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK', 10: 'SAFE' };
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
@@ -669,8 +670,7 @@ export function createTableView(host, api) {
       st.pieces.forEach((pc) => { ownerOf[pc.player + ':' + pc.piece] = pc.owner; });
       V.P.forEach((list) => list.forEach((pc) => {
         const key = pc.player + ':' + pc.piece, o = key in ownerOf ? ownerOf[key] : pc.player;
-        // 字块放上棋盘后是中立的灰色
-        const hex = Engine.WORD_TILE[pc.piece] && pc.where === 'board' ? '#8b8f98' : COLORS[st.players[o].color] || '#888888';
+        const hex = COLORS[st.players[o].color] || '#888888';
         if (pc.colorHex === hex) return;
         pc.colorHex = hex;
         pc.mat.color.set(hex); pc.mat.emissive.set(hex);
@@ -688,11 +688,63 @@ export function createTableView(host, api) {
         });
       }));
     }
+    syncWords(animateNew);
     // 最后一步发光
     const lm = st.lastMove;
     const last = lm ? V.P[lm.player][lm.piece] : null;
     if (V.last !== last) { if (V.last) V.last.glow = 0; V.last = last; if (last) last.glow = 0.32; }
     V.actionsSeen = st.actions.length;
+  }
+
+  // 侵占（推字）：棋盘上的字是一块块方砖，被推动时滑过去；成立的句子发金光
+  const wordMats = new Map();
+  function wordMat(hex, hot) {
+    const k = hex + (hot ? '+' : '');
+    if (!wordMats.has(k)) {
+      const m = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.45, emissive: hot ? '#ffcf40' : hex, emissiveIntensity: hot ? 0.55 : 0.04 });
+      m.userData = { keep: true };
+      wordMats.set(k, m);
+    }
+    return wordMats.get(k);
+  }
+  function syncWords(animate) {
+    const st = api.state();
+    if (!st.wordLink || V.board.dims === 3) { if (wordGroup.children.length) { disposeGroup(wordGroup); V.wordSig = ''; } return; }
+    const hot = {};
+    (st.laws || []).forEach((l) => l.cells.forEach((c) => { hot[c] = 1; }));
+    const cells = [];
+    st.wordKind.forEach((k, i) => { if (k) cells.push(i); });
+    const sig = cells.map((i) => i + ':' + st.wordKind[i] + ':' + st.wordOwner[i] + (hot[i] ? '*' : '')).join(',');
+    if (sig === V.wordSig) return;
+    V.wordSig = sig;
+    V.wordAnims = [];
+    disposeGroup(wordGroup);
+    const moved = {};
+    if (animate && st.lastMove && st.lastMove.pushes && st.actions.length > V.actionsSeen) st.lastMove.pushes.forEach((q) => { moved[q.to] = q.from; });
+    const B = V.board, top = V.surface - 0.01;
+    cells.forEach((i) => {
+      const k = st.wordKind[i], o = st.wordOwner[i];
+      const hex = k === Engine.WORD.NOUN && o >= 0 ? COLORS[st.players[o].color] || '#888888' : '#8b8f98';
+      const block = new THREE.Mesh(cellGeometry(B.cellPoly(i), 0, B.pieceH, 0.9, 0.06), wordMat(hex, !!hot[i]));
+      block.userData.sharedMat = true;
+      block.castShadow = true; block.receiveShadow = true;
+      const c = B.cellCenter(i);
+      block.position.set(0, top, 0);
+      const label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(wordText(k, o >= 0 ? st.players[o].color : '')), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      label.userData.sharedGeo = true;
+      label.raycast = () => {}; block.raycast = () => {};
+      label.position.set(c[0], top + B.pieceH + 0.006, c[2]);
+      const g = new THREE.Group();
+      g.add(block, label);
+      wordGroup.add(g);
+      if (moved[i] != null) {
+        const a = B.cellCenter(moved[i]);
+        const d = new THREE.Vector3(a[0] - c[0], 0, a[2] - c[2]);
+        g.position.copy(d);
+        // 先等棋子落下，再滑过去；滑得越远越久
+        V.wordAnims.push({ g: g, p0: d, t: -0.55, dur: Math.min(0.75, 0.18 + d.length() * 0.035) });
+      }
+    });
   }
 
   // 放回托盘时用托盘里的朝向计算高度
@@ -1375,6 +1427,15 @@ export function createTableView(host, api) {
         if (a.s0 !== a.s1) a.pc.mesh.scale.setScalar(a.s0 + (a.s1 - a.s0) * e);
         if (a.t >= 1) { V.anims.splice(i, 1); if (a.swap) a.swap(); if (a.done) a.done(); }
       }
+      if (V.wordAnims && V.wordAnims.length) {
+        for (let i = V.wordAnims.length - 1; i >= 0; i--) {
+          const a = V.wordAnims[i];
+          a.t += dt / a.dur;
+          const e = a.t <= 0 ? 0 : 1 - Math.pow(1 - Math.min(1, a.t), 3);
+          a.g.position.copy(a.p0).multiplyScalar(1 - e);
+          if (a.t >= 1) V.wordAnims.splice(i, 1);
+        }
+      }
       V.boost = (V.boost || 0) * Math.exp(-dt * 5);
       V.shake = Math.max(0, (V.shake || 0) - dt);
       updateHeld(dt, clock);
@@ -1413,7 +1474,7 @@ export function createTableView(host, api) {
       if (!st) return;
       V.board = Geom.boardOf(st);
       V.angles = Geom.seatAngles(st, V.board);
-      V.held = null; V.last = null; V.anims = []; V.turnAnim = null; V.remoteKey = ''; V.remoteMesh = null;
+      V.held = null; V.last = null; V.anims = []; V.turnAnim = null; V.remoteKey = ''; V.remoteMesh = null; V.wordSig = null; V.wordAnims = [];
       ghostKey = hintKey = anchorKey = '';
       V.actionsSeen = 0;
       if (!env) applyEnvironment(api.prefs().env || ENVIRONMENTS[0].id);

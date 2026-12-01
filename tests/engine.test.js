@@ -795,24 +795,25 @@ function place(st, p, cells) {
   return { k, pushes, changes: Engine._spread(st, k) };
 }
 
-test('推字：开局四面旗「颜色 IS」和 SAFE / WEAK / MORE / TELE 各四个，绕中心转 90° 对称，没有现成的句子', () => {
+test('推字：开局四面旗「颜色 IS」，SAFE 八个、WEAK / STRONG / MORE 各四个，绕中心转 90° 对称，没有现成的句子', () => {
   const st = infectGame(true), K = Engine.WORD;
   const cells = [...st.wordKind.keys()].filter((i) => st.wordKind[i]);
-  assert.equal(cells.length, 24);
+  assert.equal(cells.length, 28);
   cells.forEach((i) => {
     const x = i % 20, y = (i - x) / 20, j = x * 20 + (19 - y);        // 转 90°：(x, y) → (19 - y, x)
     assert.equal(st.wordKind[j], st.wordKind[i]);
     if (st.wordKind[i] === K.NOUN) assert.equal(st.wordOwner[j], (st.wordOwner[i] + 1) % 4);
     assert.equal(st.board[i], Engine.BLOCKED);
   });
-  [K.SAFE, K.WEAK, K.MORE, K.TELE, K.NOUN, K.IS].forEach((k) => assert.equal(cells.filter((i) => st.wordKind[i] === k).length, 4));
+  [K.WEAK, K.MORE, K.STRONG, K.NOUN, K.IS].forEach((k) => assert.equal(cells.filter((i) => st.wordKind[i] === k).length, 4));
+  assert.equal(cells.filter((i) => st.wordKind[i] === K.SAFE).length, 8);
   cells.filter((i) => st.wordKind[i] === K.NOUN).forEach((i) => assert.equal(st.wordKind[st.wordLink[i]], K.IS, '名词和 IS 连成一面旗'));
   assert.deepEqual(st.laws, []);
   // 两个人玩：没人用的颜色不摆旗，效果字照摆
   const two = Engine.createGame(Engine.buildConfig('infect', [0, 1].map((i) => ({ seat: i }))));
   assert.equal([...two.wordKind].filter((k) => k === K.NOUN).length, 2);
   assert.equal([...two.wordKind].filter((k) => k === K.IS).length, 2);
-  assert.equal([...two.wordKind].filter((k) => k === K.SAFE).length, 4);
+  assert.equal([...two.wordKind].filter((k) => k === K.SAFE).length, 8);
 });
 
 test('推字：棋子把贴着的字推开，字沿直线滑到碰上东西为止；两面夹住的不动；旗整面一起滑', () => {
@@ -862,8 +863,8 @@ test('推字：效果字滑进旗口就成句（四个方向都读）；推散�
   // 竖着、倒着读也算：旗口朝上
   const st2 = infectGame();
   flag(st2, 10, 10, BLUE, 0, -1);                            // 名词 (10,10)，IS (10,9)，旗口 (10,8)
-  word(st2, 10, 8, K.TELE);
-  assert.deepEqual(Engine.infectLaws(st2).map((l) => [l.target, l.kind]), [[BLUE, K.TELE]]);
+  word(st2, 10, 8, K.STRONG);
+  assert.deepEqual(Engine.infectLaws(st2).map((l) => [l.target, l.kind]), [[BLUE, K.STRONG]]);
   // 真实对局：事件、重放
   const cfg = Engine.buildConfig('infect', [0, 1, 2, 3].map((i) => ({ seat: i })));
   let seed = 5, pushes = 0, laws = 0;
@@ -879,12 +880,12 @@ test('推字：效果字滑进旗口就成句（四个方向都读）；推散�
     const again = Engine.replay(cfg, game.actions);
     assert.deepEqual([...again.board], [...game.board]);
     assert.deepEqual([...again.wordKind], [...game.wordKind]);
-    assert.equal([...game.wordKind].filter(Boolean).length, 24, '字不会丢');
+    assert.equal([...game.wordKind].filter(Boolean).length, 28, '字不会丢');
   }
   assert.ok(pushes > 20 && laws > 0, '对局里字会被推动、句子会成立');
 });
 
-test('推字效果：SAFE 吃不掉，WEAK 一半就被吃，TELE 不用角接，MORE 每回合多下一块（多下的那块不再续）', () => {
+test('推字效果：SAFE 吃不掉，WEAK 一半就被吃，STRONG 一半就能吃，MORE 每回合多下一块（多下的那块不再续）', () => {
   const K = Engine.WORD, BLUE = 0, YELLOW = 1, RED = 2;
   // 红方单格 (5,5)，蓝方占左、上两格（一半）——平常吃不下，RED IS WEAK 时吃得下
   let st = infectGame();
@@ -893,6 +894,13 @@ test('推字效果：SAFE 吃不掉，WEAK 一半就被吃，TELE 不用角接�
   infectPut(st, BLUE, [[4, 5]]);
   assert.equal(place(st, BLUE, [[5, 4]]).changes.length, 1);
   assert.equal(st.pieces[r1].owner, BLUE);
+  // BLUE IS STRONG：同样一半，蓝方也吃得下
+  st = infectGame();
+  const r3 = infectPut(st, RED, [[5, 5]]);
+  flag(st, 14, 14, BLUE); word(st, 16, 14, K.STRONG); st.laws = Engine.infectLaws(st);
+  infectPut(st, BLUE, [[4, 5]]);
+  assert.equal(place(st, BLUE, [[5, 4]]).changes.length, 1);
+  assert.equal(st.pieces[r3].owner, BLUE);
   // RED IS SAFE：包了 3/4 也吃不掉
   st = infectGame();
   const r2 = infectPut(st, RED, [[5, 5]]);
@@ -915,13 +923,6 @@ test('推字效果：SAFE 吃不掉，WEAK 一半就被吃，TELE 不用角接�
   const m = Engine.legalMoves(st, YELLOW)[0];
   assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null);
   assert.equal(st.current, RED, '多下的那一块之后不再续');
-  // TELE：蓝方的旗口里放进 TELE 后，离自己很远的空格也能放
-  assert.equal(Engine.checkPlacement(st, BLUE, 1, 0, 10, 15), 'corner');
-  word(st, 5, 1, K.TELE);
-  st.laws = Engine.infectLaws(st);
-  Engine._applyLawFlags(st);
-  assert.equal(Engine.checkPlacement(st, BLUE, 1, 0, 10, 15), null, 'TELE 不用角接');
-  assert.ok(Engine.legalMoves(st, BLUE).length > 300);
 });
 
 test('推字电脑：效果字和自己的旗口在一条线上时，会把它推进去成句', () => {

@@ -67,6 +67,9 @@
   }
 
   function animMs(state) { return state && state.topo.dims === 3 ? DROP_MS : PLACE_MS; }
+  // 侵占（推字）：棋子落下后，被推开的字再滑一会儿
+  var SLIDE_MS = REDUCED_MOTION ? 0 : 380;
+  function animTotal(state) { return animMs(state) + (state && state.lastMove && state.lastMove.pushes && state.topo.dims !== 3 ? SLIDE_MS : 0); }
   function easeOutBack(x) { var c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
 
   function $(id) { return document.getElementById(id); }
@@ -523,19 +526,6 @@
       if (v < 0 || (animSet && animSet[i])) return;
       self.drawCell(L, i, colorOf(v));
     });
-    // 侵占：句子的名词（IS 前面那一格）描一圈它自己的颜色——规则管的就是这个颜色
-    if (state.laws && state.laws.length) {
-      var gn = this.ctx;
-      gn.save();
-      state.laws.forEach(function (l) {
-        var nc = state.wordTiles[l.tile].noun;
-        gn.strokeStyle = colorOf(l.target);
-        gn.lineWidth = Math.max(2.5, L.box[nc * 4 + 2] * 0.14);
-        pathPoly(gn, cellPolyPx(L, nc));
-        gn.stroke();
-      });
-      gn.restore();
-    }
     // 侵占：上一步被吃掉的棋子描一圈亮边
     if (state.pieceAt && state.lastMove && state.lastMove.changes && !(anim && animT < 1)) {
       var g0 = this.ctx;
@@ -551,11 +541,10 @@
       g0.restore();
     }
     // 成句：棋子上印的字（上一步刚连成的句子高亮）
-    if (state.wordKind) {
+    if (state.wordLink) this.drawPushWords(L, state, ov, anim, now, colorOf);
+    else if (state.wordKind) {
       var hotWords = {};
       if (state.lastMove && state.lastMove.rules) state.lastMove.rules.forEach(function (r) { r.cells.forEach(function (c) { hotWords[c] = true; }); });
-      // 侵占：成立的句子，字块描金边
-      if (state.laws) state.laws.forEach(function (l) { var tl = state.wordTiles[l.tile]; hotWords[tl.is] = hotWords[tl.eff] = true; });
       topo.cells.forEach(function (i) {
         var k = state.wordKind[i];
         if (!k || (animSet && animSet[i])) return;
@@ -668,6 +657,69 @@
       this.outline(L, gh.cells, gh.valid ? palette.ink : palette.danger, Math.max(1.5, L.inr * 0.18), gh.valid ? null : [L.k * 0.2, L.k * 0.14]);
       var self2 = this;
       (gh.words || []).forEach(function (w) { self2.drawWord(L, w.cell, w.text, false, 0.85); });
+    }
+  };
+
+  // 侵占（推字）：棋盘上的字。旗「颜色 IS」整面描边；成立的句子描金边；刚被推动的字从原来的位置滑过来；
+  // 拿着棋子试放时，虚线标出每个字会滑到哪里
+  BoardView.prototype.drawPushWords = function (L, state, ov, anim, now, colorOf) {
+    var g = this.ctx, self = this, K = Engine.WORD;
+    var hot = {}, slide = null, e = 1;
+    (state.laws || []).forEach(function (l) { l.cells.forEach(function (c) { hot[c] = 1; }); });
+    if (anim && state.lastMove && state.lastMove.pushes && SLIDE_MS) {
+      var st0 = clamp((now - anim.t0 - PLACE_MS * LAND_T) / SLIDE_MS, 0, 1);
+      if (st0 < 1) {
+        slide = {};
+        state.lastMove.pushes.forEach(function (q) { slide[q.to] = q.from; });
+        e = 1 - Math.pow(1 - st0, 3);
+      }
+    }
+    var off = function (i) {
+      if (!slide || slide[i] == null) return [0, 0];
+      var a = cellCenterPx(L, slide[i]), b = cellCenterPx(L, i);
+      return [(a[0] - b[0]) * (1 - e), (a[1] - b[1]) * (1 - e)];
+    };
+    var drawOne = function (i, alpha) {
+      var k = state.wordKind[i], o = state.wordOwner[i];
+      self.drawCell(L, i, k === K.NOUN && o >= 0 ? colorOf(o) : NEUTRAL_WORD_COLOR, alpha);
+      self.drawWord(L, i, wordText(k, o >= 0 ? state.players[o].color : ''), false, alpha);
+    };
+    var cells = [];
+    L.topo.cells.forEach(function (i) { if (state.wordKind[i]) cells.push(i); });
+    cells.forEach(function (i) {
+      var d = off(i);
+      g.save();
+      g.translate(d[0], d[1]);
+      drawOne(i, 1);
+      var l = state.wordLink[i];
+      if (state.wordKind[i] === K.NOUN && l >= 0) this.outline(L, [i, l], colorOf(state.wordOwner[i]), Math.max(2, L.inr * 0.16));
+      g.restore();
+    }, this);
+    // 成立的句子：三格一起描金边（滑动结束后才亮）
+    if (!slide && (state.laws || []).length) {
+      g.save();
+      g.shadowColor = '#ffd34d';
+      g.shadowBlur = Math.max(4, L.inr * 0.6);
+      state.laws.forEach(function (l) { self.outline(L, l.cells, '#ffd34d', Math.max(2, L.inr * 0.16)); });
+      g.restore();
+    }
+    // 试放：字会滑到哪里
+    if (ov.pushes && ov.pushes.length) {
+      g.save();
+      g.strokeStyle = palette.ink;
+      g.lineWidth = Math.max(1.5, L.inr * 0.1);
+      g.setLineDash([L.k * 0.16, L.k * 0.12]);
+      g.globalAlpha = 0.75;
+      ov.pushes.forEach(function (q) {
+        var a = cellCenterPx(L, q.from), b = cellCenterPx(L, q.to);
+        g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+      });
+      g.restore();
+      ov.pushes.forEach(function (q) {
+        self.drawCell(L, q.to, q.kind === K.NOUN && q.owner >= 0 ? colorOf(q.owner) : NEUTRAL_WORD_COLOR, 0.5);
+        self.drawWord(L, q.to, wordText(q.kind, q.owner >= 0 ? state.players[q.owner].color : ''), false, 0.7);
+      });
+      (ov.lawCells || []).forEach(function (cs) { self.outline(L, cs, '#ffd34d', Math.max(2, L.inr * 0.16), [L.k * 0.2, L.k * 0.12]); });
     }
   };
 
@@ -862,7 +914,7 @@
   /* ---------- 成句：棋子上印的字 ---------- */
 
   // 字在所有语言里都用英文大写（颜色、IS、NOT、STOP、MORE、FREE）
-  var WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK' };
+  var WORD_NAMES = { 2: 'IS', 4: 'NOT', 5: 'STOP', 6: 'MORE', 7: 'FREE', 8: 'STRONG', 9: 'WEAK', 10: 'SAFE' };
   var NEUTRAL_WORD_COLOR = '#8b8f98';
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
@@ -1718,7 +1770,7 @@
     var pl = cur();
     if (canAct()) {
       game.viewPlayer = null;
-      game.perPiece = Engine.movesPerPiece(st, st.current, true);
+      game.perPiece = Engine.movesPerPiece(st, st.current);
       var forb = Engine.forbiddenMask(st.board, st.topo, st.current);
       game.anchors = Engine.anchorMask(st.board, st.topo, st.current, pl, forb);
       game.anchorDots = game.anchors.list;
@@ -1818,12 +1870,13 @@
       else if (ev.type === 'law') notes.push(lawNote(st, ev.on, ev.off));
       else if (ev.type === 'infect') notes.push(infectNote(st, ev.changes.map(function (c) { return { from: c.from, to: c.to, size: st.pieces[c.piece].size }; })));
       else if (ev.type === 'skip') notes.push(t('toast.skip', { name: nameOf(st.players[ev.player]) }));
+      else if (ev.type === 'bonus' && st.pieceAt) notes.push(t('infect.more', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'bonus' && ev.player !== st.actions[st.actions.length - 1].player) notes.push(t('toast.bonus', { name: nameOf(st.players[ev.player]) }));
     }
     return notes;
   }
 
-  // 侵占：字块写下的句子，例如「RED IS WEAK」（名词是 IS 前面那块棋子现在的颜色）
+  // 侵占：棋盘上连成的句子，例如「RED IS WEAK」
   function lawText(st, l) { return wordText(Engine.WORD.NOUN, st.players[l.target].color) + ' IS ' + wordText(l.kind); }
   function lawNote(st, on, off) {
     var out = [];
@@ -2178,6 +2231,11 @@
     }
     var cells = Engine.placementCells(st, m.piece, m.orient, m.x, m.y).filter(function (c) { return Engine.inBounds(topo, c); });
     ov.ghost = { cells: cellsToIdx(st, cells), color: color, valid: valid };
+    if (valid && st.wordLink) {
+      var pv = pushPreview(st, m);
+      ov.pushes = pv.pushes;
+      ov.lawCells = pv.lawCells;
+    }
     var color0 = cur().color;
     ov.ghost.words = Engine.wordCellsOf(st, m.piece, m.orient, m.x, m.y).filter(function (w) { return w.cell >= 0 && w.cell < topo.n; })
       .map(function (w) { return { cell: w.cell, text: wordText(w.word, color0) }; });
@@ -2210,7 +2268,7 @@
   function snapGhostToLegal() {
     var st = game.state, pi = game.sel.piece, oi = currentOrient();
     var filter = st.set.pieces.map(function (p, i) { return i === pi; });
-    var all = Engine.legalMoves(st, st.current, filter, true);
+    var all = Engine.legalMoves(st, st.current, filter);
     if (!all.length || !game.ghost) return;
     // 当前朝向放得下就保持朝向，否则换成放得下的朝向
     var same = all.filter(function (m) { return m.orient === oi; });
@@ -2384,7 +2442,7 @@
       // 三维牌桌有自己的绘制循环：这里只把最新的局面交给它
       if (tableActive() && !$('game').hidden) table.update();
       if (game.view && !$('game').hidden && game.state && !tableActive()) {
-        if (game.anim && now - game.anim.t0 >= animMs(game.state)) game.anim = null;
+        if (game.anim && now - game.anim.t0 >= animTotal(game.state)) game.anim = null;
         var ct = game.view.camTarget;
         if (ct) {
           var cam = game.view.cam;
@@ -2443,32 +2501,33 @@
       return ruleNote(st, { target: x.target, prop: x.prop, not: x.not, shielded: shielded });
     }).join(t('list.sep')) });
   }
-  // 侵占：拿着棋子悬停时，说出放在这里会吃掉谁的哪几块
+  // 侵占（推字）：试放一块棋子会推动哪些字、成立 / 拆散哪些句子、吃掉谁（同一个落点只算一次）
+  var pushPrev = { key: '', val: null };
+  function pushPreview(st, m) {
+    var key = st.actions.length + ':' + st.current + ':' + m.piece + ':' + m.orient + ':' + m.x + ':' + m.y;
+    if (pushPrev.key === key && pushPrev.st === st) return pushPrev.val;
+    var cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y), laws1 = st.laws, pushes = [];
+    var changes = Engine.previewSpread(st, st.current, cells, function (s1, ps) {
+      laws1 = Engine.infectLaws(s1);
+      pushes = (ps || []).map(function (q) { return { from: q.from, to: q.to, kind: q.kind, owner: q.owner }; });
+    });
+    var key2 = function (l) { return l.target + ':' + l.kind; }, before = {}, after = {};
+    (st.laws || []).forEach(function (l) { before[key2(l)] = true; });
+    laws1.forEach(function (l) { after[key2(l)] = true; });
+    var on = laws1.filter(function (l) { return !before[key2(l)]; }), offL = (st.laws || []).filter(function (l) { return !after[key2(l)]; });
+    var val = { pushes: pushes, changes: changes, on: on, off: offL, lawCells: on.map(function (l) { return l.cells; }) };
+    pushPrev = { key: key, st: st, val: val };
+    return val;
+  }
+  // 侵占：拿着棋子悬停时，说出放在这里会吃掉谁的哪几块、句子怎么变
   function infectPreview() {
     var st = game.state;
     if (!st || !st.pieceAt || !canAct() || game.sel.piece < 0) return '';
     var m = ghostMove();
     if (!m || Engine.checkPlacement(st, st.current, m.piece, m.orient, m.x, m.y) !== null) return '';
-    var cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y);
-    if (Engine.WORD_TILE[m.piece]) {
-      // 字块：IS 前面那一格是谁的棋子，就写成谁的句子
-      var o = st.set.pieces[m.piece].orients[m.orient], isK = o.words.indexOf(Engine.WORD.IS);
-      var cols = st.topo.cols, ic = cells[isK], ec = cells[1 - isK];
-      var nx = 2 * (ic % cols) - ec % cols, ny = 2 * Math.floor(ic / cols) - Math.floor(ec / cols);
-      var who = nx >= 0 && ny >= 0 && nx < cols && ny < st.topo.rows ? st.board[ny * cols + nx] : -1;
-      return who >= 0 ? t('infect.preview', { s: lawText(st, { target: who, kind: Engine.WORD_TILE[m.piece] }) }) : t('law.empty');
-    }
-    var laws1 = null;
-    var changes = Engine.previewSpread(st, st.current, cells, function (s1) { laws1 = Engine.infectLaws(s1); });
-    var parts = [];
-    if (changes.length) parts.push(infectNote(st, changes));
-    if (laws1) {
-      var key = function (l) { return l.tile + ':' + l.target; }, before = {}, after = {};
-      st.laws.forEach(function (l) { before[key(l)] = true; });
-      laws1.forEach(function (l) { after[key(l)] = true; });
-      var on = laws1.filter(function (l) { return !before[key(l)]; }), off = st.laws.filter(function (l) { return !after[key(l)]; });
-      if (on.length || off.length) parts.push(lawNote(st, on, off));
-    }
+    var pv = pushPreview(st, m), parts = [];
+    if (pv.on.length || pv.off.length) parts.push(lawNote(st, pv.on, pv.off));
+    if (pv.changes.length) parts.push(infectNote(st, pv.changes));
     return parts.length ? t('infect.preview', { s: parts.join(t('list.sep')) }) : '';
   }
 
