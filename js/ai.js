@@ -444,62 +444,57 @@
    * 侵占模式下先看包围：每步算「吃到的格子 + 对手少掉的格子 − 下一轮被对手包住的风险」，
    * 明显有利的只在这些里选，明显吃亏的不下。返回缩小后的 { moves }；不是侵占模式返回 null
    */
-  // 句子对 p 值多少（按格子折算，乘上还剩多少局）：自己 STRONG / 对手 WEAK 是好事
-  var LAW_V = 7;          // 一句对自己有利的话，整局约值 7 格
-  var WORD_COST = 2.5;    // 写一句要少下一块棋子的代价
+  // 句子对 p 值多少（按格子折算，乘上还剩多少局）：自己 SAFE / MORE / TELE、对手 WEAK 是好事
+  var LAW_V = {};
   function lawsValue(state, p, laws) {
-    var K = Engine.WORD, seen = {}, v = 0, left = state.players[p].remaining.filter(Boolean).length / 23;
+    var K = Engine.WORD, seen = {}, v = 0, left = state.players[p].remaining.filter(Boolean).length / 21;
+    if (!LAW_V[K.MORE]) { LAW_V[K.MORE] = 24; LAW_V[K.TELE] = 10; LAW_V[K.SAFE] = 9; LAW_V[K.WEAK] = 9; }
     laws.forEach(function (l) {
       var key = l.target + ':' + l.kind;
-      if (seen[key]) return;
+      if (seen[key] || l.target < 0 || state.players[l.target].done) return;
       seen[key] = true;
-      var mine = l.target === p, good = (l.kind === K.STRONG) === mine;
-      v += (good ? 1 : -1) * LAW_V * left * (mine ? 1 : 0.4);
+      var mine = l.target === p, good = (l.kind !== K.WEAK) === mine;
+      v += (good ? 1 : -1) * LAW_V[l.kind] * left * (mine ? 1 : 0.5);
+    });
+    return v + POT_W * lawPotential(state, p, left);
+  }
+  // 一步就能成的句子（「瞄准」）：效果字和旗口在一条直线上、中间是空的——
+  // 从后面推一下效果字（或旗），它就滑进旗口。横着从旁边滑进来时，旗口另一边得有东西挡住
+  var POT_W = 0.5;
+  function lawPotential(state, p, left) {
+    var K = Engine.WORD, kind = state.wordKind, owner = state.wordOwner, link = state.wordLink, board = state.board;
+    if (!link) return 0;
+    var cols = state.topo.cols, rows = state.topo.rows, best = {}, v = 0;
+    function cell(x, y) { return x < 0 || y < 0 || x >= cols || y >= rows ? -1 : y * cols + x; }
+    function look(x, y, dx, dy) {     // 从 (x, y) 往 (dx, dy) 走，第一个不空的格子
+      for (;;) { x += dx; y += dy; var c = cell(x, y); if (c < 0) return -1; if (board[c] !== Engine.EMPTY) return c; }
+    }
+    for (var a = 0; a < kind.length; a++) {
+      if (kind[a] !== K.NOUN || link[a] < 0) continue;
+      var q = owner[a];
+      if (q < 0 || state.players[q].done) continue;
+      var b = link[a], ax = a % cols, ay = (a - ax) / cols, bx = b % cols, by = (b - bx) / cols, dx = bx - ax, dy = by - ay;
+      var mx = bx + dx, my = by + dy, m = cell(mx, my);
+      if (m < 0 || board[m] !== Engine.EMPTY) continue;
+      var shots = [look(mx - dx, my - dy, dx, dy) === m ? look(mx, my, dx, dy) : -1];
+      shots[0] = look(mx, my, dx, dy);
+      [[dy, dx], [-dy, -dx]].forEach(function (pd) {
+        var back = cell(mx - pd[0], my - pd[1]);
+        if (back >= 0 && board[back] === Engine.EMPTY) return;      // 旗口另一边没挡着，会滑过头
+        shots.push(look(mx, my, pd[0], pd[1]));
+      });
+      shots.forEach(function (e) {
+        if (e < 0 || !LAW_V[kind[e]] || link[e] >= 0) return;
+        var key = q + ':' + kind[e];
+        best[key] = 1;
+      });
+    }
+    Object.keys(best).forEach(function (key) {
+      var q = +key.split(':')[0], k = +key.split(':')[1], mine = q === p, good = (k !== K.WEAK) === mine;
+      if ((state.laws || []).some(function (l) { return l.target === q && l.kind === k; })) return;
+      v += (good ? 1 : -1) * LAW_V[k] * left * (mine ? 1 : 0.5);
     });
     return v;
-  }
-
-  // 侵占：值得写的句子——字块的 IS 那头贴着某块棋子；返回 { move, value } 或 null
-  function wordChoice(state, p, level, rng) {
-    var K = Engine.WORD, pl = state.players[p], topo = state.topo, cols = topo.cols, rows = topo.rows, board = state.board;
-    var tiles = Object.keys(Engine.WORD_TILE).map(Number).filter(function (pi) { return pl.remaining[pi]; });
-    if (!tiles.length) return null;
-    var n = state.players.length, lead = [];
-    for (var o = 0; o < n; o++) lead[o] = Engine.territory(state, o);
-    var leader = lead.indexOf(Math.max.apply(null, lead)), left = pl.remaining.filter(Boolean).length / 23;
-    var have = {};
-    (state.laws || []).forEach(function (l) { have[l.target + ':' + l.kind] = true; });
-    var best = null;
-    tiles.forEach(function (pi) {
-      var kind = Engine.WORD_TILE[pi], orients = state.set.pieces[pi].orients;
-      for (var c = 0; c < board.length; c++) {
-        var t = board[c];
-        if (t < 0) continue;
-        var good = kind === K.STRONG ? t === p : t !== p;
-        if (!good || have[t + ':' + kind] || state.players[t].done) continue;
-        var cx = c % cols, cy = (c - cx) / cols;
-        // 名词这块棋子有多稳：外圈空格越少越不容易被人吃走
-        var q = state.pieceAt[c], rim = state.pieceAt && q >= 0 ? Engine.rimShare(state, q, -9).total : 4;
-        Engine.READ_DIRS.forEach(function (d) {
-          var ix = cx + d[0], iy = cy + d[1], ex = cx + 2 * d[0], ey = cy + 2 * d[1];
-          if (ex < 0 || ey < 0 || ex >= cols || ey >= rows || ix < 0 || iy < 0 || ix >= cols || iy >= rows) return;
-          var isC = iy * cols + ix, effC = ey * cols + ex;
-          if (board[isC] !== Engine.EMPTY || board[effC] !== Engine.EMPTY) return;
-          var v = LAW_V * left * (kind === K.STRONG ? 1 : (t === leader ? 0.9 : 0.6));
-          v *= 0.7 + 0.3 * Math.min(1, 6 / Math.max(1, rim));
-          if (best && v <= best.value) return;
-          for (var oi = 0; oi < orients.length; oi++) {
-            var f = orients[oi].flat, x = Math.min(ix, ex), y = Math.min(iy, ey);
-            var k0 = (y + f[1]) * cols + x + f[0], w0 = orients[oi].words[0];
-            if ((w0 === K.IS ? k0 === isC : k0 === effC) && Engine.checkPlacement(state, p, pi, oi, x, y) === null) {
-              best = { move: { piece: pi, orient: oi, x: x, y: y }, value: v };
-              break;
-            }
-          }
-        });
-      }
-    });
-    return best;
   }
 
   function infectPlan(state, p, moves, level, rng) {
@@ -516,6 +511,7 @@
     for (o = 0; o < n; o++) lead[o] = Engine.territory(state, o);
     var myT = lead[p], scored = [], law0 = state.laws ? lawsValue(state, p, state.laws) : 0;
     var weakMe = (state.laws || []).some(function (l) { return l.target === p && l.kind === Engine.WORD.WEAK; });
+    var safeMe = (state.laws || []).some(function (l) { return l.target === p && l.kind === Engine.WORD.SAFE; });
     for (var i = 0; i < moves.length; i++) {
       var m = moves[i], cells = moveIndices(state, m), k;
       var gain = 0, hurt = 0, law1 = law0;
@@ -536,7 +532,7 @@
           if (board[rim[k]] === opp[a].o) has++;
           else if (board[rim[k]] === EMPTY && opp[a].mark[rim[k]]) reach++;
         }
-        if (((has + Math.min(reach, 4)) * 2 > rim.length || (weakMe && (has + Math.min(reach, 4)) * 2 >= rim.length)) && has > 0) risk = cells.length * 0.6;
+        if (!safeMe && ((has + Math.min(reach, 4)) * 2 > rim.length || (weakMe && (has + Math.min(reach, 4)) * 2 >= rim.length)) && has > 0) risk = cells.length * 0.6;
       }
       scored.push({ m: m, bonus: gain + hurt - risk + (law1 - law0) });
     }
@@ -555,10 +551,17 @@
 
   /* ---------- 大师：候选走法各推演几轮 ---------- */
 
+  var GREEDY_CAP = 300;
   // 推演里每人按贪心选法走（noise > 0 时加一点随机，用于多次推演）
   function greedyMove(state, o, rng, w, noise) {
     var moves = Engine.legalMoves(state, o);
     if (!moves.length) return null;
+    // 侵占的 TELE（不用角接）走法成千上万：推演里只抽一部分看
+    if (moves.length > GREEDY_CAP) {
+      var pick = [];
+      for (var j = 0; j < GREEDY_CAP; j++) pick.push(moves[Math.floor(rng() * moves.length)]);
+      moves = pick;
+    }
     var ctx = makeContext(state, o);
     var best = null, bestScore = -Infinity;
     for (var i = 0; i < moves.length; i++) {
@@ -738,14 +741,6 @@
     if (!moves.length) return null;
     if (moves.length === 1) return moves[0];
     var plan = wordPlan(state, p, moves, level, rng) || infectPlan(state, p, moves, level, rng);
-    // 侵占：要不要写一句——代价是这一步不下棋子，所以要比这一步最好的吃子收益还值
-    if (state.wordTiles && level !== 'easy') {
-      var wc = wordChoice(state, p, level, rng);
-      if (wc) {
-        var bestNow = Math.max(0, plan && plan.best || 0);
-        if (wc.value - WORD_COST > bestNow && (level !== 'normal' || rng() < 0.6)) return wc.move;
-      }
-    }
     if (plan) {
       if (plan.move) return plan.move;
       if (plan.bonus) opts = Object.assign({}, opts, { bonus: plan.bonus, bonusW: INFECT_W });
@@ -767,7 +762,6 @@
     ExpertSearch: ExpertSearch,
     _wordPlan: wordPlan,
     _infectPlan: infectPlan,
-    _wordChoice: wordChoice,
     _openings: openings,
     _effectValue: effectValue,
     // 暴露给调参脚本
