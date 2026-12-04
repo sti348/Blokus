@@ -44,6 +44,10 @@
       if (!isInt(a.z)) return null;
       rec.z = a.z;
     }
+    if (a.item != null) {
+      rec.item = Engine.cleanItem(a.item);
+      if (!rec.item) return null;
+    }
     var note = Online.cleanNote(a.note);
     if (note) rec.note = note;
     return rec;

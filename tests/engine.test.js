@@ -860,3 +860,123 @@ test('推字：真实对局（3、4、6 方）能下完，字会被推动、句�
     rows.forEach((r) => assert.equal(r.score, r.territory + st.points[r.index]));
   }
 });
+
+/* ---------- 据点战 ---------- */
+
+function siegeGame(n, seed) {
+  const cfg = Engine.buildConfig('siege', Engine.MODES.siege.seats.slice(0, n).map((s, i) => ({ seat: i })), { seed: seed || 1 });
+  return { cfg, st: Engine.createGame(cfg) };
+}
+
+test('据点战：八边形大棋盘，每人一座 2×2 据点（耐久 3）和一圈出发格，开局有一块石墙；第一步要盖住自己的出发圈', () => {
+  for (const n of [2, 4]) {
+    const { st } = siegeGame(n);
+    assert.equal(st.topo.cols, n === 2 ? 24 : 26);
+    assert.ok(st.topo.cells.length < st.topo.cols * st.topo.cols, '四个角切掉');
+    const W = Engine.WORD;
+    st.players.forEach((pl, p) => {
+      assert.equal(pl.core.length, 4);
+      pl.core.forEach((i) => { assert.equal(st.wordKind[i], W.CORE); assert.equal(st.wordOwner[i], p); });
+      assert.equal(pl.coreRing.length, 8);
+      assert.equal(pl.coreHp, Engine.SIEGE.CORE_HP);
+      assert.deepEqual(pl.items, [Engine.ITEM.WALL]);
+    });
+    const stones = st.topo.cells.filter((i) => st.wordKind[i] === W.STONE).length;
+    assert.equal(stones % 4, 0, '石块按四个方向转着摆');
+    const ring = new Set(st.players[0].coreRing);
+    const moves = Engine.legalMoves(st, 0);
+    assert.ok(moves.length > 0);
+    moves.forEach((m) => assert.ok(Engine.placementIndices(st, m.piece, m.orient, m.x, m.y).some((c) => ring.has(c))));
+  }
+});
+
+test('据点战：物资的使用规则；不合规则整步作废、局面不变；withItem 试用后还原', () => {
+  const { st } = siegeGame(4);
+  const I = Engine.ITEM, me = st.players[0];
+  const ringCell = me.coreRing.find((r) => st.board[r] === Engine.EMPTY);
+  const far = st.topo.cells.find((i) => st.board[i] === Engine.EMPTY && !st.topo.edges[i].some((e) => st.wordOwner[e] === 0));
+  assert.equal(Engine.itemCheck(st, 0, { k: 0, at: ringCell }), null, '石墙可以砌在据点旁边');
+  assert.equal(Engine.itemCheck(st, 0, { k: 0, at: far }), 'item', '石墙不能砌在远处');
+  assert.equal(Engine.itemCheck(st, 0, { k: 3, at: ringCell }), 'item', '没有这件物资');
+  const m = Engine.legalMoves(st, 0)[0];
+  const before = [...st.board];
+  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place', item: { k: 0, at: far } }, m)), 'item');
+  assert.deepEqual([...st.board], before);
+  assert.deepEqual(me.items, [I.WALL]);
+  // 试用：局面里多了石墙，结束后还原
+  const seen = Engine.withItem(st, { k: 0, at: ringCell }, (s, bad) => { assert.equal(bad, null); return s.wordKind[ringCell]; });
+  assert.equal(seen, Engine.WORD.STONE);
+  assert.equal(st.wordKind[ringCell], 0);
+  assert.deepEqual(me.items, [I.WALL]);
+  // 真用：石墙留下、物资用掉，记录里有 item
+  const ok = Engine.legalMoves(st, 0).find((mv) => Engine.withItem(st, { k: 0, at: ringCell }, (s) => Engine.checkPlacement(s, 0, mv.piece, mv.orient, mv.x, mv.y) === null));
+  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place', item: { k: 0, at: ringCell } }, ok)), null);
+  assert.equal(st.wordKind[ringCell], Engine.WORD.STONE);
+  assert.equal(me.items.length, 0);
+  assert.deepEqual(st.actions[0].item, { k: 0, at: ringCell });
+  assert.ok(st.lastMove.siege.some((e) => e.type === 'item' && e.item === I.WALL));
+  // 导弹：炸十字 5 格里别人的棋子和石块，据点炸不掉
+  const blast = Engine.blastCells(st, I.MISSILE, st.players[1].core[0]);
+  assert.ok(blast.length <= 5);
+  assert.equal(Engine.cleanItem({ k: 1, at: 7, x: 'evil' }).x, undefined);
+  assert.equal(Engine.cleanItem({ k: -1 }), null);
+});
+
+test('据点战：碰到别人的出发圈扣耐久，扣完占领——对方出局、棋子变废墟、进攻方 +10 分；用过的棋子按格数 + 3 回合回来', () => {
+  const { st } = siegeGame(4, 3);
+  // 第一手：蓝方随便下，记住用掉的棋子
+  const m0 = Engine.legalMoves(st, 0)[0];
+  Engine.applyAction(st, Object.assign({ type: 'place' }, m0));
+  const size = st.set.pieces[m0.piece].size;
+  assert.equal(st.players[0].remaining[m0.piece], false);
+  assert.equal(st.players[0].cooldown[m0.piece], size + 3);
+  // 让黄方（1 号）的棋子出现在蓝方据点圈外一格的斜角上，耐久只剩 1
+  const victim = st.players[0];
+  victim.coreHp = 1;
+  const target = victim.coreRing.find((r) => st.board[r] === Engine.EMPTY);
+  const diag = st.topo.corners[target].find((c) => st.board[c] === Engine.EMPTY && !victim.coreRing.includes(c) && !st.topo.edges[c].some((e) => victim.coreRing.includes(e)));
+  st.board[diag] = 1;
+  st.players[1].placed = 1;
+  const hit = Engine.legalMoves(st, 1).find((mv) => Engine.placementIndices(st, mv.piece, mv.orient, mv.x, mv.y).includes(target));
+  assert.ok(hit, '找得到碰到据点圈的走法');
+  const own0 = st.topo.cells.filter((i) => st.board[i] === 0).length;
+  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, hit)), null);
+  const cap = st.lastMove.siege.find((e) => e.type === 'capture');
+  assert.ok(cap && cap.victim === 0 && cap.player === 1);
+  assert.equal(victim.coreAlive, false);
+  assert.equal(st.topo.cells.filter((i) => st.board[i] === 0).length, 0, '棋子都变成废墟');
+  assert.ok(own0 > 0);
+  victim.core.forEach((i) => assert.equal(st.wordKind[i], Engine.WORD.STONE));
+  assert.equal(st.siege.kills[1], 1);
+  assert.equal(Engine.siegeScore(st, 1), Engine.territory(st, 1) + Engine.SIEGE.KILL_POINTS);
+  const rows = Engine.standings(st);
+  assert.equal(rows[rows.length - 1].index, 0, '出局的排最后');
+});
+
+test('据点战：电脑对局（2、4 人）会用物资、开炮、打据点，能下完，重放一致（含物资）；记录保留物资字段', () => {
+  const Record = require('../js/record.js');
+  for (const n of [2, 4]) {
+    const { cfg, st } = siegeGame(n, 7 + n);
+    let seed = n;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    let guard = 0;
+    while (!st.over && guard++ < 2000) {
+      const m = AI.chooseMove(st, n === 2 ? 'hard' : 'normal', { rng: rnd });
+      assert.equal(Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' }), null);
+    }
+    assert.ok(st.over);
+    assert.ok(st.events.some((e) => e.type === 'item'), n + ' 人：用过物资');
+    assert.ok(st.events.some((e) => e.type === 'hit' || e.type === 'capture'), n + ' 人：打到过据点');
+    assert.ok(st.actions.some((a) => a.item), '记录里有物资');
+    const again = Engine.replay(cfg, st.actions);
+    assert.ok(again.over);
+    assert.deepEqual([...again.board], [...st.board]);
+    assert.deepEqual([...again.wordKind], [...st.wordKind]);
+    const rec = Record.fromGame(cfg, st.actions);
+    assert.ok(rec);
+    const back = Record.stateAt(rec);
+    assert.deepEqual([...back.board], [...st.board]);
+    const rows = Engine.standings(st);
+    for (let i = 1; i < rows.length; i++) assert.ok(rows[i - 1].alive >= rows[i].alive, '据点还在的排前面');
+  }
+});
