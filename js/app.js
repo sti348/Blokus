@@ -680,10 +680,10 @@
       var a = cellCenterPx(L, slide[i]), b = cellCenterPx(L, i);
       return [(a[0] - b[0]) * (1 - e), (a[1] - b[1]) * (1 - e)];
     };
-    var drawOne = function (i, alpha) {
-      var k = state.wordKind[i], o = state.wordOwner[i];
-      self.drawCell(L, i, k === K.NOUN && o >= 0 ? colorOf(o) : NEUTRAL_WORD_COLOR, alpha);
-      self.drawWord(L, i, wordText(k, o >= 0 ? state.players[o].color : ''), false, alpha);
+    var drawOne = function (i, alpha, kind, owner) {
+      var k = kind || state.wordKind[i], o = owner == null ? state.wordOwner[i] : owner;
+      self.drawCell(L, i, blockColor(k, o >= 0 ? colorOf(o) : null), alpha);
+      self.drawWord(L, i, blockText(k, o >= 0 ? state.players[o].color : ''), false, alpha);
     };
     var cells = [];
     L.topo.cells.forEach(function (i) { if (state.wordKind[i]) cells.push(i); });
@@ -692,34 +692,13 @@
       g.save();
       g.translate(d[0], d[1]);
       drawOne(i, 1);
-      var l = state.wordLink[i];
-      if (state.wordKind[i] === K.NOUN && l >= 0) this.outline(L, [i, l], colorOf(state.wordOwner[i]), Math.max(2, L.inr * 0.16));
+      // 星星：描一圈现在拥有它的颜色
+      if (state.wordKind[i] === K.STAR && !slide) {
+        var so = Engine.starOwner(state, i);
+        if (so >= 0) self.outline(L, [i], colorOf(so), Math.max(2.5, L.inr * 0.22));
+      }
       g.restore();
     }, this);
-    // 刚互换过的字：金色闪一下
-    if (anim && state.lastMove && state.lastMove.swap && SLIDE_MS) {
-      var wT = clamp((now - anim.t0 - PLACE_MS * LAND_T) / (SLIDE_MS * 2), 0, 1), sw = state.lastMove.swap;
-      if (wT < 1) {
-        g.save();
-        g.globalAlpha = 1 - wT;
-        cells.forEach(function (i) { if (state.wordKind[i] === sw.a || state.wordKind[i] === sw.b) self.outline(L, [i], '#ffd34d', Math.max(2.5, L.inr * 0.22)); });
-        g.restore();
-      }
-    }
-    // 空着的旗口：描一圈虚线框（旗主人的颜色），提示效果字要滑进这里
-    if (!slide) {
-      var cols = L.topo.cols, rows = L.topo.rows;
-      cells.forEach(function (a) {
-        var b = state.wordLink[a];
-        if (state.wordKind[a] !== K.NOUN || b < 0) return;
-        var ax = a % cols, ay = (a - ax) / cols, bx = b % cols, by = (b - bx) / cols, mx = 2 * bx - ax, my = 2 * by - ay;
-        if (mx < 0 || my < 0 || mx >= cols || my >= rows || state.board[my * cols + mx] !== EMPTY) return;
-        g.save();
-        g.globalAlpha = 0.7;
-        self.outline(L, [my * cols + mx], colorOf(state.wordOwner[a]), Math.max(1.5, L.inr * 0.12), [L.k * 0.14, L.k * 0.1]);
-        g.restore();
-      });
-    }
     // 成立的句子：三格一起描金边（滑动结束后才亮）
     if (!slide && (state.laws || []).length) {
       g.save();
@@ -740,12 +719,16 @@
         g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
       });
       g.restore();
-      ov.pushes.forEach(function (q) {
-        self.drawCell(L, q.to, q.kind === K.NOUN && q.owner >= 0 ? colorOf(q.owner) : NEUTRAL_WORD_COLOR, 0.5);
-        self.drawWord(L, q.to, wordText(q.kind, q.owner >= 0 ? state.players[q.owner].color : ''), false, 0.7);
-      });
+      ov.pushes.forEach(function (q) { drawOne(q.to, 0.55, q.kind, q.owner); });
       (ov.lawCells || []).forEach(function (cs) { self.outline(L, cs, '#ffd34d', Math.max(2, L.inr * 0.16), [L.k * 0.2, L.k * 0.12]); });
     }
+    // 试放：会被炸掉 / 染色 / 吃掉的棋子
+    (ov.hits || []).forEach(function (h) {
+      g.save();
+      g.globalAlpha = 0.9;
+      self.outline(L, h.cells, h.color, Math.max(2, L.inr * 0.2), [L.k * 0.16, L.k * 0.1]);
+      g.restore();
+    });
   };
 
   // 在格子上写字：白色粗体，按格子宽度缩小字号；hot 时加一圈金色
@@ -933,6 +916,17 @@
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
+  // 侵占的机关方块：底色和图标
+  var GADGET_LOOK = {};
+  GADGET_LOOK[Engine.WORD.BOMB] = ['#3d414c', '💣'];
+  GADGET_LOOK[Engine.WORD.PAINT] = ['#b46ad0', '🎨'];
+  GADGET_LOOK[Engine.WORD.SHIELD] = ['#5f86b3', '🛡️'];
+  GADGET_LOOK[Engine.WORD.STAR] = ['#d9a52b', '⭐'];
+  function blockColor(kind, ownerColor) {
+    if (GADGET_LOOK[kind]) return GADGET_LOOK[kind][0];
+    return kind === Engine.WORD.NOUN && ownerColor ? ownerColor : NEUTRAL_WORD_COLOR;
+  }
+  function blockText(kind, color) { return GADGET_LOOK[kind] ? GADGET_LOOK[kind][1] : wordText(kind, color); }
 
   function modeIcon(mode) {
     return '<svg class="mode-ico" viewBox="0 0 24 24" aria-hidden="true">' + MODE_ICONS[mode] + '</svg>';
@@ -1872,8 +1866,7 @@
       if (ev.type === 'blocked') notes.push(t('toast.blocked', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'resign') notes.push(t('toast.stopped', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'law') notes.push(lawNote(st, ev.on, ev.off));
-      else if (ev.type === 'swap') notes.push(t('infect.swap', { a: wordText(ev.a), b: wordText(ev.b) }));
-      else if (ev.type === 'infect') notes.push(infectNote(st, ev.changes.map(function (c) { return { from: c.from, to: c.to, size: st.pieces[c.piece].size, sink: !!c.sink }; })));
+      else if (ev.type === 'infect' || ev.type === 'gadget') notes.push(infectNote(st, ev.changes.map(function (c) { return { from: c.from, to: c.to, size: st.pieces[c.piece].size, sink: !!c.sink, cause: c.cause }; }), ev.player));
       else if (ev.type === 'bonus' && st.pieceAt) notes.push(t('infect.more', { name: nameOf(st.players[ev.player]) }));
     }
     return notes;
@@ -1890,32 +1883,43 @@
   // 没在试放时，提示栏列出现在成立的句子
   function lawsNow() {
     var st = game.state;
-    if (!st || !st.pieceAt) return '';
-    // 下一次互换（每 5 手一次，提前知道换什么）
-    var sw = st.wordLink && !st.over ? Engine.nextSwap(st) : null;
-    var next = sw ? '\n' + t('law.next', { a: wordText(sw.a), b: wordText(sw.b), n: sw.inMoves }) : '';
-    // 还没有句子：说明效果字
-    if (!st.laws || !st.laws.length) return st.wordLink && !st.over ? t('law.legend') + next : '';
+    if (!st || !st.pieceAt || st.over) return '';
+    // 侵占：说明四种机关，再列出现在每家的星星分
+    if (st.blockMode === 'gadgets') {
+      var stars = st.players.map(function (pl, q) { return Engine.starPoints(st, q) ? nameOf(pl) + ' ⭐' + Engine.starPoints(st, q) : ''; }).filter(Boolean);
+      return t('gadget.legend') + (stars.length ? '\n' + t('gadget.stars', { s: stars.join(t('list.sep')) }) : '');
+    }
+    // 推字：成立的句子；还没有句子时说明效果字
+    if (!st.laws || !st.laws.length) return st.wordKind ? t('law.legend') : '';
     var seen = {};
     return t('law.now', { s: st.laws.filter(function (l) { var k = l.target + ':' + l.kind; if (seen[k]) return false; seen[k] = true; return true; })
-      .map(function (l) { return lawText(st, l); }).join(t('list.sep')) }) + next;
+      .map(function (l) { return lawText(st, l); }).join(t('list.sep')) });
   }
 
+
   // 侵占：一步棋吃掉的格子，例如「绿方电脑 吃掉红方电脑 5 格」；changes：[{ from, to, size }]
-  function infectNote(st, changes) {
-    var took = {}, out = [];
-    // SINK：去吃的人那块和被吃的棋子一起沉没
-    var sunk = changes.filter(function (c) { return c.sink; });
+  // changes：[{ from, to, size, sink?, cause? }]；by：这一步是谁下的
+  function infectNote(st, changes, by) {
+    var took = {}, out = [], who = function (q) { return nameOf(st.players[q]); };
+    var group = function (list) {
+      var vs = [], n = 0;
+      list.forEach(function (c) { n += c.size; if (vs.indexOf(c.from) < 0) vs.push(c.from); });
+      return { victim: joinNames(vs.map(who)), n: n };
+    };
+    // 侵占的机关：炸弹炸掉、颜料染走
+    var bombed = changes.filter(function (c) { return c.cause === 'bomb'; }), painted = changes.filter(function (c) { return c.cause === 'paint'; });
+    if (bombed.length) { var gb = group(bombed); out.push(t('gadget.bomb', { name: who(by), victim: gb.victim, n: gb.n })); }
+    if (painted.length) { var gp = group(painted); out.push(t('gadget.paint', { name: who(by), victim: gp.victim, n: gp.n })); }
+    // 推字的 SINK：去吃的人那块和被吃的棋子一起沉没
+    var sunk = changes.filter(function (c) { return c.sink && !c.cause; });
     if (sunk.length) {
-      var by = sunk[sunk.length - 1].from, victims = [];
-      sunk.slice(0, -1).forEach(function (c) { if (victims.indexOf(c.from) < 0) victims.push(c.from); });
-      out.push(t('infect.sink', { name: nameOf(st.players[by]), victim: joinNames(victims.map(function (v) { return nameOf(st.players[v]); })),
-        n: sunk.reduce(function (a, c) { return a + c.size; }, 0) }));
+      var gs = group(sunk.slice(0, -1));
+      out.push(t('infect.sink', { name: who(sunk[sunk.length - 1].from), victim: gs.victim, n: gs.n + sunk[sunk.length - 1].size }));
     }
-    changes.forEach(function (c) { if (c.sink) return; var key = c.to + '>' + c.from; took[key] = (took[key] || 0) + c.size; });
+    changes.forEach(function (c) { if (c.sink || c.cause) return; var key = c.to + '>' + c.from; took[key] = (took[key] || 0) + c.size; });
     Object.keys(took).forEach(function (key) {
       var ab = key.split('>');
-      out.push(t('infect.took', { name: nameOf(st.players[+ab[0]]), victim: nameOf(st.players[+ab[1]]), n: took[key] }));
+      out.push(t('infect.took', { name: who(+ab[0]), victim: who(+ab[1]), n: took[key] }));
     });
     return out.join(t('list.sep'));
   }
@@ -2237,6 +2241,7 @@
       var pv = pushPreview(st, m);
       ov.pushes = pv.pushes;
       ov.lawCells = pv.lawCells;
+      ov.hits = pv.hits;
     }
     return ov;
   }
@@ -2489,15 +2494,21 @@
     var key = st.actions.length + ':' + st.current + ':' + m.piece + ':' + m.orient + ':' + m.x + ':' + m.y;
     if (pushPrev.key === key && pushPrev.st === st) return pushPrev.val;
     var cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y), laws1 = st.laws, pushes = [];
+    var star0 = Engine.starPoints(st, st.current), star1 = star0;
     var changes = Engine.previewSpread(st, st.current, cells, function (s1, ps) {
       laws1 = Engine.infectLaws(s1);
+      star1 = Engine.starPoints(s1, st.current);
       pushes = (ps || []).map(function (q) { return { from: q.from, to: q.to, kind: q.kind, owner: q.owner }; });
     });
     var key2 = function (l) { return l.target + ':' + l.kind; }, before = {}, after = {};
     (st.laws || []).forEach(function (l) { before[key2(l)] = true; });
     laws1.forEach(function (l) { after[key2(l)] = true; });
     var on = laws1.filter(function (l) { return !before[key2(l)]; }), offL = (st.laws || []).filter(function (l) { return !after[key2(l)]; });
-    var val = { pushes: pushes, changes: changes, on: on, off: offL, lawCells: on.map(function (l) { return l.cells; }) };
+    var me = palette.colors[st.players[st.current].color];
+    var hits = changes.filter(function (c) { return st.pieces[c.piece]; }).map(function (c) {
+      return { cells: st.pieces[c.piece].cells, color: c.cause === 'bomb' || c.sink ? palette.danger : me };
+    });
+    var val = { pushes: pushes, changes: changes, hits: hits, stars: star1 - star0, on: on, off: offL, lawCells: on.map(function (l) { return l.cells; }) };
     pushPrev = { key: key, st: st, val: val };
     return val;
   }
@@ -2509,7 +2520,8 @@
     if (!m || Engine.checkPlacement(st, st.current, m.piece, m.orient, m.x, m.y) !== null) return '';
     var pv = pushPreview(st, m), parts = [];
     if (pv.on.length || pv.off.length) parts.push(lawNote(st, pv.on, pv.off));
-    if (pv.changes.length) parts.push(infectNote(st, pv.changes));
+    if (pv.changes.length) parts.push(infectNote(st, pv.changes, st.current));
+    if (pv.stars) parts.push(t(pv.stars > 0 ? 'gadget.starGain' : 'gadget.starLose', { n: Math.abs(pv.stars) }));
     return parts.length ? t('infect.preview', { s: parts.join(t('list.sep')) }) : '';
   }
 
@@ -2690,6 +2702,7 @@
       // 侵占：棋盘上占了多少格
       if (st.pieceAt) {
         var tagsI = [th('card.territory', { n: Engine.territory(st, p) })];
+        if (Engine.starPoints(st, p)) tagsI.push('⭐' + Engine.starPoints(st, p));
         (st.laws || []).forEach(function (l) { var w = wordText(l.kind); if (l.target === p && tagsI.indexOf(w) < 0) tagsI.push(w); });
         stateText += '<span class="pcard-tags">' + tagsI.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
       }
@@ -2888,7 +2901,7 @@
         '<td><span class="rank' + (r.rank === 1 ? ' first' : '') + '">' + r.rank + '</span></td>' +
         '<td><span class="who" style="--c:' + colorVar(r.player) + '"><i></i><span>' + escapeHtml(nameOf(r.player)) +
         (tag ? '<span class="bonus">' + th(tag) + '</span>' : '') + '</span></span></td>' +
-        '<td class="num left">' + (r.territory != null ? th('end.territory', { n: r.territory }) + '<small>' + th('end.pieces', { n: r.piecesLeft }) + '</small>' :
+        '<td class="num left">' + (r.territory != null ? th('end.territory', { n: r.territory }) + (r.stars ? ' ⭐' + r.stars : '') + '<small>' + th('end.pieces', { n: r.piecesLeft }) + '</small>' :
           th('end.pieces', { n: r.piecesLeft }) + '<small>' + th('end.cells', { n: r.remainingSquares }) + '</small>') + '</td>' +
         '</tr>';
     }).join('');
@@ -3429,7 +3442,7 @@
       var off = onlineMode && pl.type === 'human' && pl.owner && !isPeerOnline(pl.owner);
       var sub = pl.type === 'ai' ? levelLabel(pl.level) : '';
       var right = pl.resigned ? th('card.stopped') : pl.done && !st.over ? th('card.blocked') : th('card.leftHtml', { n: left });
-      if (st.pieceAt) right += ' · ' + th('card.territory', { n: Engine.territory(st, i) });   // 侵占：占了多少格
+      if (st.pieceAt) right += ' · ' + th('card.territory', { n: Engine.territory(st, i) }) + (Engine.starPoints(st, i) ? ' ⭐' + Engine.starPoints(st, i) : '');   // 侵占：占了多少格、星星分
       return '<li class="' + (on ? 'on' : '') + (pl.done ? ' out' : '') + '" data-n="' + left + '" style="--c:' + colorVar(pl) + '"><i></i>' +
         '<span>' + escapeHtml(nameOf(pl)) + (sub ? '<small>' + escapeHtml(sub) + '</small>' : '') + '</span>' +
         (off ? '<b class="off" title="' + th('card.offline') + '"></b>' : '') + '<em>' + right + '</em></li>';

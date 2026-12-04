@@ -475,6 +475,8 @@ export function createTableView(host, api) {
   }
   const labelGeo = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
   const WORD_NAMES = { 2: 'IS', 6: 'MORE', 8: 'STRONG', 9: 'WEAK', 10: 'SAFE', 11: 'SINK' };
+  // 侵占的机关方块：底色和图标
+  const GADGET_LOOK = { 21: ['#3d414c', '💣'], 22: ['#b46ad0', '🎨'], 23: ['#5f86b3', '🛡️'], 24: ['#d9a52b', '⭐'] };
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
   }
@@ -664,6 +666,7 @@ export function createTableView(host, api) {
     if (!st.wordLink || V.board.dims === 3) { if (wordGroup.children.length) { disposeGroup(wordGroup); V.wordSig = ''; } return; }
     const hot = {};
     (st.laws || []).forEach((l) => l.cells.forEach((c) => { hot[c] = 1; }));
+    st.wordKind.forEach((k, i) => { if (k === Engine.WORD.STAR && Engine.starOwner(st, i) >= 0) hot[i] = 1; });
     const cells = [];
     st.wordKind.forEach((k, i) => { if (k) cells.push(i); });
     // 空着的旗口（画一块旗主人颜色的半透明垫子）
@@ -689,13 +692,13 @@ export function createTableView(host, api) {
     });
     cells.forEach((i) => {
       const k = st.wordKind[i], o = st.wordOwner[i];
-      const hex = k === Engine.WORD.NOUN && o >= 0 ? COLORS[st.players[o].color] || '#888888' : '#8b8f98';
+      const hex = GADGET_LOOK[k] ? GADGET_LOOK[k][0] : k === Engine.WORD.NOUN && o >= 0 ? COLORS[st.players[o].color] || '#888888' : '#8b8f98';
       const block = new THREE.Mesh(cellGeometry(B.cellPoly(i), 0, B.pieceH, 0.9, 0.06), wordMat(hex, !!hot[i]));
       block.userData.sharedMat = true;
       block.castShadow = true; block.receiveShadow = true;
       const c = B.cellCenter(i);
       block.position.set(0, top, 0);
-      const label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(wordText(k, o >= 0 ? st.players[o].color : '')), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      const label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(GADGET_LOOK[k] ? GADGET_LOOK[k][1] : wordText(k, o >= 0 ? st.players[o].color : '')), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
       label.userData.sharedGeo = true;
       label.raycast = () => {}; block.raycast = () => {};
       label.position.set(c[0], top + B.pieceH + 0.006, c[2]);
