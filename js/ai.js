@@ -234,43 +234,10 @@
     });
     return v + POT_W * lawPotential(state, p, left);
   }
-  // 一步就能成的句子（「瞄准」）：效果字和旗口在一条直线上、中间是空的——
-  // 从后面推一下效果字（或旗），它就滑进旗口。横着从旁边滑进来时，旗口另一边得有东西挡住
+  // 推字：一步就能成的句子（瞄准）——见下面的 wordShots；侵占的机关没有句子
   var POT_W = 0.5;
   function lawPotential(state, p, left) {
-    var K = Engine.WORD, kind = state.wordKind, owner = state.wordOwner, link = state.wordLink, board = state.board;
-    if (!link) return 0;
-    var cols = state.topo.cols, rows = state.topo.rows, best = {}, v = 0;
-    function cell(x, y) { return x < 0 || y < 0 || x >= cols || y >= rows ? -1 : y * cols + x; }
-    function look(x, y, dx, dy) {     // 从 (x, y) 往 (dx, dy) 走，第一个不空的格子
-      for (;;) { x += dx; y += dy; var c = cell(x, y); if (c < 0) return -1; if (board[c] !== Engine.EMPTY) return c; }
-    }
-    for (var a = 0; a < kind.length; a++) {
-      if (kind[a] !== K.NOUN || link[a] < 0) continue;
-      var q = owner[a];
-      if (q < 0 || state.players[q].done) continue;
-      var b = link[a], ax = a % cols, ay = (a - ax) / cols, bx = b % cols, by = (b - bx) / cols, dx = bx - ax, dy = by - ay;
-      var mx = bx + dx, my = by + dy, m = cell(mx, my);
-      if (m < 0 || board[m] !== Engine.EMPTY) continue;
-      var shots = [look(mx - dx, my - dy, dx, dy) === m ? look(mx, my, dx, dy) : -1];
-      shots[0] = look(mx, my, dx, dy);
-      [[dy, dx], [-dy, -dx]].forEach(function (pd) {
-        var back = cell(mx - pd[0], my - pd[1]);
-        if (back >= 0 && board[back] === Engine.EMPTY) return;      // 旗口另一边没挡着，会滑过头
-        shots.push(look(mx, my, pd[0], pd[1]));
-      });
-      shots.forEach(function (e) {
-        if (e < 0 || !LAW_V[kind[e]] || link[e] >= 0) return;
-        var key = q + ':' + kind[e];
-        best[key] = 1;
-      });
-    }
-    Object.keys(best).forEach(function (key) {
-      var q = +key.split(':')[0], k = +key.split(':')[1], mine = q === p, good = (k !== K.WEAK) === mine;
-      if ((state.laws || []).some(function (l) { return l.target === q && l.kind === k; })) return;
-      v += (good ? 1 : -1) * LAW_V[k] * left * (mine ? 1 : 0.5);
-    });
-    return v;
+    return state.blockMode === 'words' && typeof wordShots === 'function' ? wordShots(state, p, left) : 0;
   }
 
   function infectPlan(state, p, moves, level, rng) {
@@ -284,25 +251,32 @@
       opp.push({ o: o, mark: Engine._anchorMask(board, topo, o, state.players[o], forb).mark });
     }
     var lead = [];
-    for (o = 0; o < n; o++) lead[o] = Engine.territory(state, o);
+    for (o = 0; o < n; o++) lead[o] = Engine.infectScore(state, o);
     var myT = lead[p], scored = [], law0 = state.laws ? lawsValue(state, p, state.laws) : 0;
+    var gadgets = state.blockMode === 'gadgets', K = Engine.WORD;
     var weakMe = (state.laws || []).some(function (l) { return l.target === p && l.kind === Engine.WORD.WEAK; });
     var safeMe = (state.laws || []).some(function (l) { return l.target === p && l.kind === Engine.WORD.SAFE; });
     for (var i = 0; i < moves.length; i++) {
       var m = moves[i], cells = moveIndices(state, m), k;
       var gain = 0, hurt = 0, law1 = law0;
-      Engine.previewSpread(state, p, cells, state.laws ? function (s1) { law1 = lawsValue(s1, p, Engine.infectLaws(s1)); } : null).forEach(function (c) {
-        // SINK：自己刚放的那块沉了是损失；对手沉掉的棋子只是他少了，我没拿到
-        if (c.sink && c.from === p) { gain -= c.size; return; }
-        if (!c.sink) gain += c.size;
-        hurt += c.size * (lead[c.from] > myT ? 0.7 : 0.4);    // 打压领先的对手更值
+      // 落子之后每家的得分（格子 + 星星）：吃子、颜料、炸弹、星星换手都在里面
+      Engine.previewSpread(state, p, cells, function (s1) {
+        if (state.laws && state.blockMode === 'words') law1 = lawsValue(s1, p, Engine.infectLaws(s1));
+        for (var q = 0; q < n; q++) {
+          var d = Engine.infectScore(s1, q) - lead[q];
+          if (q === p) gain = d - cells.length;          // 扣掉这块棋子本身（大小已经在别处算了）
+          else if (d < 0) hurt -= d * (lead[q] > myT ? 0.7 : 0.4);    // 打压领先的对手更值
+        }
       });
       // 风险：新棋子的外圈里，某个对手已占的格子 + 他下一步最多能补的格子（够得着的空格，最多 4 格）过半
-      var risk = 0, own = {}, rim = [], seen = {};
+      var risk = 0, own = {}, rim = [], seen = {}, guarded = false;
       for (k = 0; k < cells.length; k++) own[cells[k]] = true;
       for (k = 0; k < cells.length; k++) {
         var e = topo.edges[cells[k]];
-        for (var j = 0; j < e.length; j++) if (!own[e[j]] && !seen[e[j]]) { seen[e[j]] = true; rim.push(e[j]); }
+        for (var j = 0; j < e.length; j++) {
+          if (gadgets && state.wordKind[e[j]] === K.SHIELD) guarded = true;      // 贴着护盾：吃不掉
+          if (!own[e[j]] && !seen[e[j]]) { seen[e[j]] = true; rim.push(e[j]); }
+        }
       }
       for (var a = 0; a < opp.length && !risk; a++) {
         var has = 0, reach = 0;
@@ -311,7 +285,7 @@
           else if (board[rim[k]] === EMPTY && opp[a].mark[rim[k]]) reach++;
         }
         var half = weakMe || (state.laws || []).some(function (l) { return l.target === opp[a].o && l.kind === Engine.WORD.STRONG; });
-        if (!safeMe && ((has + Math.min(reach, 4)) * 2 > rim.length || (half && (has + Math.min(reach, 4)) * 2 >= rim.length)) && has > 0) risk = cells.length * 0.6;
+        if (!safeMe && !guarded && ((has + Math.min(reach, 4)) * 2 > rim.length || (half && (has + Math.min(reach, 4)) * 2 >= rim.length)) && has > 0) risk = cells.length * 0.6;
       }
       scored.push({ m: m, bonus: gain + hurt - risk + (law1 - law0) });
     }
@@ -515,6 +489,7 @@
    */
   // 侵占：吃子估值在推演里的权重（自对弈：0.5–1 时困难和普通差不多，3 时困难对三个普通胜率 44%）
   var INFECT_W = 3;
+  var CANDIDATES_EXPERT_GADGETS = 60;     // 自对弈（各 144 局）：困难对三个普通 41%，这样的大师 43%；原来的推演大师只有 33%
   function chooseMove(state, level, opts) {
     opts = opts || {};
     var rng = opts.rng || Math.random;
@@ -533,6 +508,8 @@
     }
     if (level === 'easy') return chooseEasy(state, p, moves, rng);
     if (level === 'normal') return chooseNormal(state, p, moves, rng);
+    // 侵占的机关：推演看不到炸弹、颜料和星星，大师改用困难的估值、多比较一些候选
+    if (level === 'expert' && state.blockMode === 'gadgets') return chooseHard(state, p, moves, rng, Object.assign({}, opts, { candidates: CANDIDATES_EXPERT_GADGETS }));
     if (level === 'expert') return chooseExpert(state, p, moves, rng, opts);
     return chooseHard(state, p, moves, rng, opts);
   }

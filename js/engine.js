@@ -91,6 +91,7 @@
       shape: 'square',
       size: 20,
       infect: true,
+      blocks: 'gadgets',
       seats: [
         { color: 'blue', label: '蓝', start: [0, 0] },
         { color: 'yellow', label: '黄', start: [19, 0] },
@@ -100,61 +101,22 @@
     }
   };
 
-  /* ================= 侵占：棋盘上的字 ================= */
+  /* ================= 棋盘上的方块（侵占的机关、推字的字） ================= */
 
-  // 字：颜色（名词）、IS 和效果字
+  // 两个模式共用一套「推」：放下的棋子把贴着它的方块推开，方块沿直线滑到撞上棋子、方块或棋盘边为止。
+  //   侵占（方格）：机关方块——炸弹、颜料、护盾、星星，被推动停下时直接生效，不用拼句子
+  //   推字（宝石阵，六边形）：字——颜色名词、IS、效果字，隔着 IS 相对的两个字连成句子
   var NOUN = 1, IS = 2, MORE = 6, STRONG = 8, WEAK = 9, SAFE = 10, SINK = 11;
-  // 侵占（推字）：棋盘上开局摆着字，放下的棋子把贴着它的字推开，字沿直线滑到撞上东西为止。
-  // 字沿上下左右连成「颜色 IS 效果」就成立，推散就失效：
-  //   SAFE 这个颜色的棋子不会被吃；WEAK 外圈被包一半就会被吃；STRONG 包住一半就能吃别人；MORE 每回合下两块；
-  //   SINK 这个颜色的棋子被吃时，和吃它的那块棋子一起沉没（两块都从棋盘上消失，留下空格）
-  var INFECT_EFFECTS = [SAFE, WEAK, STRONG, MORE, SINK];
-  // 蓝色（左上）那一片：[x, y, 字]；旗写成 [x, y, NOUN, dx, dy]（名词在 (x, y)，IS 在旁边 (x+dx, y+dy)）。
-  // 其余三片绕中心转 90° 得到。自对弈比较了二十多种摆法（见 README）：
-  //   SAFE 在自己旗口那一行，几步就能推进去；WEAK 在下一家旗口那一列，可以推给他；
-  //   MORE 和 STRONG 挨在中央附近，要先把旗推过去，两个只能挑一个；后方再放一个 SAFE
-  var PUSH_LAYOUTS = {
-    classic: [[4, 5, NOUN, 1, 0], [8, 5, SAFE], [5, 9, WEAK], [8, 8, MORE], [7, 7, STRONG], [2, 8, SAFE]]
-  };
-  var PUSH_LAYOUT = 'classic';
-  var SWAP_ROUNDS = 1;     // 每几轮互换一次（0 = 不换）
+  var WORD_EFFECTS = [SAFE, WEAK, STRONG, MORE, SINK];
+  // 侵占的机关：
+  //   BOMB 炸弹：被推动后停在别人的棋子旁边就爆炸，炸掉贴着它的别人的棋子（整块消失），炸弹也没了
+  //   PAINT 颜料：被推动后停在别人的棋子旁边，贴着它的别人的棋子全部染成推它的人的颜色，颜料用掉
+  //   SHIELD 护盾：贴着它的棋子不会被吃、被染、被炸（推走护盾，保护就没了）
+  //   STAR 星星：终局时归它四周格子最多的那个颜色，值 STAR_POINTS 分
+  var BOMB = 21, PAINT = 22, SHIELD = 23, STAR = 24;
+  var GADGETS = [BOMB, PAINT, SHIELD, STAR];
+  var STAR_POINTS = 5;
 
-  // 每轮互换：随机挑两种场上有的效果字，全部对调（例如 SAFE ↔ WEAK）。由种子和轮数决定，
-  // 所以下一次换什么可以提前算出来给玩家看。只在有种子的对局里换
-  // 互换的间隔比一轮多一手（4 人时每 5 手换一次），这样每次换完先动手的人轮流变，不总是同一个座位先应对
-  function roundLength(state) { return state.players.length + 1; }
-  function swapAt(state, k) {
-    if (!SWAP_ROUNDS || !Number.isInteger(state.seed) || !state.wordLink) return null;
-    var kinds = INFECT_EFFECTS.filter(function (e) { return Array.prototype.indexOf.call(state.wordKind, e) >= 0; });
-    if (kinds.length < 2) return null;
-    var rnd = seededRandom(state.seed * 7919 + k * 104729 + 1);
-    var i = Math.floor(rnd() * kinds.length), j = Math.floor(rnd() * (kinds.length - 1));
-    if (j >= i) j++;
-    return { a: kinds[i], b: kinds[j], round: k };
-  }
-  // 这一步之后是否该互换；nextSwap 给界面用：下一次互换的内容和还剩几手
-  function swapDue(state) {
-    var len = roundLength(state) * SWAP_ROUNDS, n = state.actions.length;
-    return len && n % len === 0 ? swapAt(state, n / len) : null;
-  }
-  function nextSwap(state) {
-    var len = roundLength(state) * SWAP_ROUNDS;
-    if (!len) return null;
-    var n = state.actions.length, k = Math.floor(n / len) + 1, sw = swapAt(state, k);
-    if (sw) sw.inMoves = k * len - n;
-    return sw;
-  }
-  function swapWords(state, sw) {
-    var kind = state.wordKind;
-    for (var i = 0; i < kind.length; i++) {
-      if (kind[i] === sw.a) kind[i] = sw.b;
-      else if (kind[i] === sw.b) kind[i] = sw.a;
-    }
-  }
-
-  // 每局随机的摆法（同一个种子摆法相同，重放、联机、记录都只存种子）：仍然绕中心转 90° 对称，座位之间公平。
-  // 蓝方那一片里：旗在 (3..6, 3..6)、朝向随机；SAFE / STRONG / SINK 中随机一个摆在旗口那条线上，推一下就能进；
-  // MORE 在靠中央的 (6..9, 6..9)；其余效果字散在离起始角远一点的地方，字和字之间至少隔一格；开局不能有现成的句子
   function seededRandom(seed) {
     var a = (seed >>> 0) || 1;
     return function () {
@@ -164,70 +126,46 @@
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   }
-  function randomLayout(seed) {
-    var rnd = seededRandom(seed), pick = function (list) { return list[Math.floor(rnd() * list.length)]; };
-    var range = function (a, b) { return a + Math.floor(rnd() * (b - a + 1)); };
+
+  // 侵占的摆法：蓝方那一片（左上 10×10）里 [x, y, 机关]，其余三片绕中心转 90°，四个座位一模一样。
+  // 没有种子时用固定的经典摆法；有种子（每局都有）时随机生成：每片一颗星星、一个护盾、一个颜料、
+  // 一个炸弹，再随机补一个炸弹或颜料；离起始角远一点，方块之间至少隔一格
+  var GADGET_LAYOUT = [[6, 3, STAR], [8, 8, BOMB], [3, 7, PAINT], [5, 6, SHIELD], [9, 5, BOMB]];
+  function gadgetLayout(seed) {
+    if (!Number.isInteger(seed)) return GADGET_LAYOUT;
+    var rnd = seededRandom(seed), range = function (a, b) { return a + Math.floor(rnd() * (b - a + 1)); };
     for (var tries = 0; tries < 400; tries++) {
-      var used = {}, out = [], ok = true;
-      var free = function (x, y, gap) {
-        if (x < 1 || y < 1 || x > 9 || y > 9) return false;
-        for (var k in used) {
-          var c = used[k];
-          if (Math.max(Math.abs(c[0] - x), Math.abs(c[1] - y)) < (gap ? 2 : 1)) return false;
-        }
-        return true;
-      };
-      var put = function (x, y, w) { used[x + ',' + y] = [x, y]; out.push(w); };
-      var nx = range(3, 6), ny = range(3, 6), d = pick(READ_DIRS);
-      var ix = nx + d[0], iy = ny + d[1], mx = ix + d[0], my = iy + d[1];
-      if (!free(ix, iy) || mx < 1 || my < 1 || mx > 9 || my > 9) continue;
-      put(nx, ny, [nx, ny, NOUN, d[0], d[1]]);
-      put(ix, iy, null);
-      used.mouth = [mx, my];
-      var starter = pick([SAFE, STRONG, SINK]), k = range(1, 3), sx = mx + d[0] * k, sy = my + d[1] * k;
-      if (!free(sx, sy, true) || sx + sy < 6) continue;
-      put(sx, sy, [sx, sy, starter]);
-      var rest = [MORE, WEAK, SAFE, STRONG, SINK].filter(function (e) { return e !== starter; });
-      rest.push(pick([SAFE, STRONG, SINK]));
-      for (var r = 0; r < rest.length && ok; r++) {
+      var out = [], kinds = [STAR, SHIELD, PAINT, BOMB, rnd() < 0.5 ? BOMB : PAINT], ok = true;
+      for (var k = 0; k < kinds.length && ok; k++) {
         var placed = false;
-        for (var t = 0; t < 60 && !placed; t++) {
-          var x = rest[r] === MORE ? range(6, 9) : range(1, 9), y = rest[r] === MORE ? range(6, 9) : range(1, 9);
-          if (x + y < 6 || !free(x, y, true)) continue;
-          put(x, y, [x, y, rest[r]]);
+        for (var t = 0; t < 80 && !placed; t++) {
+          var x = range(1, 9), y = range(1, 9);
+          if (x + y < 6) continue;
+          if (out.some(function (c) { return Math.max(Math.abs(c[0] - x), Math.abs(c[1] - y)) < 2; })) continue;
+          out.push([x, y, kinds[k]]);
           placed = true;
         }
         ok = placed;
       }
-      if (!ok) continue;
-      var L = out.filter(Boolean);
-      // 开局不能有现成的句子
-      var kind = new Int8Array(400), owner = new Int8Array(400).fill(-1);
-      pushLayout(L).forEach(function (w) { kind[w.y * 20 + w.x] = w.kind; owner[w.y * 20 + w.x] = w.owner; });
-      if (infectLaws({ wordKind: kind, wordOwner: owner, topo: { cols: 20, rows: 20 } }).length) continue;
-      return L;
+      if (ok) return out;
     }
-    return PUSH_LAYOUTS.classic;
+    return GADGET_LAYOUT;
   }
-  function pushLayout(name) {
-    var L = Array.isArray(name) ? name : PUSH_LAYOUTS[name || PUSH_LAYOUT] || PUSH_LAYOUTS[PUSH_LAYOUT], out = [];
+  function wordLayout(state, config) { return []; }   // 推字（宝石阵）的摆法，见下面
+  function rotateLayout(L) {
+    var out = [];
     for (var r = 0; r < 4; r++) {
       L.forEach(function (w) {
-        var rot = function (x, y) { for (var t = 0; t < r; t++) { var nx = 19 - y; y = x; x = nx; } return [x, y]; };
-        var a = rot(w[0], w[1]);
-        if (w.length > 3) {
-          // 旗：名词在 (x, y)，IS 在 (x+dx, y+dy)，两格连在一起
-          var b = rot(w[0] + w[3], w[1] + w[4]);
-          out.push({ x: a[0], y: a[1], kind: NOUN, owner: r, link: [b[0] - a[0], b[1] - a[1]] });
-          out.push({ x: b[0], y: b[1], kind: IS, owner: -1, ownerOf: r });
-        } else out.push({ x: a[0], y: a[1], kind: w[2], owner: w[2] === NOUN ? r : -1 });
+        var x = w[0], y = w[1];
+        for (var t = 0; t < r; t++) { var nx = 19 - y; y = x; x = nx; }
+        out.push({ x: x, y: y, kind: w[2], owner: -1 });
       });
     }
     return out;
   }
 
-  // 读句子的四个方向：四个座位在棋盘四角，只按从左往右、从上往下读会偏向某些座位，所以四个方向都算
-  var READ_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  // 读句子 / 推方块的方向：格子的第 k 条边对面就是那个方向的邻格；对边是 k + 边数/2（方格 4 条边，六边形 6 条）
+  function stepFrom(topo, c, k) { var a = topo.across[c]; return a ? a[k] : -1; }
 
   /* ================= 侵占：包围 ================= */
 
@@ -271,18 +209,18 @@
     return { mine: n, total: rim.length };
   }
 
-  // 棋盘上成立的句子：「颜色 IS 效果」沿上下左右任一方向连着 → [{ target, kind, cells: [名词, IS, 效果] }]
+  // 推字的句子：隔着一个 IS、在它两侧正对着的「颜色」和「效果字」连成一句（六边形的 IS 有三条轴，最多同时撑起三句）
+  // → [{ target, kind, cells: [名词, IS, 效果] }]
   function infectLaws(state) {
-    var out = [], kind = state.wordKind, topo = state.topo, cols = topo.cols, rows = topo.rows;
-    if (!kind) return out;
-    for (var a = 0; a < kind.length; a++) {
-      if (kind[a] !== NOUN) continue;
-      var x = a % cols, y = (a - x) / cols;
-      for (var d = 0; d < 4; d++) {
-        var dx = READ_DIRS[d][0], dy = READ_DIRS[d][1], x2 = x + 2 * dx, y2 = y + 2 * dy;
-        if (x2 < 0 || y2 < 0 || x2 >= cols || y2 >= rows) continue;
-        var b = a + dy * cols + dx, c = a + 2 * (dy * cols + dx);
-        if (kind[b] === IS && INFECT_EFFECTS.indexOf(kind[c]) >= 0) out.push({ target: state.wordOwner[a], kind: kind[c], cells: [a, b, c] });
+    var out = [], kind = state.wordKind, topo = state.topo;
+    if (!kind || state.blockMode !== 'words') return out;
+    for (var b = 0; b < kind.length; b++) {
+      if (kind[b] !== IS) continue;
+      var len = topo.across[b].length, half = len / 2;
+      for (var k = 0; k < len; k++) {
+        var a = stepFrom(topo, b, k), c = stepFrom(topo, b, (k + half) % len);
+        if (a < 0 || c < 0 || kind[a] !== NOUN || WORD_EFFECTS.indexOf(kind[c]) < 0) continue;
+        out.push({ target: state.wordOwner[a], kind: kind[c], cells: [a, b, c] });
       }
     }
     return out;
@@ -292,52 +230,135 @@
     return false;
   }
 
-  // 刚放下的格子把贴着的字推开：只从一面被推的字才动（被两面夹住的不动），
-  // 沿直线滑到底，碰到棋子、字或棋盘边才停。
-  // 连在一起的字（旗：「颜色 IS」）整块一起动。返回 [{ from, to, kind, owner, unit }]（按发生顺序）
+  // 侵占：贴着护盾的棋子
+  function shielded(state, q) {
+    if (state.blockMode !== 'gadgets') return false;
+    var cells = state.pieces[q].cells, edges = state.topo.edges, kind = state.wordKind;
+    for (var i = 0; i < cells.length; i++) {
+      var e = edges[cells[i]];
+      for (var j = 0; j < e.length; j++) if (kind[e[j]] === SHIELD) return true;
+    }
+    return false;
+  }
+  // 星星归谁：四周 8 格里占得最多（而且比别人都多）的颜色，没有就 -1
+  function starOwner(state, c) {
+    var e = state.topo.edges[c].concat(state.topo.corners[c]), count = {}, best = -1, bestN = 0, tie = false;
+    for (var i = 0; i < e.length; i++) {
+      var v = state.board[e[i]];
+      if (v < 0) continue;
+      count[v] = (count[v] || 0) + 1;
+    }
+    for (var o in count) {
+      if (count[o] > bestN) { best = +o; bestN = count[o]; tie = false; }
+      else if (count[o] === bestN) tie = true;
+    }
+    return tie ? -1 : best;
+  }
+  function starPoints(state, p) {
+    if (state.blockMode !== 'gadgets') return 0;
+    var n = 0, kind = state.wordKind;
+    for (var i = 0; i < kind.length; i++) if (kind[i] === STAR && starOwner(state, i) === p) n += STAR_POINTS;
+    return n;
+  }
+  // 侵占模式的得分：棋盘上属于自己的格子 + 星星
+  function infectScore(state, p) { return territory(state, p) + starPoints(state, p); }
+
+  // 侵占的炸弹和颜料：这一步被推动、停下来的那一格贴着别人的棋子就生效。返回 { changes, fired }：
+  //   changes [{ piece, from, to, by, sink?, cause }]（炸掉的 to = -1）；fired [{ kind, cell, removed? }]
+  function fireGadgets(state, p, pushes, k) {
+    var changes = [], fired = [], kind = state.wordKind, edges = state.topo.edges;
+    pushes.forEach(function (q) {
+      var c = q.to, kd = kind[c];
+      if (kd !== BOMB && kd !== PAINT) return;
+      var targets = [];
+      edges[c].forEach(function (e) {
+        var t = state.pieceAt[e];
+        if (t < 0 || targets.indexOf(t) >= 0) return;
+        var o = state.pieces[t].owner;
+        if (o >= 0 && o !== p && !shielded(state, t)) targets.push(t);
+      });
+      if (!targets.length) return;
+      targets.forEach(function (t) {
+        var from = state.pieces[t].owner;
+        if (kd === BOMB) { changes.push({ piece: t, from: from, to: -1, by: k, sink: true, cause: 'bomb' }); sinkPiece(state, t); }
+        else { changes.push({ piece: t, from: from, to: p, by: k, cause: 'paint' }); recolor(state, t, p); }
+      });
+      // 用掉就从棋盘上拿走，然后在最空旷的空格补一个同种的（位置由局面决定，重放一致）；
+      // 自对弈：不补时机关到第 40 手就基本用光了，补了之后每局触发从 8 次升到 18 次，一直打到终局
+      fired.push({ kind: kd, cell: c, removed: true });
+      kind[c] = 0; state.wordOwner[c] = -1; state.board[c] = EMPTY;
+      var spawn = spawnCell(state, c);
+      if (spawn >= 0) { kind[spawn] = kd; state.board[spawn] = BLOCKED; fired[fired.length - 1].spawn = spawn; }
+    });
+    return { changes: changes, fired: fired };
+  }
+  // 补方块的位置：四周 8 格里有东西的最少的空格（最好四周全空），一样时按局面算出的散列挑；没有空格就不补
+  function spawnCell(state, salt) {
+    var best = -1, bestN = 99, bestH = -1, n = state.actions.length;
+    state.topo.cells.forEach(function (i) {
+      if (state.board[i] !== EMPTY) return;
+      var nb = state.topo.edges[i].concat(state.topo.corners[i]), busy = 0;
+      for (var j = 0; j < nb.length; j++) if (state.board[nb[j]] !== EMPTY) busy++;
+      var h = (i * 7919 + n * 104729 + salt * 31 + (state.seed || 0)) % 1009;
+      if (busy < bestN || (busy === bestN && h > bestH)) { best = i; bestN = busy; bestH = h; }
+    });
+    return best;
+  }
+
+  // 还原顺序：先撤掉补出来的方块，再把棋子还原，最后放回用掉的方块（补的位置可能正好是被炸空的格子）
+  function undoGadgets(state, g) {
+    var i;
+    for (i = g.fired.length - 1; i >= 0; i--) {
+      var f = g.fired[i];
+      if (f.spawn != null) { state.wordKind[f.spawn] = 0; state.board[f.spawn] = EMPTY; }
+    }
+    for (i = g.changes.length - 1; i >= 0; i--) {
+      var c = g.changes[i];
+      if (c.sink) unsinkPiece(state, c.piece, c.from);
+      else recolor(state, c.piece, c.from);
+    }
+    for (i = g.fired.length - 1; i >= 0; i--) {
+      if (g.fired[i].removed) { state.wordKind[g.fired[i].cell] = g.fired[i].kind; state.board[g.fired[i].cell] = BLOCKED; }
+    }
+  }
+
+
+  // 刚放下的格子把贴着的方块推开：只从一面被推的方块才动（被两面夹住的不动），
+  // 沿直线滑到底，碰到棋子、方块或棋盘边才停（推字模式里的 IS 钉在棋盘上，推不动）。
+  // 连在一起的方块整块一起动。返回 [{ from, to, kind, owner, unit }]（按发生顺序）
   function wordUnit(state, w) {
     var l = state.wordLink ? state.wordLink[w] : -1;
     return l >= 0 ? (w < l ? [w, l] : [l, w]) : [w];
   }
   function pushWords(state, idxs) {
-    var topo = state.topo, cols = topo.cols, rows = topo.rows, kind = state.wordKind, board = state.board;
-    var own = {}, dirOf = {}, order = [], moved = {}, out = [], i, d, unitN = 0;
+    var topo = state.topo, kind = state.wordKind, board = state.board, fixed = state.fixedKinds || [];
+    var own = {}, dirOf = {}, order = [], moved = {}, out = [], i, unitN = 0;
     for (i = 0; i < idxs.length; i++) own[idxs[i]] = true;
     for (i = 0; i < idxs.length; i++) {
-      var cx = idxs[i] % cols, cy = (idxs[i] - cx) / cols;
-      for (d = 0; d < 4; d++) {
-        var dx = READ_DIRS[d][0], dy = READ_DIRS[d][1], wx = cx + dx, wy = cy + dy;
-        if (wx < 0 || wy < 0 || wx >= cols || wy >= rows) continue;
-        var w = wy * cols + wx;
-        if (!kind[w] || own[w]) continue;
+      var ac = topo.across[idxs[i]];
+      for (var k = 0; k < ac.length; k++) {
+        var w = ac[k];
+        if (w < 0 || !kind[w] || own[w] || fixed.indexOf(kind[w]) >= 0) continue;
         var u = wordUnit(state, w)[0];
-        if (dirOf[u] === undefined) { dirOf[u] = d; order.push(u); } else if (dirOf[u] !== d) dirOf[u] = -1;
+        if (dirOf[u] === undefined) { dirOf[u] = k; order.push(u); } else if (dirOf[u] !== k) dirOf[u] = -1;
       }
     }
     order.sort(function (a, b) { return a - b; });
     order.forEach(function (u0) {
       var dd = dirOf[u0];
       if (dd < 0 || moved[u0]) return;
-      var unit = wordUnit(state, u0), dx = READ_DIRS[dd][0], dy = READ_DIRS[dd][1], step = dy * cols + dx, n = 0;
-      var inUnit = {};
-      unit.forEach(function (c) { inUnit[c] = true; });
-      // 整块往前走 n+1 格行不行
-      var can = function (k) {
-        for (var j = 0; j < unit.length; j++) {
-          var x = unit[j] % cols + dx * k, y = (unit[j] - unit[j] % cols) / cols + dy * k;
-          if (x < 0 || y < 0 || x >= cols || y >= rows) return false;
-          var c = y * cols + x;
-          if (board[c] !== EMPTY && !inUnit[c]) return false;
-        }
-        return true;
-      };
-      while (can(n + 1)) n++;
-      if (!n) return;
-      var to = unit.map(function (c) { return c + step * n; });
-      unit.forEach(function (c, j) { out.push({ from: c, to: to[j], kind: kind[c], owner: state.wordOwner[c], unit: unitN }); });
+      var unit = wordUnit(state, u0), pos = unit.slice();
+      // 整块往前一格一格走，前方都是空格（或者是自己这一块）才能走
+      for (;;) {
+        var next = pos.map(function (c) { return stepFrom(topo, c, dd); });
+        if (next.some(function (c, j) { return c < 0 || (board[c] !== EMPTY && pos.indexOf(c) < 0); })) break;
+        pos = next;
+      }
+      if (pos[0] === unit[0]) return;
+      unit.forEach(function (c, j) { out.push({ from: c, to: pos[j], kind: kind[c], owner: state.wordOwner[c], unit: unitN }); });
       unitN++;
-      moveUnit(state, unit, to);
-      moved[wordUnit(state, to[0])[0]] = true;
+      moveUnit(state, unit, pos);
+      moved[wordUnit(state, pos[0])[0]] = true;
     });
     return out;
   }
@@ -373,7 +394,7 @@
     var changes = [], sinks = [], p = state.pieces[k].owner, laws = state.laws || [];
     touchingPieces(state, k).forEach(function (q) {
       var Q = state.pieces[q];
-      if (Q.owner === p || Q.owner < 0 || lawHas(laws, Q.owner, SAFE)) return;
+      if (Q.owner === p || Q.owner < 0 || lawHas(laws, Q.owner, SAFE) || shielded(state, q)) return;
       var r = rimShare(state, q, p), easy = lawHas(laws, Q.owner, WEAK) || lawHas(laws, p, STRONG);
       if (easy ? r.mine * 2 >= r.total : r.mine * 2 > r.total) {
         if (lawHas(laws, Q.owner, SINK)) { sinks.push(q); return; }
@@ -408,16 +429,20 @@
     state.pieces.push({ owner: p, player: p, piece: -1, size: cells.length, cells: cells });
     for (i = 0; i < cells.length; i++) { state.board[cells[i]] = p; state.pieceAt[cells[i]] = k; }
     var pushes = state.wordKind ? pushWords(state, cells) : [];
-    if (pushes.length) state.laws = infectLaws(state);
+    if (pushes.length && state.blockMode === 'words') state.laws = infectLaws(state);
+    var g = state.blockMode === 'gadgets' ? fireGadgets(state, p, pushes, k) : { changes: [], fired: [] };
     var changes = spread(state, k);
-    if (inspect) inspect(state, pushes);
+    if (inspect) inspect(state, pushes, g.fired);
     for (i = changes.length - 1; i >= 0; i--) {
       if (changes[i].sink) unsinkPiece(state, changes[i].piece, changes[i].from);
       else recolor(state, changes[i].piece, changes[i].from);
     }
+    undoGadgets(state, g);
     if (pushes.length) undoPushes(state, pushes);
     state.laws = laws0;
-    var out = changes.map(function (c) { return { piece: c.piece, from: c.from, to: c.to, size: state.pieces[c.piece].size, sink: !!c.sink }; });
+    var all = g.changes.concat(changes);
+    var out = all.map(function (c) { return { piece: c.piece, from: c.from, to: c.to, size: state.pieces[c.piece].size, sink: !!c.sink, cause: c.cause }; });
+    out.fired = g.fired;
     for (i = 0; i < cells.length; i++) { state.board[cells[i]] = EMPTY; state.pieceAt[cells[i]] = -1; }
     state.pieces.pop();
     return out;
@@ -907,21 +932,23 @@
     if (MODES[mode].infect) {
       state.pieceAt = new Int16Array(topo.n).fill(-1);   // 每格属于第几块落下的棋子
       state.pieces = [];                                  // [{ owner（现在的主人）, player（原主）, piece, size, cells }]
-      state.wordKind = new Int8Array(topo.n);             // 棋盘上的字
+      state.wordKind = new Int8Array(topo.n);             // 棋盘上的方块（机关或字）
       state.wordOwner = new Int8Array(topo.n).fill(-1);   // 颜色名词是谁的颜色
-      state.wordLink = new Int16Array(topo.n).fill(-1);   // 旗「颜色 IS」两格互相指着对方
+      state.wordLink = new Int16Array(topo.n).fill(-1);   // 连在一起的方块互相指着对方（现在没用到）
+      state.blockMode = MODES[mode].blocks || null;
       if (Number.isInteger(config.seed)) state.seed = config.seed;
       state.laws = [];
       state.bonus = [];
       state.returnTo = null;
-      pushLayout(config.layout || (Number.isInteger(config.seed) ? randomLayout(config.seed) : null)).forEach(function (w) {
-        if (w.x >= topo.cols || w.y >= topo.rows) return;
-        var i = w.y * topo.cols + w.x;
-        if (w.owner >= state.players.length || (w.kind === IS && w.ownerOf >= state.players.length)) return;      // 少于四人：没人用的颜色不摆
+      var blocks = state.blockMode === 'gadgets' ? rotateLayout(Array.isArray(config.layout) ? config.layout : gadgetLayout(config.seed))
+        : state.blockMode === 'words' ? wordLayout(state, config) : [];
+      blocks.forEach(function (w) {
+        var i = w.i != null ? w.i : w.y * topo.cols + w.x;
+        if (i < 0 || i >= topo.n || !topo.valid[i] || board[i] !== EMPTY) return;
+        if (w.owner >= state.players.length) return;      // 少于满员：没人用的颜色不摆
         board[i] = BLOCKED; state.wordKind[i] = w.kind; state.wordOwner[i] = w.owner;
-        if (w.link) { var j = (w.y + w.link[1]) * topo.cols + w.x + w.link[0]; state.wordLink[i] = j; state.wordLink[j] = i; }
       });
-      state.laws = infectLaws(state);
+      if (state.blockMode === 'words') { state.fixedKinds = [IS]; state.laws = infectLaws(state); }
     }
     settle(state);
     return state;
@@ -1250,23 +1277,18 @@
       if (pushes.length) {
         state.lastMove.pushes = pushes;
         state.events.push({ type: 'push', player: p, pushes: pushes, at: state.actions.length });
-        updateLaws(state, p);
+        if (state.blockMode === 'words') updateLaws(state, p);
+      }
+      var g = state.blockMode === 'gadgets' ? fireGadgets(state, p, pushes, k) : { changes: [], fired: [] };
+      if (g.fired.length) {
+        state.lastMove.fired = g.fired;
+        state.events.push({ type: 'gadget', player: p, fired: g.fired, changes: g.changes, at: state.actions.length });
       }
       var changes = spread(state, k);
-      if (changes.length) {
-        state.lastMove.changes = changes;
-        state.events.push({ type: 'infect', player: p, changes: changes, at: state.actions.length });
-      }
+      if (changes.length) state.events.push({ type: 'infect', player: p, changes: changes, at: state.actions.length });
+      if (g.changes.length || changes.length) state.lastMove.changes = g.changes.concat(changes);
       // MORE：每回合多下一块（多下的那一块之后不再续）
       if (!state.extra && lawHas(state.laws, p, MORE)) state.bonus.push(p);
-      // 每轮（所有人各下一手）结束：两种效果字互换
-      var sw = swapDue(state);
-      if (sw) {
-        swapWords(state, sw);
-        state.lastMove.swap = sw;
-        state.events.push({ type: 'swap', player: p, a: sw.a, b: sw.b, at: state.actions.length });
-        updateLaws(state, p);
-      }
     }
     advance(state);
     return null;
@@ -1313,8 +1335,9 @@
       return {
         index: pl.index,
         player: pl,
-        score: state.pieceAt ? territory(state, pl.index) : scoreOf(pl),
+        score: state.pieceAt ? infectScore(state, pl.index) : scoreOf(pl),
         territory: state.pieceAt ? territory(state, pl.index) : null,
+        stars: state.pieceAt ? starPoints(state, pl.index) : null,
         placedSquares: total - pl.remainingSquares,
         remainingSquares: pl.remainingSquares,
         piecesLeft: pl.remaining.filter(Boolean).length,
@@ -1337,18 +1360,22 @@
     territory: territory,
     touchingPieces: touchingPieces,
     _spread: spread,
+    _fireGadgets: fireGadgets,
     rimShare: rimShare,
     infectLaws: infectLaws,
     previewSpread: previewSpread,
     _forbiddenMask: forbiddenMask,
     _anchorMask: anchorMask,
-    WORD: { NOUN: NOUN, IS: IS, MORE: MORE, STRONG: STRONG, WEAK: WEAK, SAFE: SAFE, SINK: SINK },
-    INFECT_EFFECTS: INFECT_EFFECTS,
-    PUSH_LAYOUTS: PUSH_LAYOUTS,
-    randomLayout: randomLayout,
-    nextSwap: nextSwap,
+    WORD: { NOUN: NOUN, IS: IS, MORE: MORE, STRONG: STRONG, WEAK: WEAK, SAFE: SAFE, SINK: SINK, BOMB: BOMB, PAINT: PAINT, SHIELD: SHIELD, STAR: STAR },
+    WORD_EFFECTS: WORD_EFFECTS,
+    GADGETS: GADGETS,
+    STAR_POINTS: STAR_POINTS,
+    gadgetLayout: gadgetLayout,
+    starOwner: starOwner,
+    starPoints: starPoints,
+    infectScore: infectScore,
+    shielded: shielded,
     pushWords: pushWords,
-    READ_DIRS: READ_DIRS,
     MODES: MODES,
     SETS: SETS,
     isMode: isMode,
