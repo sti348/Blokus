@@ -453,9 +453,9 @@ test('宝石阵：只数剩下的格子，没有奖励分', () => {
   assert.equal(Engine.scoreOf(classic), 20);
 });
 
-/* ================= 侵占（外圈过半就归你） ================= */
+/* ================= 机关阵（方格、三角块、宝石阵）：推方块、机关，没有吃子 ================= */
 
-// words=false：拿掉开局的字，只测吃子
+// words=false：拿掉开局的机关
 function infectGame(words) {
   const cfg = Engine.buildConfig('infect', [0, 1, 2, 3].map((i) => ({ seat: i })));
   if (!words) cfg.layout = [];
@@ -469,119 +469,52 @@ function infectPut(st, p, cells) {
   return k;
 }
 
-test('侵占：放下棋子后，它碰到的对手棋子外圈一半以上是你的颜色，就变成你的；不到一半不变', () => {
+test('机关阵：三种棋盘（方格、三角块、宝石阵），被对手围住的棋子不会变色（没有外圈吃子）', () => {
+  assert.equal(Engine.MODES.infect.name, '机关阵');
+  ['infect', 'infect3', 'infect6'].forEach((m) => {
+    assert.equal(Engine.MODES[m].blocks, 'gadgets');
+    assert.equal(Engine.MODES[m].family, 'infect');
+  });
+  assert.equal(Engine.MODES.infect3.shape, 'tri');
+  assert.equal(Engine.MODES.infect6.shape, 'hex');
   const BLUE = 0, RED = 2;
-  // 红方单格在 (5,5)，外圈 4 格。蓝方先占上、左两格（2/4，不过半），再放一块占右边 → 3/4 过半
   const st = infectGame();
   const red = infectPut(st, RED, [[5, 5]]);
-  let k = infectPut(st, BLUE, [[5, 4], [4, 4], [4, 5]]);   // 盖住上、左
-  assert.deepEqual(Engine.rimShare(st, red, BLUE), { mine: 2, total: 4 });
-  assert.equal(Engine._spread(st, k).length, 0, '一半不算过半');
-  k = infectPut(st, BLUE, [[6, 5], [7, 5]]);
-  const ch = Engine._spread(st, k);
-  assert.deepEqual(ch.map((c) => [c.piece, c.from, c.to]), [[red, RED, BLUE]]);
-  assert.equal(st.board[5 * 20 + 5], BLUE);
-  assert.equal(st.pieces[red].owner, BLUE);
+  infectPut(st, BLUE, [[5, 4], [4, 4], [4, 5]]);
+  const pv = Engine.previewSpread(st, BLUE, [6 * 20 + 5, 6 * 20 + 6, 5 * 20 + 6]);
+  assert.equal(pv.length, 0);
+  assert.equal(st.pieces[red].owner, RED);
 });
 
-test('侵占：大棋子外圈长，要包住更多格才吃得下；棋盘边不算外圈（靠边的棋子更容易被包住）', () => {
-  const BLUE = 0, RED = 2;
-  // 红方直五在 (5..9, 5)，外圈 12 格；蓝方占上面 5 格 + 左 1 格 = 6/12，不过半
-  let st = infectGame();
-  const red5 = infectPut(st, RED, [[5, 5], [6, 5], [7, 5], [8, 5], [9, 5]]);
-  infectPut(st, BLUE, [[4, 5]]);
-  const k = infectPut(st, BLUE, [[5, 4], [6, 4], [7, 4], [8, 4], [9, 4]]);
-  assert.deepEqual(Engine.rimShare(st, red5, BLUE), { mine: 6, total: 12 });
-  assert.equal(Engine._spread(st, k).length, 0);
-  // 贴着上边的红方直五：外圈只有 7 格（下面 5 + 左右 2），蓝方占下面 4 格就过半
-  st = infectGame();
-  const top = infectPut(st, RED, [[5, 0], [6, 0], [7, 0], [8, 0], [9, 0]]);
-  const k2 = infectPut(st, BLUE, [[5, 1], [6, 1], [7, 1], [8, 1]]);
-  assert.deepEqual(Engine.rimShare(st, top, BLUE), { mine: 4, total: 7 });
-  assert.equal(Engine._spread(st, k2).length, 1);
-  assert.equal(st.pieces[top].owner, BLUE);
-});
-
-test('侵占：只有刚落子的人能吃子——新棋子自己钻进对手包围里不会被吃；别人的颜色不算你的', () => {
-  const BLUE = 0, YELLOW = 1, RED = 2;
+test('机关阵：棋子全被炸光的玩家从起点（或离起点最近的空格）重新开始，不会直接出局', () => {
   const st = infectGame();
-  infectPut(st, RED, [[4, 5]]); infectPut(st, RED, [[6, 5]]); infectPut(st, RED, [[5, 4]]);
-  const k = infectPut(st, BLUE, [[5, 5]]);                 // 三面都是红方
-  assert.equal(Engine._spread(st, k).length, 0);
-  assert.equal(st.pieces[k].owner, BLUE);
-  // 黄方单格：外圈两格是红、两格是蓝，蓝方放下后蓝只有 2/4，不过半（红方的格子不算蓝方的）
-  const y = infectPut(st, YELLOW, [[10, 10]]);
-  infectPut(st, RED, [[10, 9]]); infectPut(st, RED, [[9, 10]]);
-  const k2 = infectPut(st, BLUE, [[11, 10], [11, 11], [10, 11]]);
-  assert.equal(Engine.rimShare(st, y, BLUE).mine, 2);
-  assert.equal(Engine._spread(st, k2).length, 0);
-  assert.equal(st.pieces[y].owner, YELLOW);
+  const blue = st.players[0];
+  infectPut(st, 1, [[0, 0]]);                   // 起点被别人占了
+  blue.placed = 3; blue.wiped = true;
+  const moves = Engine.legalMoves(st, 0);
+  assert.ok(moves.length > 0);
+  moves.forEach((m) => {
+    const cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y);
+    assert.ok(cells.some((c) => c === 1 || c === 20), '盖住离起点最近的空格');
+  });
 });
 
-test('侵占：真实落子会报告吃子事件、改变格子颜色；随机对局按棋盘格子排名，重放一致；电脑整局能下完', () => {
-  const cfg = Engine.buildConfig('infect', [0, 1, 2, 3].map((i) => ({ seat: i })));
-  let total = 0;
-  for (let seed0 = 1; seed0 <= 4; seed0++) {
-    const st = Engine.createGame(cfg);
-    let seed = seed0;
-    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-    while (!st.over) {
-      const moves = Engine.legalMoves(st, st.current);
-      assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, moves[Math.floor(rnd() * moves.length)])), null);
-    }
-    total += st.events.filter((e) => e.type === 'infect').length;
-    const again = Engine.replay(cfg, st.actions);
-    assert.deepEqual([...again.board], [...st.board]);
-    const rows = Engine.standings(st);
-    rows.forEach((r) => assert.equal(r.territory, [...st.board].filter((v) => v === r.index).length));
-    rows.forEach((r) => assert.equal(r.score, r.territory + r.stars));
-    for (let k = 1; k < rows.length; k++) assert.ok(rows[k - 1].score >= rows[k].score);
-    st.pieces.forEach((pc) => { if (pc.owner >= 0) pc.cells.forEach((i) => assert.equal(st.board[i], pc.owner)); });
-  }
-  assert.ok(total > 0, '随机对局里也会吃子');
-  let seed = 7;
-  const rng = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-  const st = Engine.createGame(cfg);
-  const levels = ['hard', 'normal', 'easy', 'expert'];
-  let n = 0;
-  while (!st.over && n < 200) {
-    const m = AI.chooseMove(st, levels[st.current], { rng });
-    assert.equal(Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' }), null);
-    n++;
-  }
-  assert.ok(st.over);
-});
-
-test('侵占电脑：能把对手棋子包过半时去吃', () => {
-  const BLUE = 0, RED = 2;
-  for (const level of ['normal', 'hard']) {
-    const st = infectGame();
-    infectPut(st, RED, [[5, 5], [6, 5], [7, 5]]);                  // 红方三连，外圈 8 格
-    infectPut(st, BLUE, [[4, 4], [5, 4], [6, 4], [7, 4], [4, 5]]);  // 蓝方已占 4 格（正好一半）；(8,5) 是角接点，补上就过半
-    st.players[BLUE].placed = 1;
-    st.current = BLUE;
-    const m = AI.chooseMove(st, level, { rng: () => 0.3 });
-    assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null);
-    assert.ok(st.events.some((e) => e.type === 'infect' && e.changes.some((c) => c.to === BLUE)), level + ' 应当吃掉红方三连');
-  }
-});
-
-/* ---------- 侵占的机关：棋子把方块推开，方块滑到撞上东西为止；炸弹、颜料、护盾、星星 ---------- */
+/* ---------- 机关阵：棋子把方块推开，方块滑到撞上东西为止；炸弹、颜料、护盾、星星 ---------- */
 
 const at = (x, y) => y * 20 + x;
 // 测试用：摆一个方块
 function block(st, x, y, kind) {
   st.board[at(x, y)] = Engine.BLOCKED; st.wordKind[at(x, y)] = kind; st.wordOwner[at(x, y)] = -1;
 }
-// 测试用：照真实规则落一块棋子（推方块 → 机关 → 吃子），不检查角接
+// 测试用：落一块棋子并推方块，不检查角接
 function place(st, p, cells) {
   const k = infectPut(st, p, cells);
   const pushes = Engine.pushWords(st, st.pieces[k].cells);
-  return { k, pushes, changes: Engine._spread(st, k) };
+  return { k, pushes };
 }
 const count = (st, kind) => [...st.wordKind].filter((k) => k === kind).length;
 
-test('侵占机关：开局 20 个方块（星星、护盾、颜料、炸弹）绕中心转 90° 对称；有种子时每局随机，离起始角远一点', () => {
+test('机关阵：开局 20 个方块（星星、护盾、颜料、炸弹）绕中心转 90° 对称；有种子时每局随机，离起始角远一点', () => {
   const K = Engine.WORD;
   const st = infectGame(true);
   assert.equal([...st.wordKind].filter(Boolean).length, 20);
@@ -604,7 +537,7 @@ test('侵占机关：开局 20 个方块（星星、护盾、颜料、炸弹）�
   assert.ok(seen.size > 35);
 });
 
-test('侵占机关：棋子把贴着的方块推开，方块沿直线滑到碰上东西为止；两面夹住的不动；试放会还原', () => {
+test('机关阵：棋子把贴着的方块推开，方块沿直线滑到碰上东西为止；两面夹住的不动；试放会还原', () => {
   const K = Engine.WORD, BLUE = 0;
   let st = infectGame();
   block(st, 5, 5, K.STAR);
@@ -625,15 +558,15 @@ test('侵占机关：棋子把贴着的方块推开，方块沿直线滑到碰�
   assert.deepEqual([...st.wordKind], kinds);
 });
 
-// 测试用：和真实落子一样的顺序——推方块 → 炸弹 / 颜料 → 吃子
+// 测试用：和真实落子一样的顺序——推方块 → 炸弹 / 颜料
 function placeFull(st, p, cells) {
   const k = infectPut(st, p, cells);
   const pushes = Engine.pushWords(st, st.pieces[k].cells);
   const g = Engine._fireGadgets(st, p, pushes, k);
-  return { k, pushes, fired: g.fired, gadget: g.changes, changes: Engine._spread(st, k) };
+  return { k, pushes, fired: g.fired, gadget: g.changes };
 }
 
-test('侵占炸弹：推过去停在别人的棋子旁边就爆炸，炸掉贴着的别人的棋子（有护盾的不炸），炸弹用掉后在空地补一个；没碰到人就不炸', () => {
+test('机关阵炸弹：推过去停在别人的棋子旁边就爆炸，炸掉贴着的别人的棋子（有护盾的不炸），炸弹用掉后在空地补一个；没碰到人就不炸', () => {
   const K = Engine.WORD, BLUE = 0, RED = 2, YELLOW = 1;
   let st = infectGame();
   const red = infectPut(st, RED, [[10, 4], [10, 5], [10, 6]]);
@@ -663,7 +596,7 @@ test('侵占炸弹：推过去停在别人的棋子旁边就爆炸，炸掉贴�
   assert.equal(st.wordKind[at(19, 5)], K.BOMB);
 });
 
-test('侵占颜料：推过去停在别人的棋子旁边，贴着的别人的棋子全部变成推的人的颜色；颜料用掉后补一个', () => {
+test('机关阵颜料：推过去停在别人的棋子旁边，贴着的别人的棋子全部变成推的人的颜色；颜料用掉后补一个', () => {
   const K = Engine.WORD, BLUE = 0, RED = 2;
   const st = infectGame();
   const r1 = infectPut(st, RED, [[10, 5], [11, 5]]);
@@ -677,16 +610,9 @@ test('侵占颜料：推过去停在别人的棋子旁边，贴着的别人的�
   assert.equal(count(st, K.PAINT), 1);
 });
 
-test('侵占护盾和星星：贴着护盾的棋子吃不掉；星星归四周 8 格里占得最多的颜色，值 5 分，计入名次', () => {
+test('机关阵星星：星星归四周 8 格里占得最多的颜色，值 5 分，计入名次', () => {
   const K = Engine.WORD, BLUE = 0, RED = 2;
-  let st = infectGame();
-  const red = infectPut(st, RED, [[5, 5]]);
-  block(st, 5, 6, K.SHIELD);                                   // 红方单格下面是护盾：外圈只剩 3 格
-  infectPut(st, BLUE, [[4, 5]]);
-  infectPut(st, BLUE, [[5, 4]]);
-  assert.equal(placeFull(st, BLUE, [[6, 5]]).changes.length, 0, '有护盾，吃不掉');
-  assert.equal(st.pieces[red].owner, RED);
-  st = infectGame();
+  const st = infectGame();
   block(st, 10, 10, K.STAR);
   assert.equal(Engine.starOwner(st, at(10, 10)), -1);
   infectPut(st, BLUE, [[9, 9], [10, 9]]);
@@ -703,7 +629,7 @@ test('侵占护盾和星星：贴着护盾的棋子吃不掉；星星归四周 8
   assert.equal(row.score, row.territory + 5);
 });
 
-test('侵占机关：真实对局里方块会被推动、机关会触发、方块总数不变；重放一致；电脑会推炸弹去炸大块的棋子', () => {
+test('机关阵：真实对局里方块会被推动、机关会触发、方块总数不变；重放一致；电脑会推炸弹去炸大块的棋子', () => {
   const K = Engine.WORD;
   let fired = 0, pushes = 0;
   for (let g = 1; g <= 3; g++) {
@@ -721,6 +647,8 @@ test('侵占机关：真实对局里方块会被推动、机关会触发、方�
     const again = Engine.replay(cfg, st.actions);
     assert.deepEqual([...again.board], [...st.board]);
     assert.deepEqual([...again.wordKind], [...st.wordKind]);
+    const rows = Engine.standings(st);
+    rows.forEach((r) => assert.equal(r.score, r.territory + r.stars));
   }
   assert.ok(pushes > 30 && fired > 10, '方块会被推动、机关会触发');
   // 电脑：炸弹和红方的大块在一条线上，从左边推一下就炸
@@ -733,6 +661,56 @@ test('侵占机关：真实对局里方块会被推动、机关会触发、方�
     const m = AI.chooseMove(st, level, { rng: () => 0.3 });
     assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null);
     assert.ok(st.events.some((e) => e.type === 'gadget'), level + ' 应当推炸弹');
+  }
+});
+
+test('机关阵（三角块、宝石阵）：机关按棋盘对称摆（每个座位一样多），离起点远一点；真实对局会推方块、触发机关，重放一致', () => {
+  const K = Engine.WORD;
+  for (const [mode, ns] of [['infect3', [2, 3, 4]], ['infect6', [3, 4, 6]]]) {
+    let pushes = 0, fired = 0;
+    for (const n of ns) {
+      const cfg = Engine.buildConfig(mode, Engine.MODES[mode].seats.slice(0, n).map((s, i) => ({ seat: i })), { seed: 11 + n });
+      const st = Engine.createGame(cfg);
+      const cells = [...st.wordKind.keys()].filter((i) => st.wordKind[i]);
+      const total = cells.length;
+      assert.ok(total >= 12);
+      [K.STAR, K.SHIELD, K.PAINT, K.BOMB].forEach((k) => assert.ok(count(st, k) > 0));
+      st.players.forEach((pl) => pl.startIdx.forEach((s0) => cells.forEach((c) => assert.ok(!st.topo.edges[s0].includes(c) && c !== s0))));
+      let seed = n;
+      const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+      while (!st.over) {
+        const m = AI.chooseMove(st, 'normal', { rng: rnd });
+        assert.equal(Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' }), null);
+      }
+      pushes += st.events.filter((e) => e.type === 'push').length;
+      fired += st.events.filter((e) => e.type === 'gadget').length;
+      assert.equal([...st.wordKind].filter(Boolean).length, total, '用掉的都补回来了');
+      const again = Engine.replay(cfg, st.actions);
+      assert.deepEqual([...again.board], [...st.board]);
+      assert.deepEqual([...again.wordKind], [...st.wordKind]);
+    }
+    assert.ok(pushes > 10 && fired > 3, mode + '：方块会被推动、机关会触发');
+  }
+});
+
+test('机关阵（三角块）：方块沿垂直于那条边的直线滑（一步跨边、一步跨尖），滑到碰上东西为止', () => {
+  const st = Engine.createGame(Engine.buildConfig('infect3', [0, 1, 2, 3].map((i) => ({ seat: i }))));
+  for (let i = 0; i < st.board.length; i++) if (st.wordKind[i]) st.board[i] = Engine.EMPTY;
+  st.wordKind.fill(0);
+  const T = st.topo, C = T.centroids;
+  const mid = T.cells.reduce((a, b) => (Math.hypot(C[a * 2] - T.center[0], C[a * 2 + 1] - T.center[1]) <= Math.hypot(C[b * 2] - T.center[0], C[b * 2 + 1] - T.center[1]) ? a : b));
+  for (const pusher of T.edges[mid]) {
+    st.board[mid] = Engine.BLOCKED; st.wordKind[mid] = Engine.WORD.BOMB;
+    const r = Engine.pushWords(st, [pusher]);
+    assert.equal(r.length, 1);
+    const to = r[0].to;
+    assert.notEqual(to, mid);
+    // 终点在 pusher → mid 这条直线上，而且滑到了棋盘边（前面没有空格了）
+    const dx = C[mid * 2] - C[pusher * 2], dy = C[mid * 2 + 1] - C[pusher * 2 + 1], len = Math.hypot(dx, dy);
+    const vx = C[to * 2] - C[pusher * 2], vy = C[to * 2 + 1] - C[pusher * 2 + 1];
+    assert.ok(Math.abs(vx * dy - vy * dx) / len < len * 0.2, '在直线上');
+    assert.ok((vx * dx + vy * dy) / len > len * 3, '滑出去好几格');
+    st.board[to] = Engine.EMPTY; st.wordKind[to] = 0;
   }
 });
 
@@ -752,7 +730,6 @@ test('推字：3、4、6 方的摆法都按棋盘对称照搬（每个座位的�
       assert.equal(kinds.filter((k) => k === K.IS).length, 2 * n + 1, '每片两个 IS，中心一个');
       Engine.WORD_EFFECTS.forEach((e) => assert.equal(kinds.filter((k) => k === e).length % n, 0, '每种效果字的个数是人数的倍数'));
       assert.deepEqual(st.laws, []);
-      assert.ok(!kinds.includes(K.MORE), '推字不用 MORE');
       for (let q = 0; q < n; q++) assert.ok(kinds.some((k, i) => k === K.NOUN && st.wordOwner[i] === q));
     }
   }
@@ -768,8 +745,8 @@ test('推字：3、4、6 方的摆法都按棋盘对称照搬（每个座位的�
 test('推字：棋子把字沿六边形的直线推到底；贴着同一个 IS 的颜色名字或棋子和效果字都成句', () => {
   const K = Engine.WORD, BLUE = 0, RED = 2;
   const st = hexGame(4, 9);
+  for (let i = 0; i < st.board.length; i++) if (st.wordKind[i]) st.board[i] = Engine.EMPTY;
   st.wordKind.fill(0); st.wordOwner.fill(-1);
-  for (let i = 0; i < st.board.length; i++) if (st.board[i] === Engine.BLOCKED) st.board[i] = Engine.EMPTY;
   const T = st.topo, step = (c, k) => T.across[c][k];
   const put = (c, kind, owner = -1) => { st.board[c] = Engine.BLOCKED; st.wordKind[c] = kind; st.wordOwner[c] = owner; };
   const hub = T.cells.find((c) => T.centerDist[c] < 1e-6) ?? T.cells[Math.floor(T.cells.length / 2)];
@@ -793,6 +770,77 @@ test('推字：棋子把字沿六边形的直线推到底；贴着同一个 IS �
   assert.deepEqual(st.laws.map((l) => [l.target, l.kind]).sort(), [[RED, K.SAFE], [BLUE, K.SAFE]].sort());
 });
 
+// 测试用：清空推字棋盘上的字，在 IS 旁边给 target 颜色摆一句「名字 IS 效果」
+function lawBoard(seed) {
+  const st = hexGame(4, seed);
+  for (let i = 0; i < st.board.length; i++) if (st.wordKind[i]) st.board[i] = Engine.EMPTY;
+  st.wordKind.fill(0); st.wordOwner.fill(-1);
+  return st;
+}
+function giveLaw(st, target, kind, hub) {
+  const K = Engine.WORD, T = st.topo;
+  const put = (c, k, owner = -1) => { st.board[c] = Engine.BLOCKED; st.wordKind[c] = k; st.wordOwner[c] = owner; };
+  put(hub, K.IS); put(T.across[hub][0], K.NOUN, target); put(T.across[hub][3], kind);
+  st.laws = Engine.infectLaws(st);
+  st.players.forEach((pl, q) => { pl.tele = st.laws.some((l) => l.target === q && l.kind === K.TELE); });
+}
+function hexPut(st, p, cells) {
+  const k = st.pieces.length;
+  st.pieces.push({ owner: p, player: p, piece: -1, size: cells.length, cells });
+  cells.forEach((i) => { st.board[i] = p; st.pieceAt[i] = k; });
+  return k;
+}
+
+test('推字效果：WEAK 的颜色被别人的新棋子边贴着就归他；SAFE 不受 WEAK 影响；试放会还原', () => {
+  const K = Engine.WORD, BLUE = 0, RED = 1;
+  const st = lawBoard(3), T = st.topo;
+  const hub = T.cells[10];
+  giveLaw(st, RED, K.WEAK, hub);
+  const far = T.cells.find((c) => T.edges[c].length === 6 && T.edges[c].every((e) => T.edges[e].length === 6 && st.board[e] === Engine.EMPTY) && T.edges[c].every((e) => !T.edges[e].includes(hub)) && c !== hub && !T.edges[hub].includes(c) && T.cells.indexOf(c) > 200);
+  const red = hexPut(st, RED, [far]);
+  const nb = T.edges[far][0];
+  const pv = Engine.previewSpread(st, BLUE, [nb]);
+  assert.deepEqual(pv.map((c) => [c.piece, c.to, c.cause]), [[red, BLUE, 'weak']]);
+  assert.equal(st.pieces[red].owner, RED, '试放后还原');
+  giveLaw(st, RED, K.SAFE, T.cells[40]);
+  st.laws = Engine.infectLaws(st);
+  assert.equal(Engine.previewSpread(st, BLUE, [nb]).length, 0, 'SAFE 不被抢');
+});
+
+test('推字效果：RICH 每下一块 +2 分；MORE 每回合多下一块；TELE 不用角接', () => {
+  const K = Engine.WORD;
+  // 真实对局：把句子直接塞进局面，看 applyAction 的结果
+  const run = (kind) => {
+    const st = lawBoard(5);
+    const hub = st.topo.cells.find((c) => st.topo.across[c].every((x) => x >= 0) && st.players.every((pl) => pl.startIdx.every((s0) => Math.abs(s0 - c) > 60)));
+    giveLaw(st, 0, kind, hub);
+    return st;
+  };
+  let st = run(K.RICH);
+  let m = Engine.legalMoves(st, 0)[0];
+  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null);
+  assert.equal(st.points[0], Engine.RICH_POINTS);
+  assert.ok(st.events.some((e) => e.type === 'rich' && e.player === 0));
+  assert.equal(Engine.standings(st).find((r) => r.index === 0).score, Engine.territory(st, 0) + Engine.RICH_POINTS);
+  st = run(K.MORE);
+  m = Engine.legalMoves(st, 0)[0];
+  Engine.applyAction(st, Object.assign({ type: 'place' }, m));
+  assert.equal(st.current, 0, 'MORE：再下一块');
+  m = Engine.legalMoves(st, 0)[0];
+  Engine.applyAction(st, Object.assign({ type: 'place' }, m));
+  assert.equal(st.current, 1, '多下的那一块之后不再续');
+  st = run(K.TELE);
+  m = Engine.legalMoves(st, 0)[0];
+  Engine.applyAction(st, Object.assign({ type: 'place' }, m));
+  while (st.current !== 0) Engine.applyAction(st, Object.assign({ type: 'place' }, Engine.legalMoves(st, st.current)[0]));
+  assert.ok(st.players[0].tele);
+  const far = Engine.legalMoves(st, 0).filter((mv) => {
+    const cells = Engine.placementIndices(st, mv.piece, mv.orient, mv.x, mv.y);
+    return cells.every((c) => st.topo.corners[c].every((x) => st.board[x] !== 0));
+  });
+  assert.ok(far.length > 0, 'TELE：不贴着自己的角也能下');
+});
+
 test('推字：真实对局（3、4、6 方）能下完，字会被推动、句子会变化，重放一致', () => {
   for (const n of [3, 4, 6]) {
     const cfg = Engine.buildConfig('hexwords', Engine.MODES.hexwords.seats.slice(0, n).map((s, i) => ({ seat: i })), { seed: 40 + n });
@@ -809,6 +857,6 @@ test('推字：真实对局（3、4、6 方）能下完，字会被推动、句�
     assert.deepEqual([...again.board], [...st.board]);
     assert.deepEqual([...again.wordKind], [...st.wordKind]);
     const rows = Engine.standings(st);
-    rows.forEach((r) => assert.equal(r.score, r.territory));
+    rows.forEach((r) => assert.equal(r.score, r.territory + st.points[r.index]));
   }
 });

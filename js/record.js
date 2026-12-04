@@ -92,7 +92,7 @@
       players: players,
       actions: actions
     };
-    if (isInt(raw.seed) && raw.seed > 0) rec.seed = raw.seed;   // 侵占：随机摆字的种子
+    if (isInt(raw.seed) && raw.seed > 0) rec.seed = raw.seed;   // 机关阵、推字：随机摆字的种子
     var st = Engine.replay(configOf(rec), actions);
     rec.actions = actions.slice(0, st.actions.length);
     return rec;

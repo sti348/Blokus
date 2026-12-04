@@ -1222,6 +1222,24 @@ dialog.tour.dim { background: rgba(12, 14, 20, .55); }
 .mode-card input:not(:checked) + span .mode-ico { filter: saturate(.25); opacity: .7; }
 .mode-card:hover .mode-ico { filter: none; opacity: 1; }
 .mode-card input:checked + span .mode-ico { transform: scale(1.12); }
+/* 机关阵的棋盘形状：卡片下面一排小按钮 */
+.variants { display: flex; gap: 4px; margin-top: 6px; }
+.variants[hidden] { display: none; }
+.variant { flex: 1 1 0; min-width: 0; cursor: pointer; position: relative; }
+.variant input { position: absolute; opacity: 0; pointer-events: none; }
+.variant span {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  height: 30px; padding: 0 8px; border-radius: 8px; font-size: 12.5px;
+  color: var(--ink-soft); border: 1px solid var(--line); background: var(--surface);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: color .2s, background-color .2s, border-color .2s;
+}
+.variant .mode-ico { width: 17px; height: 17px; }
+.variant input:not(:checked) + span .mode-ico { filter: saturate(.25); opacity: .7; }
+.variant:hover span { color: var(--ink); }
+.variant input:checked + span { color: var(--ink); background: var(--raised); border-color: var(--ink-soft); font-weight: 600; }
+.variant input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 1px; }
+.variant input:disabled + span { cursor: default; }
 @media (max-width: 560px) {
   .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .modes .mode-card:last-child:nth-of-type(3n+1) { grid-column: auto; }
@@ -1529,8 +1547,8 @@ dialog.tour[open] { animation: fade-in .25s ease-out; }
 }
 
 /* 成句：玩家卡片上的 STOP / FREE / NOT 小标签 */
-.pcard-tags { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
-.pcard-tags i { font-style: normal; font-weight: 700; font-size: 10.5px; letter-spacing: .03em; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--ink); }
+.pcard-tags { display: inline-flex; flex-wrap: wrap; gap: 3px 4px; margin-left: 6px; vertical-align: middle; max-width: 100%; }
+.pcard-tags i { white-space: nowrap; font-style: normal; font-weight: 700; font-size: 10.5px; letter-spacing: .03em; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--ink); }
 /* 成句：托盘里印字棋子的标签、落子前的成句提示 */
 .piece-btn { position: relative; }
 .word-hint { white-space: pre-line; margin: 8px 0 0; padding: 7px 10px; border-radius: var(--r-sm, 8px); background: color-mix(in srgb, var(--c) 14%, var(--surface)); border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); font-weight: 600; font-size: 13px; color: var(--ink); }

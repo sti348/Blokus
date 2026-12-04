@@ -447,7 +447,7 @@ export function createTableView(host, api) {
     return new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.75 });
   }
 
-  // 侵占：字砖顶面贴的字（贴图按文字缓存）
+  // 机关阵、推字：字砖顶面贴的字（贴图按文字缓存）
   const wordTex = new Map();
   function wordTexture(text) {
     if (wordTex.has(text)) return wordTex.get(text);
@@ -474,8 +474,8 @@ export function createTableView(host, api) {
     return tex;
   }
   const labelGeo = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
-  const WORD_NAMES = { 2: 'IS', 6: 'MORE', 8: 'STRONG', 9: 'WEAK', 10: 'SAFE', 11: 'SINK' };
-  // 侵占的机关方块：底色和图标
+  const WORD_NAMES = { 2: 'IS', 6: 'MORE', 9: 'WEAK', 10: 'SAFE', 12: 'TELE', 13: 'RICH' };
+  // 机关阵的机关方块：底色和图标
   const GADGET_LOOK = { 21: ['#3d414c', '💣'], 22: ['#b46ad0', '🎨'], 23: ['#5f86b3', '🛡️'], 24: ['#d9a52b', '⭐'] };
   function wordText(kind, color) {
     return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
@@ -626,13 +626,13 @@ export function createTableView(host, api) {
         V.heldOrient = -1;
       }
     }
-    // 侵占：棋子的颜色跟着现在的主人走（被吃掉的染成对方的颜色）
+    // 机关阵、推字：棋子的颜色跟着现在的主人走（被吃掉的染成对方的颜色）
     if (st.pieceAt) {
       const ownerOf = {};
       st.pieces.forEach((pc) => { ownerOf[pc.player + ':' + pc.piece] = pc.owner; });
       V.P.forEach((list) => list.forEach((pc) => {
         const key = pc.player + ':' + pc.piece, o = key in ownerOf ? ownerOf[key] : pc.player;
-        // SINK：沉没的棋子从棋盘上消失
+        // 机关阵的炸弹：炸掉的棋子从棋盘上消失
         pc.mesh.visible = o >= 0 || pc.where !== 'board';
         if (o < 0) return;
         const hex = COLORS[st.players[o].color] || '#888888';
@@ -650,7 +650,7 @@ export function createTableView(host, api) {
     V.actionsSeen = st.actions.length;
   }
 
-  // 侵占（推字）：棋盘上的字是一块块方砖，被推动时滑过去；成立的句子发金光
+  // 机关阵、推字：棋盘上的字是一块块方砖，被推动时滑过去；成立的句子发金光
   const wordMats = new Map();
   function wordMat(hex, hot) {
     const k = hex + (hot ? '+' : '');
@@ -663,21 +663,13 @@ export function createTableView(host, api) {
   }
   function syncWords(animate) {
     const st = api.state();
-    if (!st.wordLink || V.board.dims === 3) { if (wordGroup.children.length) { disposeGroup(wordGroup); V.wordSig = ''; } return; }
+    if (!st.wordKind || V.board.dims === 3) { if (wordGroup.children.length) { disposeGroup(wordGroup); V.wordSig = ''; } return; }
     const hot = {};
     (st.laws || []).forEach((l) => l.cells.forEach((c) => { hot[c] = 1; }));
     st.wordKind.forEach((k, i) => { if (k === Engine.WORD.STAR && Engine.starOwner(st, i) >= 0) hot[i] = 1; });
     const cells = [];
     st.wordKind.forEach((k, i) => { if (k) cells.push(i); });
-    // 空着的旗口（画一块旗主人颜色的半透明垫子）
-    const cols = st.topo.cols, rows = st.topo.rows, mouths = [];
-    cells.forEach((a) => {
-      const b = st.wordLink[a];
-      if (st.wordKind[a] !== Engine.WORD.NOUN || b < 0) return;
-      const mx = 2 * (b % cols) - a % cols, my = 2 * Math.floor(b / cols) - Math.floor(a / cols);
-      if (mx >= 0 && my >= 0 && mx < cols && my < rows && st.board[my * cols + mx] === Engine.EMPTY) mouths.push([my * cols + mx, st.wordOwner[a]]);
-    });
-    const sig = cells.map((i) => i + ':' + st.wordKind[i] + ':' + st.wordOwner[i] + (hot[i] ? '*' : '')).join(',') + '|' + mouths.join(';');
+    const sig = cells.map((i) => i + ':' + st.wordKind[i] + ':' + st.wordOwner[i] + (hot[i] ? '*' : '')).join(',');
     if (sig === V.wordSig) return;
     V.wordSig = sig;
     V.wordAnims = [];
@@ -685,11 +677,6 @@ export function createTableView(host, api) {
     const moved = {};
     if (animate && st.lastMove && st.lastMove.pushes && st.actions.length > V.actionsSeen) st.lastMove.pushes.forEach((q) => { moved[q.to] = q.from; });
     const B = V.board, top = V.surface - 0.01;
-    mouths.forEach(([m, o]) => {
-      const pad = new THREE.Mesh(polyGeometry(B.cellPoly(m), V.surface + 0.004, 0.8), new THREE.MeshBasicMaterial({ color: COLORS[st.players[o].color] || '#888888', transparent: true, opacity: 0.35, depthWrite: false }));
-      pad.raycast = () => {};
-      wordGroup.add(pad);
-    });
     cells.forEach((i) => {
       const k = st.wordKind[i], o = st.wordOwner[i];
       const hex = GADGET_LOOK[k] ? GADGET_LOOK[k][0] : k === Engine.WORD.NOUN && o >= 0 ? COLORS[st.players[o].color] || '#888888' : '#8b8f98';

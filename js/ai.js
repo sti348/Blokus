@@ -194,7 +194,7 @@
     var ctx = makeContext(state, p);
     var bonus = opts && opts.bonus, bw = (opts && opts.bonusW) || 0;
     var scored = moves.map(function (m) {
-      // 侵占：把吃子 / 被吃的估值也算进来（推演本身只看地盘和机动性）
+      // 机关阵、推字：把吃子 / 被吃的估值也算进来（推演本身只看地盘和机动性）
       return { move: m, quick: quickScore(state, p, m, ctx, HARD_QUICK_W) + (bonus ? bw * (bonus.get(m) || 0) : 0) };
     });
     scored.sort(function (a, b) { return b.quick - a.quick; });
@@ -208,17 +208,13 @@
     return best;
   }
 
-  /* ---------- 侵占：外圈过半被包住的对手棋子归你 ---------- */
+  /* ---------- 机关阵、推字：落子之后棋盘会变 ---------- */
 
-  /**
-   * 侵占模式下先看包围：每步算「吃到的格子 + 对手少掉的格子 − 下一轮被对手包住的风险」，
-   * 明显有利的只在这些里选，明显吃亏的不下。返回缩小后的 { moves }；不是侵占模式返回 null
-   */
-  // 句子对 p 值多少（按格子折算，乘上还剩多少局）：自己 SAFE / STRONG / MORE、对手 WEAK 是好事
+  // 句子对 p 值多少（按格子折算，乘上还剩多少局）：自己 MORE / RICH / TELE / SAFE、对手 WEAK 是好事
   var LAW_V = {};
   function lawsValue(state, p, laws) {
     var K = Engine.WORD, seen = {}, v = 0, left = state.players[p].remaining.filter(Boolean).length / state.players[p].remaining.length;
-    if (!LAW_V[K.SAFE]) { LAW_V[K.MORE] = 24; LAW_V[K.SAFE] = 9; LAW_V[K.WEAK] = 9; LAW_V[K.STRONG] = 9; LAW_V[K.SINK] = 7; }
+    if (!LAW_V[K.SAFE]) { LAW_V[K.MORE] = 24; LAW_V[K.RICH] = 18; LAW_V[K.TELE] = 10; LAW_V[K.SAFE] = 4; LAW_V[K.WEAK] = 9; }
     function one(target, kind) {
       var mine = target === p, good = (kind !== K.WEAK) === mine;
       return (good ? 1 : -1) * LAW_V[kind] * left * (mine ? 1 : 0.5);
@@ -264,7 +260,7 @@
     });
     return v;
   }
-  // 侵占的机关没有句子
+  // 机关阵的机关没有句子
   var POT_W = 0.5;
   function lawPotential(state, p, left) {
     return state.blockMode === 'words' && typeof wordShots === 'function' ? wordShots(state, p, left) : 0;
@@ -273,23 +269,22 @@
   function infectPlan(state, p, moves, level, rng) {
     if (!state.pieceAt || !moves.length || level === 'easy') return null;
     var n = state.players.length, topo = state.topo, board = state.board;
-    // 对手现在的角点：新棋子外圈的空格要是对手够得着，下一步就可能被他包住
+    // 对手现在的角点：自己 WEAK 时，新棋子旁边的空格要是对手够得着，下一步就可能被他抢走
+    var weakMe = (state.laws || []).some(function (l) { return l.target === p && l.kind === Engine.WORD.WEAK; });
+    var safeMe = (state.laws || []).some(function (l) { return l.target === p && l.kind === Engine.WORD.SAFE; });
     var opp = [];
     for (var o = 0; o < n; o++) {
-      if (o === p || state.players[o].done) continue;
+      if (o === p || state.players[o].done || !weakMe || safeMe) continue;
       var forb = Engine._forbiddenMask(board, topo, o);
       opp.push({ o: o, mark: Engine._anchorMask(board, topo, o, state.players[o], forb).mark });
     }
     var lead = [];
     for (o = 0; o < n; o++) lead[o] = Engine.infectScore(state, o);
     var myT = lead[p], scored = [], law0 = state.laws ? lawsValue(state, p, state.laws) : 0;
-    var gadgets = state.blockMode === 'gadgets', K = Engine.WORD;
-    var weakMe = (state.laws || []).some(function (l) { return l.target === p && l.kind === Engine.WORD.WEAK; });
-    var safeMe = (state.laws || []).some(function (l) { return l.target === p && l.kind === Engine.WORD.SAFE; });
     for (var i = 0; i < moves.length; i++) {
       var m = moves[i], cells = moveIndices(state, m), k;
       var gain = 0, hurt = 0, law1 = law0;
-      // 落子之后每家的得分（格子 + 星星）：吃子、颜料、炸弹、星星换手都在里面
+      // 落子之后每家的得分（格子 + 星星）：颜料、炸弹、WEAK 抢子、星星换手都在里面
       Engine.previewSpread(state, p, cells, function (s1) {
         if (state.laws && state.blockMode === 'words') law1 = lawsValue(s1, p, Engine.infectLaws(s1));
         for (var q = 0; q < n; q++) {
@@ -298,24 +293,18 @@
           else if (d < 0) hurt -= d * (lead[q] > myT ? 0.7 : 0.4);    // 打压领先的对手更值
         }
       });
-      // 风险：新棋子的外圈里，某个对手已占的格子 + 他下一步最多能补的格子（够得着的空格，最多 4 格）过半
-      var risk = 0, own = {}, rim = [], seen = {}, guarded = false;
-      for (k = 0; k < cells.length; k++) own[cells[k]] = true;
-      for (k = 0; k < cells.length; k++) {
-        var e = topo.edges[cells[k]];
-        for (var j = 0; j < e.length; j++) {
-          if (gadgets && state.wordKind[e[j]] === K.SHIELD) guarded = true;      // 贴着护盾：吃不掉
-          if (!own[e[j]] && !seen[e[j]]) { seen[e[j]] = true; rim.push(e[j]); }
+      // 风险（推字）：自己 WEAK、又没有 SAFE 时，新棋子边上对手够得着的空格，下一步就可能被他贴上抢走
+      var risk = 0;
+      if (weakMe && !safeMe) {
+        var own = {};
+        for (k = 0; k < cells.length; k++) own[cells[k]] = true;
+        for (k = 0; k < cells.length && !risk; k++) {
+          var e = topo.edges[cells[k]];
+          for (var j = 0; j < e.length && !risk; j++) {
+            if (own[e[j]] || board[e[j]] !== EMPTY) continue;
+            for (var a = 0; a < opp.length; a++) if (opp[a].mark[e[j]]) { risk = cells.length * 0.6; break; }
+          }
         }
-      }
-      for (var a = 0; a < opp.length && !risk; a++) {
-        var has = 0, reach = 0;
-        for (k = 0; k < rim.length; k++) {
-          if (board[rim[k]] === opp[a].o) has++;
-          else if (board[rim[k]] === EMPTY && opp[a].mark[rim[k]]) reach++;
-        }
-        var half = weakMe || (state.laws || []).some(function (l) { return l.target === opp[a].o && l.kind === Engine.WORD.STRONG; });
-        if (!safeMe && !guarded && ((has + Math.min(reach, 4)) * 2 > rim.length || (half && (has + Math.min(reach, 4)) * 2 >= rim.length)) && has > 0) risk = cells.length * 0.6;
       }
       scored.push({ m: m, bonus: gain + hurt - risk + (law1 - law0) });
     }
@@ -413,7 +402,7 @@
     var all = Engine.legalMoves(state, this.p);
     var plan = infectPlan(state, this.p, all, 'expert', this.rng);
     if (plan && plan.bonus) {
-      // 侵占：推演不模拟吃子——先给所有走法打分、加上吃子 / 被吃的估值，再挑前几步去推演
+      // 机关阵、推字：推演不模拟吃子——先给所有走法打分、加上吃子 / 被吃的估值，再挑前几步去推演
       var byKey = {};
       all.forEach(function (m) { byKey[m.piece + ':' + m.orient + ':' + m.x + ':' + m.y] = plan.bonus.get(m) || 0; });
       this.ranked = rankMoves(state, all.length, all);
@@ -517,7 +506,7 @@
    * 为当前玩家选择一步棋。无合法落子时返回 null。
    * opts.rng 可替换随机数源（用于测试）。
    */
-  // 侵占：吃子估值在推演里的权重（自对弈：0.5–1 时困难和普通差不多，3 时困难对三个普通胜率 44%）
+  // 机关阵、推字：吃子估值在推演里的权重（自对弈：0.5–1 时困难和普通差不多，3 时困难对三个普通胜率 44%）
   var INFECT_W = 3;
   var CANDIDATES_EXPERT_GADGETS = 60;     // 自对弈（各 144 局）：困难对三个普通 41%，这样的大师 43%；原来的推演大师只有 33%
   function chooseMove(state, level, opts) {
@@ -531,14 +520,14 @@
     if (plan) {
       if (plan.move) return plan.move;
       if (plan.bonus) opts = Object.assign({}, opts, { bonus: plan.bonus, bonusW: INFECT_W });
-      // 侵占的估值筛过走法时，大师也只在这些走法里比较
+      // 机关阵、推字的估值筛过走法时，大师也只在这些走法里比较
       if (plan.moves.length < moves.length && level === 'expert') return chooseHard(state, p, plan.moves, rng, opts);
       moves = plan.moves;
       if (moves.length === 1) return moves[0];
     }
     if (level === 'easy') return chooseEasy(state, p, moves, rng);
     if (level === 'normal') return chooseNormal(state, p, moves, rng);
-    // 侵占的机关：推演看不到炸弹、颜料和星星，大师改用困难的估值、多比较一些候选
+    // 机关阵的机关：推演看不到炸弹、颜料和星星，大师改用困难的估值、多比较一些候选
     if (level === 'expert' && state.blockMode === 'gadgets') return chooseHard(state, p, moves, rng, Object.assign({}, opts, { candidates: CANDIDATES_EXPERT_GADGETS }));
     if (level === 'expert') return chooseExpert(state, p, moves, rng, opts);
     return chooseHard(state, p, moves, rng, opts);
