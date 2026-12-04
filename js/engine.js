@@ -97,12 +97,12 @@
       blocks: 'words',
       seats: SIX
     },
-    // 据点战：26×26 切角的八边形大棋盘（2 人 24×24），据点在四条边的正中；占领别人的据点，守住自己的
+    // 空岛床战：40×40 的天空（2 人 36×36），岛漂在虚空里；守住自己的床，搭桥过去拆别人的床
     siege: {
-      name: '据点战',
+      name: '空岛床战',
       shape: 'square',
-      board: 'octagon',
-      sizeFor: { 2: 24, 4: 26 },
+      board: 'sky',
+      sizeFor: { 2: 36, 4: 40 },
       counts: [2, 4],
       bonus: false,
       siege: true,
@@ -991,7 +991,7 @@
         : m.shape === 'hex' ? hexTopology(size)
         : m.shape === 'cube' ? cubeTopology(size, h)
         : m.shape === 'prism' ? prismTopology(size, h)
-        : m.board === 'octagon' ? octagonTopology(size)
+        : m.board === 'sky' ? skyTopology(size)
         : squareTopology(size);
     }
     return topoCache[key];
@@ -1058,44 +1058,30 @@
     return cfg;
   }
 
-  /* ================= 据点战：大棋盘、据点、物资 ================= */
-  // 每人一个 2×2 的据点（城堡），耐久 CORE_HP。别人每下一块边贴边碰到你的据点的棋子，耐久 −1；
-  // 扣到 0 据点就被占领，你出局，你在棋盘上的棋子变成废墟（石块）。据点四周一圈永远是你的角点（像出生点），你自己的棋子可以贴着据点放（筑墙）。
-  // 用过的棋子过几回合回到手里（格数 + 3 回合）。据点每 3 回合送一件物资，中央的钻石区不时冒出钻石，
-  // 棋子贴上去就捡到特殊物资。物资和落子一起用（先用物资，再落子）：
-  //   MISSILE 导弹：离自己的棋子或据点 6 格以内，十字 5 格里别人的棋子和石块全炸掉
-  //   WALL 石墙：在贴着自己的棋子或据点的空格上砌一块石头
-  //   TURRET 炮塔：架在自己的一格棋子上；自己每下完一步，每座炮塔打掉 3 格内最近的一格别人的棋子（最多 2 座）
-  //   PEARL 珍珠（中央）：这一步不用角接，离自己的棋子 5 格以内都能下
-  //   NUKE 核弹（中央）：哪里都能打，3×3
-  // 据点和钻石炸不掉。所有回合（SIEGE_ROUNDS 轮）打完或只剩一个据点时结束：
-  // 据点还在的排前面（按格子 + 每占领一个据点 10 分），出局的按出局早晚排
-  var CORE = 31, STONE = 32, GEM = 33;
-  var ITEM = { MISSILE: 1, WALL: 2, TURRET: 3, PEARL: 4, NUKE: 5 };
-  var BASE_ITEMS = [ITEM.MISSILE, ITEM.MISSILE, ITEM.WALL, ITEM.WALL, ITEM.TURRET];
-  var SIEGE_ROUNDS = 28, ITEM_EVERY = 3, ITEM_MAX = 3, GEM_EVERY = 3, GEM_MAX = 2, TURRET_MAX = 2, TURRET_RANGE = 3;
-  var MISSILE_RANGE = 6, PEARL_RANGE = 5, KILL_POINTS = 10, CORE_HP = 3;
+  /* ================= 空岛床战：天空里的岛、床、资源和商店、推方块 ================= */
+  // 大棋盘大部分是虚空（天空），上面漂着岛：每人一座基地岛（床 + 铁炉），四座钻石岛，中央的绿宝石岛，几块跳板。
+  // 棋子哪里都能放（放在虚空上就是搭桥），但只有岛上的格子算分。
+  // 床（1×2）：别人的新棋子边贴着床、或者 TNT 炸到床，床就被拆掉。床在时：床四周永远是你的出发点，用过的棋子
+  // 过「格数 + 3」回合回到手里（复活）；床没了棋子就不再回来，轮到你时无处可下就出局（最终击杀）。
+  // 资源：每轮开始，铁炉给基地主人 +1，钻石炉 +1、绿宝石炉 +2 给周围棋子最多的人。用资源买东西，和落子一起用：
+  //   WALL 羊毛墙（1）：在贴着自己棋子或床的空格上放一块方块
+  //   TNT（3）：在贴着自己棋子或床的空格上放一块 TNT
+  //   TURRET 炮塔（5）：架在自己的一格棋子上，自己每下完一步打掉 3 格内最近的一格别人的棋子（最多 2 座）
+  //   PEARL 末影珍珠（4）：这一步不用角接，离自己的棋子 3 格以内都能下（但这一步不能碰别人的床）
+  // 推方块（机关阵的弹弹）：新棋子正好一格边贴着的墙和 TNT 被推开，一直滑到撞上东西；滑出棋盘就掉下去。
+  // 被推开的 TNT 停下就爆炸（3×3，连锁），炸掉别人的棋子、墙和床，自己的棋子不受伤；被推到虚空里停下的墙掉下去。
+  // 30 轮打完或只剩一个人时结束：没出局的排前面，比 岛上格子 + 床还在 20 + 每拆一张床 15；出局的按出局早晚排。
+  var CORE = 31, STONE = 32, TNT = 34, GEN = 35;
+  var ITEM = { WALL: 1, TNT: 2, TURRET: 3, PEARL: 4 };
+  var PRICE = {}; PRICE[ITEM.WALL] = 1; PRICE[ITEM.TNT] = 3; PRICE[ITEM.TURRET] = 5; PRICE[ITEM.PEARL] = 4;
+  var SIEGE_ROUNDS = 30, TURRET_MAX = 2, TURRET_RANGE = 3, PEARL_RANGE = 3, RES_START = 3, RES_MAX = 12;
+  var BED_POINTS = 20, KILL_POINTS = 15, GEN_RANGE = 2;
+  var GEN_PAY = { iron: 1, diamond: 1, emerald: 2 };
 
-  // 八边形棋盘（四个角切掉）
-  function octagonTopology(size) {
-    var cut = Math.round(size * 0.27);
-    var t = buildTopology('square', size, size, 1, 1, function (x, y) {
-      var a = Math.min(x, size - 1 - x), b = Math.min(y, size - 1 - y);
-      if (a + b < cut) return null;
-      return [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]];
-    });
-    t.size = size;
-    t.cut = cut;
-    t.outline = [[cut, 0], [size - cut, 0], [size, cut], [size, size - cut], [size - cut, size], [cut, size], [0, size - cut], [0, cut]];
-    return t;
+  function skyTopology(size) {
+    return squareTopology(size);
   }
-
-  // 第 k 个方向（0 上、1 右、2 下、3 左）的据点左上角
-  function siegeCorePos(size, side) {
-    var m = size / 2 - 1;
-    return [[m, 1], [size - 3, m], [m, size - 3], [1, m]][side];
-  }
-  // 把 (x, y) 绕棋盘中心转 r 个 90°
+  // 把 (x, y) 绕棋盘中心顺时针转 r 个 90°（上 → 右 → 下 → 左）
   function rot90(size, x, y, r) {
     for (var i = 0; i < r; i++) { var nx = size - 1 - y; y = x; x = nx; }
     return [x, y];
@@ -1104,7 +1090,31 @@
     var c = topo.cols, ax = a % c, bx = b % c;
     return Math.max(Math.abs(ax - bx), Math.abs((a - ax) / c - (b - bx) / c));
   }
-  // 简单的可重放随机数（状态存在 state.siege.rng 里）
+  // 地图：一个方向（上方）的岛，转四次
+  function skyMap(size) {
+    var c = size / 2, island = new Uint8Array(size * size), beds = [], forges = [], diamonds = [], stones = [];
+    var rect = function (x0, x1, y0, y1, r, cut) {
+      for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
+        if (cut && (x === x0 || x === x1) && (y === y0 || y === y1)) continue;   // 圆一下角
+        var q = rot90(size, x, y, r);
+        island[q[1] * size + q[0]] = 1;
+      }
+    };
+    var at = function (x, y, r) { var q = rot90(size, x, y, r); return q[1] * size + q[0]; };
+    for (var r = 0; r < 4; r++) {
+      rect(c - 5, c + 4, 1, 7, r, true);                     // 基地岛
+      beds.push([at(c - 1, 3, r), at(c, 3, r)]);
+      forges.push(at(c + 3, 2, r));
+      rect(size - 12, size - 8, 7, 11, r, true);             // 钻石岛（右上方向）
+      diamonds.push(at(size - 10, 9, r));
+      rect(c - 2, c + 1, c - 9, c - 8, r, false);            // 跳板
+      stones.push(at(c - 3, c - 3, r), at(c - 4, c + 1, r)); // 中央岛上的掩体
+    }
+    rect(c - 5, c + 4, c - 5, c + 4, 0, true);               // 中央岛
+    var emerald = [(c - 1) * size + c - 1, (c - 1) * size + c, c * size + c - 1, c * size + c];
+    return { island: island, beds: beds, forges: forges, diamonds: diamonds, emerald: emerald, stones: stones };
+  }
+
   function siegeRand(sg) {
     sg.rng = (Math.imul(sg.rng, 1103515245) + 12345) & 0x7fffffff;
     return sg.rng / 0x80000000;
@@ -1113,55 +1123,78 @@
   function siegeSetup(state, config) {
     var topo = state.topo, size = topo.cols, n = state.players.length, board = state.board;
     var sides = n === 2 ? [0, 2] : [0, 1, 2, 3];
+    var map = skyMap(size);
     state.wordKind = new Int8Array(topo.n);
     state.wordOwner = new Int8Array(topo.n).fill(-1);
     var sg = state.siege = {
       round: 1, rounds: SIEGE_ROUNDS, turrets: [], kills: [], turns: [], out: [],
       rng: (Number.isInteger(config.seed) ? config.seed : 1) * 7919 + 17,
-      zone: []
+      island: map.island, gens: []
     };
     var put = function (i, kind, owner) { board[i] = BLOCKED; state.wordKind[i] = kind; state.wordOwner[i] = owner; };
     state.players.forEach(function (pl, p) {
-      var c = siegeCorePos(size, sides[p]), core = [], ring = [];
-      for (var dy = 0; dy < 2; dy++) for (var dx = 0; dx < 2; dx++) core.push((c[1] + dy) * size + c[0] + dx);
-      core.forEach(function (i) { put(i, CORE, p); });
-      core.forEach(function (i) { topo.edges[i].forEach(function (e) { if (core.indexOf(e) < 0 && ring.indexOf(e) < 0) ring.push(e); }); });
-      pl.core = core;
+      var bed = map.beds[sides[p]], ring = [];
+      bed.forEach(function (i) { put(i, CORE, p); });
+      bed.forEach(function (i) { topo.edges[i].forEach(function (e) { if (bed.indexOf(e) < 0 && ring.indexOf(e) < 0) ring.push(e); }); });
+      pl.core = bed;
       pl.coreRing = ring;
       pl.startIdx = ring.slice();
       pl.coreAlive = true;
-      pl.coreHp = CORE_HP;
-      pl.items = [ITEM.WALL];     // 开局先给一块石墙
+      pl.side = sides[p];
+      pl.res = RES_START;
       pl.cooldown = pl.remaining.map(function () { return 0; });
       pl.noBonus = true;
       sg.kills[p] = 0; sg.turns[p] = 0; sg.out[p] = 0;
     });
-    // 石块：每个方向两组，转着摆（2 人局也按 4 个方向摆，地形一样）
-    var m = size / 2;
-    var stones = [[m - 5, 6], [m - 5, 7], [m + 4, 6], [m + 4, 7], [m - 2, 9], [m + 1, 9], [m - 8, 4], [m + 7, 4]];
-    for (var r = 0; r < 4; r++) stones.forEach(function (s) {
-      var q = rot90(size, s[0], s[1], r), i = q[1] * size + q[0];
-      if (topo.valid[i] && board[i] === EMPTY) put(i, STONE, -1);
+    // 铁炉属于那一边的基地（2 人局空着的两座基地的铁炉谁占着给谁）
+    map.forges.forEach(function (i, side) {
+      var owner = -1;
+      state.players.forEach(function (pl, p) { if (pl.side === side) owner = p; });
+      put(i, GEN, owner);
+      sg.gens.push({ kind: 'iron', cells: [i], base: owner });
     });
-    // 中央的钻石区 4×4
-    for (var y = m - 2; y < m + 2; y++) for (var x = m - 2; x < m + 2; x++) sg.zone.push(y * size + x);
+    map.diamonds.forEach(function (i) { put(i, GEN, -1); sg.gens.push({ kind: 'diamond', cells: [i], base: -1 }); });
+    map.emerald.forEach(function (i) { put(i, GEN, -1); });
+    sg.gens.push({ kind: 'emerald', cells: map.emerald, base: -1 });
+    map.stones.forEach(function (i) { if (board[i] === EMPTY) put(i, STONE, -1); });
   }
 
   function siegeFlags(state) {
-    return state.players.map(function (pl) { return pl.coreAlive && !pl.done; });
+    return state.players.map(function (pl) { return !pl.done; });
   }
 
-  // 物资能不能这样用：返回 null 或原因
+  // 炉子现在归谁：基地的铁炉归基地主人（还没出局）；其余归周围 GEN_RANGE 格内棋子最多的人（一样多就没人）
+  function genHolder(state, g) {
+    if (g.base >= 0) return state.players[g.base].done ? -1 : g.base;
+    var topo = state.topo, c = topo.cols, cnt = state.players.map(function () { return 0; }), seen = {};
+    g.cells.forEach(function (cell) {
+      var x0 = cell % c, y0 = (cell - x0) / c;
+      for (var y = Math.max(0, y0 - GEN_RANGE); y <= Math.min(topo.rows - 1, y0 + GEN_RANGE); y++)
+        for (var x = Math.max(0, x0 - GEN_RANGE); x <= Math.min(c - 1, x0 + GEN_RANGE); x++) {
+          var i = y * c + x, v = state.board[i];
+          if (seen[i]) continue;
+          seen[i] = 1;
+          if (v >= 0 && !state.players[v].done) cnt[v]++;
+        }
+    });
+    var best = -1, bv = 0, tie = false;
+    cnt.forEach(function (k, p) { if (k > bv) { bv = k; best = p; tie = false; } else if (k === bv && k > 0) tie = true; });
+    return tie ? -1 : best;
+  }
+
+  function mineAt(state, p, i) { return state.board[i] === p || (state.wordKind[i] === CORE && state.wordOwner[i] === p); }
+
+  // 买东西能不能这样用：返回 null 或原因
   function itemCheck(state, p, it) {
     var pl = state.players[p], topo = state.topo, board = state.board;
-    if (!it || !Number.isInteger(it.k) || it.k < 0 || it.k >= pl.items.length) return 'item';
-    var kind = pl.items[it.k], at = it.at;
+    if (!it || !PRICE[it.k]) return 'item';
+    if (pl.res < PRICE[it.k]) return 'money';
+    var kind = it.k, at = it.at;
     if (kind === ITEM.PEARL) return null;
     if (!Number.isInteger(at) || at < 0 || at >= topo.n || !topo.valid[at]) return 'item';
-    var mine = function (i) { return board[i] === p || (state.wordKind[i] === CORE && state.wordOwner[i] === p); };
-    if (kind === ITEM.WALL) {
+    if (kind === ITEM.WALL || kind === ITEM.TNT) {
       if (board[at] !== EMPTY) return 'item';
-      return topo.edges[at].some(mine) ? null : 'item';
+      return topo.edges[at].some(function (e) { return mineAt(state, p, e); }) ? null : 'item';
     }
     if (kind === ITEM.TURRET) {
       if (board[at] !== p) return 'item';
@@ -1169,40 +1202,27 @@
       if (own.length >= TURRET_MAX || own.some(function (t) { return t.cell === at; })) return 'item';
       return null;
     }
-    if (kind === ITEM.MISSILE) {
-      for (var i = 0; i < topo.n; i++) if (mine(i) && cheb(topo, i, at) <= MISSILE_RANGE) return null;
-      return 'item';
-    }
-    return kind === ITEM.NUKE ? null : 'item';
+    return 'item';
   }
-  // 炸弹打到的格子：十字 5 格（核弹 3×3）
-  function blastCells(state, kind, at) {
+  // TNT 炸到的格子：3×3
+  function blastCells(state, at) {
     var topo = state.topo, c = topo.cols, x0 = at % c, y0 = (at - x0) / c, out = [];
-    var offs = kind === ITEM.NUKE ? [[-1, -1], [0, -1], [1, -1], [-1, 0], [0, 0], [1, 0], [-1, 1], [0, 1], [1, 1]] : [[0, -1], [-1, 0], [0, 0], [1, 0], [0, 1]];
-    offs.forEach(function (o) {
-      var x = x0 + o[0], y = y0 + o[1];
-      if (x >= 0 && y >= 0 && x < c && y < topo.rows && topo.valid[y * c + x]) out.push(y * c + x);
-    });
+    for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+      var x = x0 + dx, y = y0 + dy;
+      if (x >= 0 && y >= 0 && x < c && y < topo.rows) out.push(y * c + x);
+    }
     return out;
   }
-  function destroyCell(state, i) {
-    var was = state.board[i];
+  function clearCell(state, i) {
     state.board[i] = EMPTY;
     state.wordKind[i] = 0; state.wordOwner[i] = -1;
     state.siege.turrets = state.siege.turrets.filter(function (t) { return t.cell !== i; });
-    return was;
   }
-  // 用物资（已检查过）。返回事件
   function useItem(state, p, it) {
-    var pl = state.players[p], kind = pl.items[it.k], ev = { type: 'item', player: p, item: kind, at: it.at, hit: [], at2: state.actions.length };
-    pl.items.splice(it.k, 1);
-    if (kind === ITEM.MISSILE || kind === ITEM.NUKE) {
-      blastCells(state, kind, it.at).forEach(function (i) {
-        var v = state.board[i], k = state.wordKind[i];
-        if ((v >= 0 && v !== p) || (v === BLOCKED && k === STONE)) ev.hit.push({ cell: i, owner: v >= 0 ? v : -1 }), destroyCell(state, i);
-      });
-    } else if (kind === ITEM.WALL) {
-      state.board[it.at] = BLOCKED; state.wordKind[it.at] = STONE; state.wordOwner[it.at] = -1;
+    var pl = state.players[p], kind = it.k, ev = { type: 'item', player: p, item: kind, cell: it.at, at: state.actions.length };
+    pl.res -= PRICE[kind];
+    if (kind === ITEM.WALL || kind === ITEM.TNT) {
+      state.board[it.at] = BLOCKED; state.wordKind[it.at] = kind === ITEM.WALL ? STONE : TNT; state.wordOwner[it.at] = p;
     } else if (kind === ITEM.TURRET) {
       state.siege.turrets.push({ cell: it.at, owner: p });
     } else if (kind === ITEM.PEARL) {
@@ -1210,77 +1230,122 @@
     }
     return ev;
   }
-  // 珍珠：离自己的棋子 PEARL_RANGE 格以内、没被禁止的格子
   function pearlMask(board, topo, p) {
-    var mark = new Uint8Array(topo.n), c = topo.cols, own = [];
-    for (var i = 0; i < topo.n; i++) if (board[i] === p) own.push(i);
-    own.forEach(function (o) {
+    var mark = new Uint8Array(topo.n), c = topo.cols;
+    for (var o = 0; o < topo.n; o++) {
+      if (board[o] !== p) continue;
       var x0 = o % c, y0 = (o - x0) / c;
       for (var y = Math.max(0, y0 - PEARL_RANGE); y <= Math.min(topo.rows - 1, y0 + PEARL_RANGE); y++)
         for (var x = Math.max(0, x0 - PEARL_RANGE); x <= Math.min(c - 1, x0 + PEARL_RANGE); x++) mark[y * c + x] = 1;
-    });
+    }
     return mark;
   }
 
-  // 轮到 p：棋子冷却、据点送物资；每轮开始时中央冒钻石
+  function pearlBlocked(state, p, i) {
+    return state.players.some(function (q, qi) { return qi !== p && q.coreAlive && q.coreRing.indexOf(i) >= 0; });
+  }
+  // 拆床
+  function breakBed(state, p, q, ev, how) {
+    var pl = state.players[q];
+    if (!pl.coreAlive) return;
+    pl.coreAlive = false;
+    pl.core.forEach(function (i) { if (state.wordKind[i] === CORE) clearCell(state, i); });
+    state.siege.kills[p]++;
+    ev.push({ type: 'bed', player: p, victim: q, how: how, at: state.actions.length });
+  }
+  // TNT 在 at 爆炸（连锁）；p 是推它的人，p 的棋子和床不受伤
+  function explode(state, p, at, ev) {
+    var queue = [at], hit = [], beds = {}, done = {};
+    state.wordKind[at] = 0; state.wordOwner[at] = -1; state.board[at] = EMPTY;
+    while (queue.length) {
+      var c0 = queue.shift();
+      if (done[c0]) continue;
+      done[c0] = 1;
+      blastCells(state, c0).forEach(function (i) {
+        var v = state.board[i], k = state.wordKind[i];
+        if (v >= 0 && v !== p) { hit.push({ cell: i, owner: v }); clearCell(state, i); }
+        else if (v === BLOCKED && k === STONE) { hit.push({ cell: i, owner: -1, kind: STONE }); clearCell(state, i); }
+        else if (v === BLOCKED && k === TNT) { hit.push({ cell: i, owner: -1, kind: TNT }); clearCell(state, i); queue.push(i); }
+        else if (v === BLOCKED && k === CORE && state.wordOwner[i] !== p) beds[state.wordOwner[i]] = 1;
+        // 炸到床边一圈也算炸床：床外面只铺一层是挡不住 TNT 的
+        state.players.forEach(function (q, qi) { if (qi !== p && q.coreAlive && q.coreRing.indexOf(i) >= 0) beds[qi] = 1; });
+      });
+    }
+    ev.push({ type: 'boom', player: p, cell: at, hit: hit, chain: Object.keys(done).length, at: state.actions.length });
+    Object.keys(beds).forEach(function (q) { breakBed(state, p, +q, ev, 'tnt'); });
+  }
+  // 推方块：被新棋子正好一格边贴着的墙和 TNT，沿着「新棋子 → 方块」的方向滑到撞上东西；滑出棋盘就掉下去
+  function siegePush(state, p, idxs, ev) {
+    var topo = state.topo, c = topo.cols, isNew = {}, pushes = [], moves = [];
+    idxs.forEach(function (i) { isNew[i] = 1; });
+    var seen = {};
+    idxs.forEach(function (i) {
+      topo.edges[i].forEach(function (b) {
+        var k = state.wordKind[b];
+        if (seen[b] || (k !== STONE && k !== TNT)) return;
+        seen[b] = 1;
+        var by = topo.edges[b].filter(function (e) { return isNew[e]; });
+        if (by.length === 1) pushes.push({ cell: b, from: by[0] });
+      });
+    });
+    pushes.forEach(function (q) {
+      var b = q.cell, k = state.wordKind[b], owner = state.wordOwner[b];
+      if (k !== STONE && k !== TNT) return;            // 已经被前面的爆炸炸掉
+      var dx = b % c - q.from % c, dy = Math.floor(b / c) - Math.floor(q.from / c);
+      var x = b % c, y = Math.floor(b / c), fell = false;
+      state.board[b] = EMPTY; state.wordKind[b] = 0; state.wordOwner[b] = -1;
+      for (;;) {
+        var nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= c || ny >= topo.rows) { fell = true; break; }
+        if (state.board[ny * c + nx] !== EMPTY) break;
+        x = nx; y = ny;
+      }
+      var to = y * c + x;
+      // 墙停在虚空上也掉下去（TNT 不管停在哪都炸）
+      if (!fell && k === STONE && !state.siege.island[to]) fell = true;
+      var mv = { from: b, to: fell ? -1 : to, end: to, kind: k, fell: fell, moved: to !== b || fell };
+      moves.push(mv);
+      if (!fell) { state.board[to] = BLOCKED; state.wordKind[to] = k; state.wordOwner[to] = owner; }
+    });
+    if (moves.length) ev.push({ type: 'push', player: p, moves: moves, at: state.actions.length });
+    moves.forEach(function (mv) {
+      if (mv.kind === TNT && !mv.fell && mv.moved && state.wordKind[mv.to] === TNT) explode(state, p, mv.to, ev);
+    });
+  }
+
+  // 轮到 p：床还在时棋子冷却回到手里
   function siegeTurnStart(state, p) {
     var sg = state.siege, pl = state.players[p], set = state.set;
     sg.turns[p]++;
     pl.pearl = false;
-    pl.cooldown.forEach(function (c, i) {
-      if (c > 0 && --pl.cooldown[i] === 0) { pl.remaining[i] = true; pl.remainingSquares += set.pieces[i].size; }
+    if (!pl.coreAlive) return;
+    pl.cooldown.forEach(function (cd, i) {
+      if (cd > 0 && --pl.cooldown[i] === 0) { pl.remaining[i] = true; pl.remainingSquares += set.pieces[i].size; }
     });
-    if (pl.coreAlive && sg.turns[p] % ITEM_EVERY === 0 && pl.items.length < ITEM_MAX) {
-      var kind = BASE_ITEMS[Math.floor(siegeRand(sg) * BASE_ITEMS.length)];
-      pl.items.push(kind);
-      state.events.push({ type: 'gain', player: p, item: kind, at: state.actions.length });
-    }
   }
+  // 每轮开始：炉子发资源
   function siegeRoundStart(state) {
-    var sg = state.siege;
-    if (sg.round % GEM_EVERY !== 1 && GEM_EVERY > 1) return;
-    var gems = sg.zone.filter(function (i) { return state.wordKind[i] === GEM; }).length;
-    var free = sg.zone.filter(function (i) { return state.board[i] === EMPTY; });
-    if (gems >= GEM_MAX || !free.length) return;
-    var i = free[Math.floor(siegeRand(sg) * free.length)];
-    state.board[i] = BLOCKED; state.wordKind[i] = GEM; state.wordOwner[i] = -1;
-    state.events.push({ type: 'gem', cell: i, at: state.actions.length });
+    var sg = state.siege, gains = [];
+    sg.gens.forEach(function (g, gi) {
+      var h = genHolder(state, g);
+      if (h < 0) return;
+      var pl = state.players[h], add = Math.min(GEN_PAY[g.kind], RES_MAX - pl.res);
+      if (add <= 0) return;
+      pl.res += add;
+      gains.push({ player: h, gen: gi, kind: g.kind, n: add });
+    });
+    if (gains.length) state.events.push({ type: 'pay', round: sg.round, gains: gains, at: state.actions.length });
   }
 
-  // 落子之后：捡钻石、占领据点、炮塔开火
+  // 落子之后：推方块、TNT 爆炸、贴床拆床、炮塔开火
   function siegeAfterPlace(state, p, idxs, ev) {
-    var sg = state.siege, topo = state.topo, pl = state.players[p], own = {};
+    var sg = state.siege, topo = state.topo, own = {};
     idxs.forEach(function (i) { own[i] = true; });
-    // 钻石
-    idxs.forEach(function (i) {
-      topo.edges[i].forEach(function (e) {
-        if (state.wordKind[e] !== GEM) return;
-        destroyCell(state, e);
-        var kind = siegeRand(sg) < 0.5 ? ITEM.NUKE : ITEM.PEARL;
-        if (pl.items.length < ITEM_MAX + 1) pl.items.push(kind);
-        ev.push({ type: 'gain', player: p, item: kind, gem: e, at: state.actions.length });
-      });
-    });
-    // 占领
+    siegePush(state, p, idxs, ev);
     state.players.forEach(function (q, qi) {
       if (qi === p || !q.coreAlive) return;
-      if (!q.coreRing.some(function (r) { return own[r]; })) return;
-      q.coreHp--;
-      if (q.coreHp > 0) { ev.push({ type: 'hit', player: p, victim: qi, hp: q.coreHp, at: state.actions.length }); return; }
-      q.coreAlive = false;
-      q.done = true;
-      sg.out[qi] = state.actions.length;
-      sg.kills[p]++;
-      var ruins = 0;
-      for (var i = 0; i < topo.n; i++) {
-        if (state.board[i] === qi || (state.wordKind[i] === CORE && state.wordOwner[i] === qi)) {
-          state.board[i] = BLOCKED; state.wordKind[i] = STONE; state.wordOwner[i] = -1; ruins++;
-        }
-      }
-      sg.turrets = sg.turrets.filter(function (t) { return t.owner !== qi; });
-      ev.push({ type: 'capture', player: p, victim: qi, ruins: ruins, at: state.actions.length });
+      if (q.coreRing.some(function (r) { return own[r]; })) breakBed(state, p, qi, ev, 'touch');
     });
-    // 炮塔
     var shots = [];
     sg.turrets.filter(function (t) { return t.owner === p; }).forEach(function (t) {
       if (state.board[t.cell] !== p) return;
@@ -1291,15 +1356,15 @@
         var d = cheb(topo, t.cell, i);
         if (d <= TURRET_RANGE && d < bd) { bd = d; best = i; }
       }
-      if (best >= 0) { shots.push({ from: t.cell, cell: best, owner: state.board[best] }); destroyCell(state, best); }
+      if (best >= 0) { shots.push({ from: t.cell, cell: best, owner: state.board[best] }); clearCell(state, best); }
     });
     if (shots.length) ev.push({ type: 'turret', player: p, shots: shots, at: state.actions.length });
   }
 
-  // 据点战的轮转：轮到谁先冷却 / 送物资；没处可下就跳过（不出局）；轮数打完或只剩一个据点就结束
+  // 轮转：没床又无处可下就出局；有床无处可下就跳过；30 轮打完或只剩一个人就结束
   function siegeSettle(state, moved) {
     var n = state.players.length, sg = state.siege;
-    for (var guard = 0; guard < n * (SIEGE_ROUNDS + 2); guard++) {
+    for (var guard = 0; guard < n * (SIEGE_ROUNDS + 3); guard++) {
       if (siegeFlags(state).filter(Boolean).length <= 1) break;
       if (moved) {
         var next = state.current;
@@ -1312,31 +1377,35 @@
       if (pl.done) continue;
       siegeTurnStart(state, state.current);
       if (hasAnyMove(state, state.current)) return;
-      state.events.push({ type: 'pass', player: state.current, at: state.actions.length });
+      if (pl.coreAlive) { state.events.push({ type: 'pass', player: state.current, at: state.actions.length }); continue; }
+      pl.done = true;
+      sg.out[state.current] = state.actions.length + 1;
+      sg.turrets = sg.turrets.filter(function (t) { return t.owner !== state.current; });
+      state.events.push({ type: 'out', player: state.current, at: state.actions.length });
     }
     state.players.forEach(function (pl) { pl.done = true; });
     state.over = true;
     state.events.push({ type: 'over', at: state.actions.length });
   }
 
-  function siegeSnapshot(state) {   // 只在用物资时用：物资不改据点耐久
+  function siegeSnapshot(state) {
     var p = state.current, pl = state.players[p];
-    return { board: state.board.slice(), kind: state.wordKind.slice(), owner: state.wordOwner.slice(), turrets: state.siege.turrets.slice(), items: pl.items.slice(), pearl: pl.pearl, p: p };
+    return { board: state.board.slice(), kind: state.wordKind.slice(), owner: state.wordOwner.slice(), turrets: state.siege.turrets.slice(), res: pl.res, pearl: pl.pearl, p: p };
   }
   function siegeRestore(state, s) {
     state.board.set(s.board); state.wordKind.set(s.kind); state.wordOwner.set(s.owner);
     state.siege.turrets = s.turrets;
     var pl = state.players[s.p];
-    pl.items = s.items; pl.pearl = s.pearl;
+    pl.res = s.res; pl.pearl = s.pearl;
   }
   // 界面、电脑用：先假装用了物资，看看局面（fn 的返回值原样返回），再还原
   function withItem(state, item, fn) {
     if (item == null || !state.siege) return fn(state, null);
-    if (itemCheck(state, state.current, item)) return fn(state, 'item');
+    var bad = itemCheck(state, state.current, item);
+    if (bad) return fn(state, bad);
     var snap = siegeSnapshot(state), ev = useItem(state, state.current, item);
     try { return fn(state, null, ev); } finally { siegeRestore(state, snap); }
   }
-
   // 联机、记录里收到的物资字段：只留整数的 k 和 at
   function cleanItem(it) {
     if (!it || typeof it !== 'object' || !Number.isInteger(it.k) || it.k < 0 || it.k > 9) return null;
@@ -1344,8 +1413,40 @@
     if (Number.isInteger(it.at) && it.at >= 0 && it.at < 1e5) o.at = it.at;
     return o;
   }
-
-  function siegeScore(state, p) { return territory(state, p) + KILL_POINTS * state.siege.kills[p]; }
+  // 完整复制一局（电脑推演、界面预览用）
+  function cloneState(s) {
+    var c = {};
+    for (var k in s) if (Object.prototype.hasOwnProperty.call(s, k)) c[k] = s[k];
+    c.board = s.board.slice();
+    if (s.wordKind) { c.wordKind = s.wordKind.slice(); c.wordOwner = s.wordOwner.slice(); }
+    c.players = s.players.map(function (pl) {
+      var q = {};
+      for (var key in pl) if (Object.prototype.hasOwnProperty.call(pl, key)) q[key] = pl[key];
+      q.remaining = pl.remaining.slice();
+      if (pl.cooldown) q.cooldown = pl.cooldown.slice();
+      return q;
+    });
+    c.actions = s.actions.slice();
+    c.events = s.events.slice();
+    if (s.siege) {
+      c.siege = {};
+      for (var sk in s.siege) c.siege[sk] = s.siege[sk];
+      c.siege.turrets = s.siege.turrets.slice();
+      c.siege.kills = s.siege.kills.slice();
+      c.siege.turns = s.siege.turns.slice();
+      c.siege.out = s.siege.out.slice();
+    }
+    return c;
+  }
+  // 岛上的格子（算分的）
+  function islandCells(state, p) {
+    var n = 0, isl = state.siege.island;
+    for (var i = 0; i < state.board.length; i++) if (state.board[i] === p && isl[i]) n++;
+    return n;
+  }
+  function siegeScore(state, p) {
+    return islandCells(state, p) + (state.players[p].coreAlive ? BED_POINTS : 0) + KILL_POINTS * state.siege.kills[p];
+  }
 
   /* ================= 对局状态 ================= */
 
@@ -1597,6 +1698,8 @@
     var cols = topo.cols, rows = topo.rows, parity = topo.parity;
     var player = state.players[p];
     var forb = forbiddenMask(board, topo, p);
+    // 空岛床战：用末影珍珠的这一步不能碰别人的床
+    if (player.pearl && state.siege) state.players.forEach(function (q, qi) { if (qi !== p && q.coreAlive) q.coreRing.forEach(function (r) { forb[r] = 1; }); });
     var anchors = anchorMask(board, topo, p, player, forb);
     var mark = anchors.mark, list = anchors.list;
     if (!list.length) return;
@@ -1693,6 +1796,7 @@
       for (i = 0; i < idx.length; i++) if (st.indexOf(idx[i]) >= 0) return null;
       return 'start';
     }
+    if (player.pearl && state.siege && idx.some(function (ci) { return pearlBlocked(state, p, ci); })) return 'pearl';
     if (player.tele || player.pearl) {
       var hop = player.tele ? teleMask(board, topo, p) : pearlMask(board, topo, p);
       for (i = 0; i < idx.length; i++) if (hop[idx[i]]) return null;
@@ -1767,7 +1871,7 @@
     if (action.type === 'resign') {
       player.done = true;
       player.resigned = true;
-      if (state.siege) { player.coreAlive = false; state.siege.out[p] = state.actions.length + 1; }
+      if (state.siege) state.siege.out[p] = state.actions.length + 1;
       state.actions.push({ type: 'resign', player: p });
       state.events.push({ type: 'resign', player: p, at: state.actions.length });
       advance(state);
@@ -1799,8 +1903,8 @@
     state.lastMove = { player: p, piece: action.piece, cells: cells };
     if (state.siege) {
       var sev = [];
-      if (itemEv) { itemEv.at = state.actions.length; delete itemEv.at2; itemEv.cell = action.item.at; sev.push(itemEv); }
-      player.cooldown[action.piece] = state.set.pieces[action.piece].size + 3;
+      if (itemEv) { itemEv.at = state.actions.length; sev.push(itemEv); }
+      player.cooldown[action.piece] = player.coreAlive ? state.set.pieces[action.piece].size + 3 : 0;
       player.pearl = false;
       siegeAfterPlace(state, p, cells.map(function (c) { return cellIndex(state.topo, c); }), sev);
       sev.forEach(function (e) { state.events.push(e); });
@@ -1897,14 +2001,15 @@
       };
     });
     if (state.siege) {
-      // 据点还在的排前面（比格子 + 占领分），出局的按出局早晚
+      // 没出局的排前面（比 岛上格子 + 床 + 拆床分），出局的按出局早晚
       var sg = state.siege;
       rows.forEach(function (r) {
         r.score = siegeScore(state, r.index);
-        r.territory = territory(state, r.index);
+        r.territory = islandCells(state, r.index);
         r.kills = sg.kills[r.index];
-        r.alive = !!r.player.coreAlive;
+        r.bed = !!r.player.coreAlive;
         r.out = sg.out[r.index];
+        r.alive = !r.out;
       });
       rows.sort(function (a, b) { return (b.alive - a.alive) || (a.alive ? b.score - a.score : b.out - a.out) || a.index - b.index; });
       rows.forEach(function (r, i) {
@@ -1928,13 +2033,18 @@
     territory: territory,
     touchingPieces: touchingPieces,
     _fireGadgets: fireGadgets,
+    _siegePush: siegePush,
     infectLaws: infectLaws,
     previewSpread: previewSpread,
     _forbiddenMask: forbiddenMask,
     _anchorMask: anchorMask,
-    WORD: { NOUN: NOUN, IS: IS, MORE: MORE, WEAK: WEAK, SAFE: SAFE, TELE: TELE, RICH: RICH, BOMB: BOMB, PAINT: PAINT, SHIELD: SHIELD, STAR: STAR, CORE: CORE, STONE: STONE, GEM: GEM },
+    WORD: { NOUN: NOUN, IS: IS, MORE: MORE, WEAK: WEAK, SAFE: SAFE, TELE: TELE, RICH: RICH, BOMB: BOMB, PAINT: PAINT, SHIELD: SHIELD, STAR: STAR, CORE: CORE, STONE: STONE, TNT: TNT, GEN: GEN, BED: CORE },
     ITEM: ITEM,
-    SIEGE: { CORE_HP: CORE_HP, ROUNDS: SIEGE_ROUNDS, ITEM_EVERY: ITEM_EVERY, ITEM_MAX: ITEM_MAX, TURRET_MAX: TURRET_MAX, TURRET_RANGE: TURRET_RANGE, MISSILE_RANGE: MISSILE_RANGE, PEARL_RANGE: PEARL_RANGE, KILL_POINTS: KILL_POINTS },
+    SIEGE: { ROUNDS: SIEGE_ROUNDS, TURRET_MAX: TURRET_MAX, TURRET_RANGE: TURRET_RANGE, PEARL_RANGE: PEARL_RANGE, KILL_POINTS: KILL_POINTS, BED_POINTS: BED_POINTS, RES_MAX: RES_MAX, GEN_RANGE: GEN_RANGE, GEN_PAY: GEN_PAY },
+    PRICE: PRICE,
+    genHolder: genHolder,
+    islandCells: islandCells,
+    cloneState: cloneState,
     itemCheck: itemCheck,
     blastCells: blastCells,
     siegeScore: siegeScore,

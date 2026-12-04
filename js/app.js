@@ -674,17 +674,25 @@
     }
   };
 
+  // 空岛床战：上一步被推动、停在岛上的墙
+  function siegeSlides(lm) {
+    if (!lm.siege) return null;
+    var out = [];
+    lm.siege.forEach(function (e) { if (e.type === 'push') e.moves.forEach(function (mv) { if (!mv.fell && mv.moved && mv.to >= 0 && mv.kind === Engine.WORD.STONE) out.push({ from: mv.from, to: mv.to }); }); });
+    return out.length ? out : null;
+  }
   // 机关阵、推字：棋盘上的字。旗「颜色 IS」整面描边；成立的句子描金边；刚被推动的字从原来的位置滑过来；
   // 拿着棋子试放时，虚线标出每个字会滑到哪里
   BoardView.prototype.drawPushWords = function (L, state, ov, anim, now, colorOf) {
     var g = this.ctx, self = this, K = Engine.WORD;
     var hot = {}, slide = null, e = 1;
     (state.laws || []).forEach(function (l) { l.cells.forEach(function (c) { hot[c] = 1; }); });
-    if (anim && state.lastMove && state.lastMove.pushes && SLIDE_MS) {
+    var lastPushes = state.lastMove && (state.lastMove.pushes || siegeSlides(state.lastMove));
+    if (anim && lastPushes && SLIDE_MS) {
       var st0 = clamp((now - anim.t0 - PLACE_MS * LAND_T) / SLIDE_MS, 0, 1);
       if (st0 < 1) {
         slide = {};
-        state.lastMove.pushes.forEach(function (q) { slide[q.to] = q.from; });
+        lastPushes.forEach(function (q) { slide[q.to] = q.from; });
         e = 1 - Math.pow(1 - st0, 3);
       }
     }
@@ -699,7 +707,7 @@
       self.drawWord(L, i, blockText(k, o >= 0 ? state.players[o].color : ''), false, alpha);
     };
     var cells = [];
-    L.topo.cells.forEach(function (i) { if (state.wordKind[i] && state.wordKind[i] !== K.CORE) cells.push(i); });
+    L.topo.cells.forEach(function (i) { if (state.wordKind[i] && state.wordKind[i] !== K.CORE && state.wordKind[i] !== K.GEN) cells.push(i); });
     cells.forEach(function (i) {
       var d = off(i);
       g.save();
@@ -744,33 +752,56 @@
     });
   };
 
-  /* ---------- 据点战 ---------- */
+  /* ---------- 空岛床战 ---------- */
 
-  // 地面：中央钻石区淡淡的金色，每家据点四周的进攻圈（别人的棋子碰到就扣耐久）
+  // 地面：浮岛铺一层草地色，虚空淡淡的天蓝；床边一圈（别人的棋子贴上去就拆床）；资源炉的争夺范围
   BoardView.prototype.drawSiegeGround = function (L, state, colorOf) {
     var g = this.ctx, self = this, sg = state.siege;
     g.save();
-    g.fillStyle = '#e8b83a';
-    g.globalAlpha = 0.13;
-    sg.zone.forEach(function (i) { pathPoly(g, cellPolyPx(L, i)); g.fill(); });
+    L.topo.cells.forEach(function (i) {
+      g.fillStyle = sg.island[i] ? '#8fc46a' : '#7fb6e8';
+      g.globalAlpha = sg.island[i] ? 0.38 : 0.2;
+      pathPoly(g, cellPolyPx(L, i));
+      g.fill();
+    });
     g.restore();
-    g.save();
-    g.globalAlpha = 0.7;
-    this.outline(L, sg.zone, '#d9a52b', Math.max(1.5, L.inr * 0.12), [L.k * 0.22, L.k * 0.14]);
-    g.restore();
+    // 炉子周围的争夺范围：谁的棋子多就描谁的颜色
+    sg.gens.forEach(function (gen) {
+      if (gen.base >= 0) return;
+      var h = Engine.genHolder(state, gen), area = genArea(state, gen);
+      g.save();
+      g.globalAlpha = h >= 0 ? 0.85 : 0.45;
+      self.outline(L, area, h >= 0 ? colorOf(h) : palette.ink, Math.max(1.2, L.inr * (h >= 0 ? 0.16 : 0.1)), [L.k * 0.2, L.k * 0.16]);
+      g.restore();
+    });
     state.players.forEach(function (pl, p) {
       if (!pl.coreAlive) return;
       g.save();
       g.fillStyle = colorOf(p);
-      g.globalAlpha = 0.12;
+      g.globalAlpha = 0.16;
       pl.coreRing.forEach(function (i) { if (state.board[i] === EMPTY) { pathPoly(g, cellPolyPx(L, i)); g.fill(); } });
-      g.globalAlpha = 0.8;
-      self.outline(L, pl.coreRing.concat(pl.core), colorOf(p), Math.max(1.5, L.inr * 0.14), [L.k * 0.18, L.k * 0.12]);
+      g.globalAlpha = 0.85;
+      self.outline(L, pl.coreRing.concat(pl.core), colorOf(p), Math.max(1.5, L.inr * 0.16), [L.k * 0.18, L.k * 0.12]);
       g.restore();
     });
   };
 
-  // 据点（2×2 一整块城堡 + 耐久点）、炮塔、上一步的爆炸、瞄准预览
+  function genArea(state, gen) {
+    var c = state.topo.cols, R = Engine.SIEGE.GEN_RANGE, seen = {}, out = [];
+    gen.cells.forEach(function (cell) {
+      var x0 = cell % c, y0 = (cell - x0) / c;
+      for (var y = y0 - R; y <= y0 + R; y++) for (var x = x0 - R; x <= x0 + R; x++) {
+        var i = y * c + x;
+        if (x < 0 || y < 0 || x >= c || y >= state.topo.rows || seen[i]) continue;
+        seen[i] = 1;
+        out.push(i);
+      }
+    });
+    return out;
+  }
+  var GEN_LOOK = { iron: ['#5d6370', '🔥'], diamond: ['#2aa7c2', '💎'], emerald: ['#2fae63', '💚'] };
+
+  // 床、资源炉、炮塔、上一步的推动 / 爆炸 / 拆床，瞄准和试放的预览
   BoardView.prototype.drawSiege = function (L, state, ov, anim, now, colorOf) {
     var g = this.ctx, self = this, sg = state.siege, K = Engine.WORD;
     var center = function (cells) {
@@ -787,41 +818,60 @@
       g.fillText(text, x, y);
       g.restore();
     };
+    var fire = function (x, y, rad, a) {
+      if (a <= 0) return;
+      var grd = g.createRadialGradient(x, y, 0, x, y, rad);
+      grd.addColorStop(0, 'rgba(255,240,180,' + (0.95 * a).toFixed(3) + ')');
+      grd.addColorStop(0.5, 'rgba(255,140,40,' + (0.7 * a).toFixed(3) + ')');
+      grd.addColorStop(1, 'rgba(255,60,20,0)');
+      g.fillStyle = grd;
+      g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+    };
+    // 床：主人颜色的床框 + 浅色床单，图标顺着床的方向放（竖着的床转 90°）
+    var drawBed = function (cells, col, alpha) {
+      var a = alpha == null ? 1 : alpha;
+      cells.forEach(function (i) { self.drawCell(L, i, col, a); });
+      var c = center(cells), p0 = cellCenterPx(L, cells[0]), p1 = cellCenterPx(L, cells[cells.length - 1]);
+      var vertical = Math.abs(p1[1] - p0[1]) > Math.abs(p1[0] - p0[0]);
+      var len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) + L.k * 0.62, wid = L.k * 0.62;
+      g.save();
+      g.globalAlpha = a;
+      g.translate(c[0], c[1]);
+      if (vertical) g.rotate(Math.PI / 2);
+      g.fillStyle = '#fff6e6';
+      g.beginPath();
+      if (g.roundRect) g.roundRect(-len / 2, -wid / 2, len, wid, wid * 0.3); else g.rect(-len / 2, -wid / 2, len, wid);
+      g.fill();
+      g.lineWidth = Math.max(1.5, L.inr * 0.14);
+      g.strokeStyle = col;
+      g.stroke();
+      g.font = (L.k * 0.95).toFixed(1) + 'px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('🛏️', 0, L.k * 0.02);
+      g.restore();
+      g.save();
+      g.globalAlpha = a;
+      self.outline(L, cells, 'rgba(255,255,255,0.95)', Math.max(1.5, L.inr * 0.18));
+      g.restore();
+    };
     // 上一步的效果进度（落子落地后开始）
     var fx = -1;
     if (anim && FX_MS && state.lastMove && state.lastMove.siege) fx = clamp((now - anim.t0 - PLACE_MS * LAND_T) / FX_MS, 0, 1);
     var events = fx >= 0 && fx < 1 ? state.lastMove.siege : [];
-    var hitBy = {};
-    events.forEach(function (e) { if (e.type === 'hit' || e.type === 'capture') hitBy[e.victim] = e; });
-    // 据点
+    // 资源炉
+    sg.gens.forEach(function (gen) {
+      var look = GEN_LOOK[gen.kind];
+      gen.cells.forEach(function (i) { self.drawCell(L, i, look[0]); });
+      var h = Engine.genHolder(state, gen);
+      if (h >= 0) self.outline(L, gen.cells, colorOf(h), Math.max(2, L.inr * 0.26));
+      var c = center(gen.cells);
+      emoji(c[0], c[1], L.k * (gen.cells.length > 1 ? 1.2 : 0.62), look[1]);
+    });
+    // 床
     state.players.forEach(function (pl, p) {
       if (!pl.coreAlive) return;
-      var col = colorOf(p);
-      var shake = hitBy[p] ? Math.sin(fx * Math.PI * 8) * L.inr * 0.25 * (1 - fx) : 0;
-      g.save();
-      g.translate(shake, 0);
-      pl.core.forEach(function (i) { self.drawCell(L, i, col); });
-      self.outline(L, pl.core, 'rgba(255,255,255,0.85)', Math.max(1.5, L.inr * 0.14));
-      var c = center(pl.core);
-      emoji(c[0], c[1] - L.k * 0.12, L.k * 1.05, '🏰');
-      // 耐久点
-      var n = Engine.SIEGE.CORE_HP, r = Math.max(2.2, L.k * 0.14), gap = r * 2.7;
-      for (var h = 0; h < n; h++) {
-        var hx = c[0] + (h - (n - 1) / 2) * gap, hy = c[1] + L.k * 0.66;
-        g.beginPath();
-        g.arc(hx, hy, r, 0, Math.PI * 2);
-        g.fillStyle = h < pl.coreHp ? '#ff4d5e' : 'rgba(20,24,32,0.55)';
-        g.fill();
-        g.lineWidth = Math.max(1, r * 0.45);
-        g.strokeStyle = '#fff';
-        g.stroke();
-      }
-      if (hitBy[p]) {
-        g.globalAlpha = 0.55 * (1 - fx);
-        g.fillStyle = '#ff3b3b';
-        pl.core.forEach(function (i) { pathPoly(g, cellPolyPx(L, i)); g.fill(); });
-      }
-      g.restore();
+      drawBed(pl.core, colorOf(p));
       if (ov.ringHit && ov.ringHit.indexOf(p) >= 0) {
         g.save();
         g.globalAlpha = REDUCED_MOTION ? 0.9 : 0.55 + 0.45 * Math.sin(now / 160);
@@ -840,22 +890,40 @@
       g.restore();
       emoji(c[0], c[1], L.k * 0.62, '🗼');
     });
-    // 上一步：导弹爆炸、炮塔射击——炸掉的格子先照原样画着，再缩小、变淡，盖一团火光
+    // 上一步：被推下虚空的方块、飞出去爆炸的 TNT、炸掉的格子、拆掉的床、炮塔射击
+    var slideE = 1 - Math.pow(1 - clamp(fx / 0.4, 0, 1), 3), boomT = clamp((fx - 0.3) / 0.7, 0, 1);
     events.forEach(function (e) {
-      var lost = e.type === 'item' ? e.hit : e.type === 'turret' ? e.shots : [];
-      lost.forEach(function (h) {
-        if (h.owner >= 0) self.drawCell(L, h.cell, colorOf(h.owner), 1 - fx, 1 - 0.6 * fx);
-        else self.drawCell(L, h.cell, GADGET_LOOK[K.STONE][0], 1 - fx, 1 - 0.6 * fx);
+      if (e.type === 'push') e.moves.forEach(function (mv) {
+        if (!mv.fell && !(mv.kind === K.TNT && mv.moved)) return;
+        var a = cellCenterPx(L, mv.from), b = cellCenterPx(L, mv.end), d = [(b[0] - a[0]) * (1 - slideE), (b[1] - a[1]) * (1 - slideE)];
+        if (mv.kind === K.TNT && !mv.fell && fx >= 0.4) return;           // 飞到了，炸了
+        var shrink = mv.fell ? 1 - 0.8 * clamp((fx - 0.4) / 0.6, 0, 1) : 1;
+        g.save();
+        g.translate(-d[0], -d[1]);
+        self.drawCell(L, mv.end, GADGET_LOOK[mv.kind][0], shrink, shrink);
+        if (shrink > 0.4) { var cc = cellCenterPx(L, mv.end); emoji(cc[0], cc[1], L.k * 0.55 * shrink, GADGET_LOOK[mv.kind][1]); }
+        g.restore();
       });
-      if (e.type === 'item' && (e.item === Engine.ITEM.MISSILE || e.item === Engine.ITEM.NUKE)) {
-        var cells = Engine.blastCells(state, e.item, e.cell), bc = center(cells);
-        var rad = L.k * (e.item === Engine.ITEM.NUKE ? 2.2 : 1.8) * (0.3 + 0.9 * Math.sqrt(fx));
-        var grd = g.createRadialGradient(bc[0], bc[1], 0, bc[0], bc[1], rad);
-        grd.addColorStop(0, 'rgba(255,240,180,' + (0.95 * (1 - fx)).toFixed(3) + ')');
-        grd.addColorStop(0.5, 'rgba(255,140,40,' + (0.7 * (1 - fx)).toFixed(3) + ')');
-        grd.addColorStop(1, 'rgba(255,60,20,0)');
-        g.fillStyle = grd;
-        g.beginPath(); g.arc(bc[0], bc[1], rad, 0, Math.PI * 2); g.fill();
+      if (e.type === 'boom' || e.type === 'turret') {
+        var lost = e.type === 'boom' ? e.hit : e.shots, t0 = e.type === 'boom' ? boomT : fx;
+        lost.forEach(function (h) {
+          var col = h.owner >= 0 ? colorOf(h.owner) : GADGET_LOOK[h.kind || K.STONE][0];
+          self.drawCell(L, h.cell, col, 1 - t0, 1 - 0.6 * t0);
+        });
+      }
+      if (e.type === 'boom' && fx >= 0.3) {
+        var bc = cellCenterPx(L, e.cell);
+        fire(bc[0], bc[1], L.k * 1.9 * (0.3 + 0.9 * Math.sqrt(boomT)), 1 - boomT);
+        e.hit.forEach(function (h) { if (h.kind === K.TNT) { var hc = cellCenterPx(L, h.cell); fire(hc[0], hc[1], L.k * 1.6 * (0.3 + 0.9 * Math.sqrt(boomT)), 1 - boomT); } });
+      }
+      if (e.type === 'bed') {
+        var core = state.players[e.victim].core, t1 = e.how === 'tnt' ? boomT : fx;
+        g.save();
+        g.translate(Math.sin(t1 * Math.PI * 8) * L.inr * 0.25 * (1 - t1), 0);
+        drawBed(core, colorOf(e.victim), 1 - t1);
+        g.restore();
+        var c2 = center(core);
+        emoji(c2[0], c2[1], L.k * (0.8 + 0.8 * t1), '💥', 1 - t1);
       }
       if (e.type === 'turret') e.shots.forEach(function (sh) {
         var a = cellCenterPx(L, sh.from), b = cellCenterPx(L, sh.cell);
@@ -867,15 +935,14 @@
         g.restore();
         if (fx > 0.25) emoji(b[0], b[1], L.k * 0.8 * (1 - fx * 0.5), '💥', 1 - fx);
       });
-      if (e.type === 'item' && e.item === Engine.ITEM.WALL) {
+      if (e.type === 'item' && (e.item === Engine.ITEM.WALL || e.item === Engine.ITEM.TNT) && fx < 0.4) {
         var wc = cellCenterPx(L, e.cell);
-        emoji(wc[0], wc[1] - L.k * 0.6 * (1 - fx), L.k * 0.6, '🧱', 1 - fx);
+        emoji(wc[0], wc[1] - L.k * 0.6 * (1 - fx / 0.4), L.k * 0.55, e.item === Engine.ITEM.WALL ? '🧱' : '🧨', 1 - fx / 0.4);
       }
     });
     // 瞄准：能选的目标格淡淡铺一层，选中的格子画出效果
     var aim = ov.aim;
-    if (!aim) return;
-    if (aim.range) {
+    if (aim && aim.range) {
       g.save();
       g.fillStyle = aim.color;
       g.globalAlpha = REDUCED_MOTION ? 0.24 : 0.17 + 0.08 * Math.sin(now / 260);
@@ -884,30 +951,56 @@
       this.outline(L, aim.range, aim.color, Math.max(1.5, L.inr * 0.16));
       g.restore();
     }
-    if (aim.at == null) return;
     var IT = Engine.ITEM;
-    if (aim.kind === IT.MISSILE || aim.kind === IT.NUKE) {
-      var bl = Engine.blastCells(state, aim.kind, aim.at);
-      g.save();
-      g.fillStyle = aim.valid ? '#ff5a2a' : palette.danger;
-      g.globalAlpha = 0.32;
-      bl.forEach(function (i) { pathPoly(g, cellPolyPx(L, i)); g.fill(); });
-      g.restore();
-      this.outline(L, bl, aim.valid ? '#ff5a2a' : palette.danger, Math.max(2, L.inr * 0.2), [L.k * 0.18, L.k * 0.12]);
-      var ac = center(bl);
-      emoji(ac[0], ac[1], L.k * 0.75, ITEM_ICON[aim.kind], 0.9);
-    } else if (aim.kind === IT.WALL) {
-      this.drawCell(L, aim.at, GADGET_LOOK[K.STONE][0], aim.valid ? 0.75 : 0.35);
-      this.outline(L, [aim.at], aim.valid ? palette.ink : palette.danger, Math.max(1.5, L.inr * 0.18), aim.valid ? null : [L.k * 0.2, L.k * 0.14]);
-    } else if (aim.kind === IT.TURRET) {
-      var tc = cellCenterPx(L, aim.at);
-      emoji(tc[0], tc[1], L.k * 0.62, '🗼', aim.valid ? 0.8 : 0.35);
-      if (aim.valid) {
-        var R = Engine.SIEGE.TURRET_RANGE, cols = state.topo.cols, x0 = aim.at % cols, y0 = (aim.at - x0) / cols, area = [];
-        state.topo.cells.forEach(function (i) { var x = i % cols, y = (i - x) / cols; if (Math.max(Math.abs(x - x0), Math.abs(y - y0)) <= R) area.push(i); });
-        this.outline(L, area, aim.color, Math.max(1.5, L.inr * 0.14), [L.k * 0.18, L.k * 0.12]);
+    if (aim && aim.at != null && !ov.sim) {
+      if (aim.kind === IT.WALL || aim.kind === IT.TNT) {
+        var lk = GADGET_LOOK[aim.kind === IT.WALL ? K.STONE : K.TNT];
+        this.drawCell(L, aim.at, lk[0], aim.valid ? 0.75 : 0.35);
+        var ac = cellCenterPx(L, aim.at);
+        emoji(ac[0], ac[1], L.k * 0.55, lk[1], aim.valid ? 0.9 : 0.4);
+        this.outline(L, [aim.at], aim.valid ? palette.ink : palette.danger, Math.max(1.5, L.inr * 0.18), aim.valid ? null : [L.k * 0.2, L.k * 0.14]);
+      } else if (aim.kind === IT.TURRET) {
+        var tc = cellCenterPx(L, aim.at);
+        emoji(tc[0], tc[1], L.k * 0.62, '🗼', aim.valid ? 0.8 : 0.35);
+        if (aim.valid) {
+          var R = Engine.SIEGE.TURRET_RANGE, cols = state.topo.cols, x0 = aim.at % cols, y0 = (aim.at - x0) / cols, area = [];
+          state.topo.cells.forEach(function (i) { var x = i % cols, y = (i - x) / cols; if (Math.max(Math.abs(x - x0), Math.abs(y - y0)) <= R) area.push(i); });
+          this.outline(L, area, aim.color, Math.max(1.5, L.inr * 0.14), [L.k * 0.18, L.k * 0.12]);
+        }
       }
     }
+    // 试放：方块会滑到哪里、掉下虚空、TNT 炸到的 3×3、拆掉的床
+    var sim = ov.sim;
+    if (!sim) return;
+    g.save();
+    g.strokeStyle = palette.ink;
+    g.lineWidth = Math.max(1.5, L.inr * 0.12);
+    g.setLineDash([L.k * 0.16, L.k * 0.12]);
+    g.globalAlpha = 0.8;
+    sim.pushes.forEach(function (q) {
+      var a = cellCenterPx(L, q.from), b = cellCenterPx(L, q.end);
+      g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    });
+    g.restore();
+    sim.pushes.forEach(function (q) {
+      var c = cellCenterPx(L, q.end);
+      if (q.fell) emoji(c[0], c[1], L.k * 0.6, '⬇️', 0.85);
+      else if (q.kind === K.STONE) self.drawCell(L, q.end, GADGET_LOOK[K.STONE][0], 0.5);
+    });
+    sim.blasts.forEach(function (cells) {
+      g.save();
+      g.fillStyle = '#ff5a2a';
+      g.globalAlpha = 0.3;
+      cells.forEach(function (i) { pathPoly(g, cellPolyPx(L, i)); g.fill(); });
+      g.restore();
+      self.outline(L, cells, '#ff5a2a', Math.max(2, L.inr * 0.2), [L.k * 0.18, L.k * 0.12]);
+    });
+    sim.beds.forEach(function (q) {
+      g.save();
+      g.globalAlpha = REDUCED_MOTION ? 0.9 : 0.55 + 0.45 * Math.sin(now / 160);
+      self.outline(L, state.players[q].core, '#ff3b3b', Math.max(2.5, L.inr * 0.3));
+      g.restore();
+    });
   };
 
   // 在格子上写字：白色粗体，按格子宽度缩小字号；hot 时加一圈金色
@@ -1110,22 +1203,21 @@
   GADGET_LOOK[Engine.WORD.PAINT] = ['#b46ad0', '🎨'];
   GADGET_LOOK[Engine.WORD.SHIELD] = ['#5f86b3', '🛡️'];
   GADGET_LOOK[Engine.WORD.STAR] = ['#d9a52b', '⭐'];
-  // 据点战：石块（废墟、石墙）、钻石
-  GADGET_LOOK[Engine.WORD.STONE] = ['#8a8279', ''];
-  GADGET_LOOK[Engine.WORD.GEM] = ['#22a6c0', '💎'];
-  // 据点战的物资
+  // 空岛床战：墙、TNT
+  GADGET_LOOK[Engine.WORD.STONE] = ['#8a8279', '🧱'];
+  GADGET_LOOK[Engine.WORD.TNT] = ['#c8372d', '🧨'];
+  // 空岛床战的商店
   var ITEM_ICON = {};
-  ITEM_ICON[Engine.ITEM.MISSILE] = '🚀';
   ITEM_ICON[Engine.ITEM.WALL] = '🧱';
+  ITEM_ICON[Engine.ITEM.TNT] = '🧨';
   ITEM_ICON[Engine.ITEM.TURRET] = '🗼';
   ITEM_ICON[Engine.ITEM.PEARL] = '🔮';
-  ITEM_ICON[Engine.ITEM.NUKE] = '☢️';
   var ITEM_KEY = {};
-  ITEM_KEY[Engine.ITEM.MISSILE] = 'missile';
   ITEM_KEY[Engine.ITEM.WALL] = 'wall';
+  ITEM_KEY[Engine.ITEM.TNT] = 'tnt';
   ITEM_KEY[Engine.ITEM.TURRET] = 'turret';
   ITEM_KEY[Engine.ITEM.PEARL] = 'pearl';
-  ITEM_KEY[Engine.ITEM.NUKE] = 'nuke';
+  var SHOP = [Engine.ITEM.WALL, Engine.ITEM.TNT, Engine.ITEM.TURRET, Engine.ITEM.PEARL];
   function blockColor(kind, ownerColor) {
     if (GADGET_LOOK[kind]) return GADGET_LOOK[kind][0];
     return kind === Engine.WORD.NOUN && ownerColor ? ownerColor : NEUTRAL_WORD_COLOR;
@@ -2093,31 +2185,24 @@
     return notes;
   }
 
-  // 据点战：物资、占领、炮塔的提示
+  // 空岛床战：买东西、推下虚空、爆炸、拆床、出局的提示
   function siegeNote(st, ev, notes) {
     var who = function (q) { return nameOf(st.players[q]); };
-    var live = true;
-    if (ev.type === 'gain') {
-      if (ev.gem != null) notes.push(t('siege.gem', { name: who(ev.player), item: ITEM_ICON[ev.item] + itemName(ev.item) }));
-      else if (canAct() && ev.player === st.current) notes.push(t('siege.gain', { item: ITEM_ICON[ev.item] + itemName(ev.item) }));
-    } else if (ev.type === 'item') {
-      var n = ev.hit.length;
-      if (ev.item === Engine.ITEM.MISSILE || ev.item === Engine.ITEM.NUKE) {
-        notes.push(t('siege.blast', { name: who(ev.player), item: ITEM_ICON[ev.item] + itemName(ev.item), n: n }));
-        if (live) sound('boom');
-      } else if (ev.item === Engine.ITEM.WALL) notes.push(t('siege.wall', { name: who(ev.player) }));
-      else if (ev.item === Engine.ITEM.TURRET) notes.push(t('siege.turretUp', { name: who(ev.player) }));
-      else if (ev.item === Engine.ITEM.PEARL) notes.push(t('siege.pearl', { name: who(ev.player) }));
+    if (ev.type === 'item') {
+      notes.push(t('siege.buy.' + ITEM_KEY[ev.item], { name: who(ev.player) }));
+    } else if (ev.type === 'push') {
+      var fell = ev.moves.filter(function (m) { return m.fell; }).length;
+      if (fell) notes.push(t('siege.fell', { name: who(ev.player), n: fell }));
+    } else if (ev.type === 'boom') {
+      notes.push(t('siege.boom', { name: who(ev.player), n: ev.hit.length }));
+      sound('boom');
     } else if (ev.type === 'turret') {
       notes.push(t('siege.shot', { name: who(ev.player), n: ev.shots.length }));
-    } else if (ev.type === 'hit') {
-      notes.push(t('siege.hit', { name: who(ev.player), victim: who(ev.victim), hp: ev.hp }));
-      if (live) sound('hit');
-    } else if (ev.type === 'capture') {
-      notes.push(t('siege.capture', { name: who(ev.player), victim: who(ev.victim) }));
-      if (live) sound('boom');
-    } else if (ev.type === 'gem') {
-      notes.push(t('siege.gemUp'));
+    } else if (ev.type === 'bed') {
+      notes.push(t(ev.how === 'tnt' ? 'siege.bedTnt' : 'siege.bed', { name: who(ev.player), victim: who(ev.victim) }));
+      sound('hit');
+    } else if (ev.type === 'out') {
+      notes.push(t('siege.out', { name: who(ev.player) }));
     } else if (ev.type === 'pass') {
       notes.push(t('siege.pass', { name: who(ev.player) }));
     }
@@ -2488,7 +2573,7 @@
     }
     var cells = Engine.placementCells(st, m.piece, m.orient, m.x, m.y).filter(function (c) { return Engine.inBounds(topo, c); });
     ov.ghost = { cells: cellsToIdx(st, cells), color: color, valid: valid };
-    if (valid && st.siege) ov.ringHit = ringHits(st, ov.ghost.cells);
+    if (valid && st.siege) { ov.sim = siegeSim(st, m); ov.ringHit = ringHits(st, ov.ghost.cells); }
     if (valid && st.pieceAt) {
       var pv = pushPreview(st, m);
       ov.pushes = pv.pushes;
@@ -2643,27 +2728,26 @@
     game.anchorDots = game.anchors.list;
     // 推字 TELE、据点战的珍珠：远处也能下，不再标角点
     if (pl.tele && pl.placed > 0 && !pl.wiped) game.anchorDots = [];
-    if (st.siege && game.item && pl.items[game.item.k] === Engine.ITEM.PEARL) game.anchorDots = [];
+    if (st.siege && game.item && game.item.k === Engine.ITEM.PEARL) game.anchorDots = [];
   }
 
   function itemName(kind) { return t('item.' + ITEM_KEY[kind]); }
 
-  // 点物资：要瞄准的先进入瞄准状态；珍珠直接备好；再点一次取消
-  function pickItem(k) {
-    if (!canAct() || !game.state.siege) return;
-    var kind = cur().items[k];
-    if (kind == null) return;
-    if ((game.item && game.item.k === k) || game.aiming === k) { clearItem(true); return; }
+  // 点商店里的东西：要选位置的先进入瞄准状态；珍珠直接备好；再点一次取消
+  function pickItem(kind) {
+    if (!canAct() || !game.state.siege || !ITEM_KEY[kind]) return;
+    if ((game.item && game.item.k === kind) || game.aiming === kind) { clearItem(true); return; }
+    if (cur().res < Engine.PRICE[kind]) { toast(t('item.poor', { n: Engine.PRICE[kind] }), 'warn'); sound('bad'); return; }
     game.item = null;
     game.aiming = null;
     game.aimRange = null;
     if (kind === Engine.ITEM.PEARL) {
-      game.item = { k: k };
+      game.item = { k: kind };
       itemChanged();
       toast(t('item.ready.pearl'));
     } else {
-      game.aiming = k;
-      game.aimRange = aimTargets(k);
+      game.aiming = kind;
+      game.aimRange = aimTargets(kind);
       computeAnchors();
       toast(t('item.aim.' + ITEM_KEY[kind]));
       // 手机上棋盘可能滚出了屏幕：瞄准要点棋盘，滚回来
@@ -2705,7 +2789,7 @@
     var st = game.state, k = game.aiming;
     var i = cellIdxOf(st, cell);
     if (i < 0 || Engine.itemCheck(st, st.current, { k: k, at: i })) {
-      toast(t('item.badTarget.' + ITEM_KEY[cur().items[k]]), 'warn');
+      toast(t('item.badTarget.' + ITEM_KEY[k]), 'warn');
       sound('bad');
       return;
     }
@@ -2713,7 +2797,7 @@
     game.aiming = null;
     game.aimRange = null;
     itemChanged();
-    toast(t('item.ready', { item: itemName(cur().items[k]) }));
+    toast(t('item.ready', { item: itemName(k) }));
     sound('select');
     renderDock();
     drawBoard();
@@ -2731,11 +2815,11 @@
     if (game.aiming != null) {
       var at = cellIdxOf(st, game.hover);
       return {
-        kind: pl.items[game.aiming], color: color, range: game.aimRange,
+        kind: game.aiming, color: color, range: game.aimRange,
         at: at >= 0 ? at : null, valid: at >= 0 && !Engine.itemCheck(st, st.current, { k: game.aiming, at: at })
       };
     }
-    if (game.item && game.item.at != null) return { kind: pl.items[game.item.k], color: color, at: game.item.at, valid: true };
+    if (game.item && game.item.at != null) return { kind: game.item.k, color: color, at: game.item.at, valid: true };
     return null;
   }
 
@@ -2749,22 +2833,21 @@
     return out;
   }
 
-  // 物资栏
+  // 商店：💰 和床的状态，四样东西标着价钱，钱不够就点不了
   function renderItems(owner, active) {
     var box = $('items');
     var st = game.state;
     box.hidden = !st.siege;
     if (box.hidden) return;
-    var items = owner.items || [];
-    var html = items.map(function (kind, k) {
-      var on = (game.item && game.item.k === k) || game.aiming === k;
-      return '<button type="button" class="item-btn' + (on ? ' on' : '') + '" data-k="' + k + '"' + (active ? '' : ' disabled') +
-        ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[kind])) + '" aria-pressed="' + on + '">' +
-        '<i aria-hidden="true">' + ITEM_ICON[kind] + '</i><span>' + escapeHtml(itemName(kind)) + '</span></button>';
-    }).join('');
-    if (!items.length) html = '<span class="items-empty">' + escapeHtml(t('item.none', { n: Engine.SIEGE.ITEM_EVERY })) + '</span>';
-    var hp = owner.coreAlive ? '❤'.repeat(owner.coreHp) + '<s>' + '❤'.repeat(Engine.SIEGE.CORE_HP - owner.coreHp) + '</s>' : '💀';
-    html = '<span class="items-hp" title="' + escapeHtml(t('item.hp')) + '">🏰 ' + hp + '</span>' + html;
+    var res = owner.res || 0;
+    var html = '<span class="items-hp" title="' + escapeHtml(t('item.res')) + '">' + (owner.coreAlive ? '🛏️' : '💔') + ' 💰' + res + '</span>' +
+      SHOP.map(function (kind) {
+        var on = (game.item && game.item.k === kind) || game.aiming === kind;
+        var price = Engine.PRICE[kind], poor = res < price;
+        return '<button type="button" class="item-btn' + (on ? ' on' : '') + (poor ? ' poor' : '') + '" data-k="' + kind + '"' + (active && (!poor || on) ? '' : ' disabled') +
+          ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[kind])) + '" aria-pressed="' + on + '">' +
+          '<i aria-hidden="true">' + ITEM_ICON[kind] + '</i><span>' + escapeHtml(itemName(kind)) + '</span><b>💰' + price + '</b></button>';
+      }).join('');
     if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
   }
 
@@ -2787,7 +2870,7 @@
       game.aiming = null;
       game.aimRange = null;
       computeAnchors();
-      if (move.item) toast(t('item.ready', { item: itemName(cur().items[move.item.k]) }));
+      if (move.item) toast(t('item.ready', { item: itemName(move.item.k) }));
     }
     game.ghostByTap = false;
     game.hintLockCell = game.hover ? copyCell(game.hover) : null;
@@ -2924,19 +3007,40 @@
     return val;
   }
   // 机关阵、推字：拿着棋子悬停时，说出放在这里会吃掉谁的哪几块、句子怎么变
-  // 据点战：试放的这一步会打到谁的据点、捡到钻石
+  // 空岛床战：在副本上真的走一遍这一步，看方块怎么滑、TNT 炸到哪、拆谁的床
+  var siegeSimPrev = null;
+  function siegeSim(st, m) {
+    var key = st.actions.length + '|' + m.piece + '|' + m.orient + '|' + m.x + '|' + m.y + '|' + JSON.stringify(game.item || null);
+    if (siegeSimPrev && siegeSimPrev.st === st && siegeSimPrev.key === key) return siegeSimPrev.val;
+    var s2 = Engine.cloneState(st), act = { type: 'place', piece: m.piece, orient: m.orient, x: m.x, y: m.y };
+    if (game.item) act.item = game.item;
+    var val = { pushes: [], blasts: [], beds: [], hit: 0, shots: 0 };
+    if (!Engine.applyAction(s2, act)) {
+      (s2.lastMove.siege || []).forEach(function (e) {
+        if (e.type === 'push') e.moves.forEach(function (mv) { if (mv.moved) val.pushes.push(mv); });
+        if (e.type === 'boom') {
+          val.blasts.push(Engine.blastCells(st, e.cell));
+          e.hit.forEach(function (h) { if (h.kind === Engine.WORD.TNT) val.blasts.push(Engine.blastCells(st, h.cell)); });
+          val.hit += e.hit.filter(function (h) { return h.owner >= 0; }).length;
+        }
+        if (e.type === 'bed') val.beds.push(e.victim);
+        if (e.type === 'turret') val.shots += e.shots.length;
+      });
+    }
+    siegeSimPrev = { key: key, st: st, val: val };
+    return val;
+  }
   function siegePreview() {
     var st = game.state;
     if (!canAct() || game.sel.piece < 0) return '';
     var m = ghostMove();
     if (!m || placeCheck(st, m) !== null) return '';
-    var cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y), parts = [];
-    ringHits(st, cells).forEach(function (q) {
-      var hp = st.players[q].coreHp - 1;
-      parts.push(t(hp > 0 ? 'siege.pvHit' : 'siege.pvCapture', { victim: nameOf(st.players[q]), hp: hp }));
-    });
-    var gem = cells.some(function (i) { return st.topo.edges[i].some(function (e) { return st.wordKind[e] === Engine.WORD.GEM; }); });
-    if (gem) parts.push(t('siege.pvGem'));
+    var sim = siegeSim(st, m), parts = [];
+    sim.beds.forEach(function (q) { parts.push(t('siege.pvBed', { victim: nameOf(st.players[q]) })); });
+    if (sim.blasts.length) parts.push(t('siege.pvBoom', { n: sim.hit }));
+    var fell = sim.pushes.filter(function (q) { return q.fell; }).length;
+    if (fell) parts.push(t('siege.pvFell', { n: fell }));
+    if (sim.shots) parts.push(t('siege.pvShot', { n: sim.shots }));
     return parts.length ? t('infect.preview', { s: parts.join(t('list.sep')) }) : '';
   }
 
@@ -3108,7 +3212,7 @@
       var current = replaying ? p === lastMover : !st.over && p === st.current;
       var stateText = '';
       if (pl.resigned) stateText = th('card.stopped');
-      else if (st.siege && !pl.coreAlive) stateText = th('card.out');
+      else if (st.siege && st.siege.out[p]) stateText = th('card.out');
       else if (pl.done) stateText = st.over ? '' : th('card.blocked');
       else if (current && !replaying) stateText = pl.type === 'human' ? th(isMine(pl) ? 'card.placing' : 'card.waiting') : (game.paused ? th('card.paused') : '<span class="thinking">' + th('card.thinking') + '</span>');
       var dot = '';
@@ -3135,13 +3239,10 @@
         (st.laws || []).forEach(function (l) { var w = wordText(l.kind); if (l.target === p && tagsI.indexOf(w) < 0) tagsI.push(w); });
         stateText += '<span class="pcard-tags">' + tagsI.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
       }
-      // 据点战：耐久、地盘、占领、手里的物资
+      // 空岛床战：床、钱、岛上的格子、拆床数
       if (st.siege) {
-        var tagsS = [];
-        if (pl.coreAlive) tagsS.push('🏰' + '❤'.repeat(pl.coreHp));
-        tagsS.push(th('card.territory', { n: Engine.territory(st, p) }));
+        var tagsS = [pl.coreAlive ? '🛏️' : '💔', '💰' + pl.res, th('card.island', { n: Engine.islandCells(st, p) })];
         if (st.siege.kills[p]) tagsS.push('⚔️' + st.siege.kills[p]);
-        if (pl.items.length) tagsS.push(pl.items.map(function (k) { return ITEM_ICON[k]; }).join(''));
         stateText += '<span class="pcard-tags">' + tagsS.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
       }
       return '<div class="pcard' + (current ? ' current' : '') + (pl.done ? ' done' : '') + (viewing === pl ? ' viewing' : '') +
@@ -3340,12 +3441,12 @@
     $('end-title').textContent = title;
     $('end-note').textContent = t(st.siege ? 'end.noteSiege' : st.pieceAt ? 'end.noteInfect' : st.players[0].noBonus ? 'end.noteNoBonus' : 'end.noteBonus');
     $('end-rows').innerHTML = rows.map(function (r, k) {
-      var tag = st.siege ? (r.alive ? '' : 'end.tagOut') : r.monoLast ? 'end.tagMono' : r.allPlaced ? 'end.tagAll' : r.player.resigned ? 'end.tagStopped' : '';
+      var tag = st.siege ? (r.alive ? (r.bed ? 'end.tagBed' : '') : 'end.tagOut') : r.monoLast ? 'end.tagMono' : r.allPlaced ? 'end.tagAll' : r.player.resigned ? 'end.tagStopped' : '';
       return '<tr style="--i:' + k + '">' +
         '<td><span class="rank' + (r.rank === 1 ? ' first' : '') + '">' + r.rank + '</span></td>' +
         '<td><span class="who" style="--c:' + colorVar(r.player) + '"><i></i><span>' + escapeHtml(nameOf(r.player)) +
         (tag ? '<span class="bonus">' + th(tag) + '</span>' : '') + '</span></span></td>' +
-        '<td class="num left">' + (r.territory != null ? th('end.territory', { n: r.territory }) + (r.stars ? ' ⭐' + r.stars : '') + (r.kills ? ' ⚔️' + r.kills : '') +
+        '<td class="num left">' + (r.territory != null ? th(st.siege ? 'end.island' : 'end.territory', { n: r.territory }) + (r.stars ? ' ⭐' + r.stars : '') + (r.kills ? ' ⚔️' + r.kills : '') +
           '<small>' + (st.siege ? th('end.score', { n: r.score }) : th('end.pieces', { n: r.piecesLeft })) + '</small>' :
           th('end.pieces', { n: r.piecesLeft }) + '<small>' + th('end.cells', { n: r.remainingSquares }) + '</small>') + '</td>' +
         '</tr>';
@@ -4799,7 +4900,7 @@
         return;
       }
       if (game.sel.piece < 0) {
-        toast(t(game.state.siege && cur().items.length ? 'item.pickTray' : 'toast.pickTray'));
+        toast(t(game.state.siege ? 'item.pickTray' : 'toast.pickTray'));
         return;
       }
       if (!cell) return;
