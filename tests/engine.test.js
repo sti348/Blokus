@@ -735,3 +735,80 @@ test('侵占机关：真实对局里方块会被推动、机关会触发、方�
     assert.ok(st.events.some((e) => e.type === 'gadget'), level + ' 应当推炸弹');
   }
 });
+
+/* ---------- 推字（宝石阵）：钉住的 IS，贴着同一个 IS 的颜色和效果字连成句子 ---------- */
+
+function hexGame(n, seed) {
+  return Engine.createGame(Engine.buildConfig('hexwords', Engine.MODES.hexwords.seats.slice(0, n).map((s, i) => ({ seat: i })), { seed }));
+}
+
+test('推字：3、4、6 方的摆法都按棋盘对称照搬（每个座位的字一样多），开局没有句子，IS 推不动', () => {
+  const K = Engine.WORD;
+  for (const n of [3, 4, 6]) {
+    for (const seed of [1, 2, 3]) {
+      const st = hexGame(n, seed);
+      const kinds = [...st.wordKind];
+      assert.equal(kinds.filter((k) => k === K.NOUN).length, n);
+      assert.equal(kinds.filter((k) => k === K.IS).length, 2 * n + 1, '每片两个 IS，中心一个');
+      Engine.WORD_EFFECTS.forEach((e) => assert.equal(kinds.filter((k) => k === e).length % n, 0, '每种效果字的个数是人数的倍数'));
+      assert.deepEqual(st.laws, []);
+      assert.ok(!kinds.includes(K.MORE), '推字不用 MORE');
+      for (let q = 0; q < n; q++) assert.ok(kinds.some((k, i) => k === K.NOUN && st.wordOwner[i] === q));
+    }
+  }
+  // IS 钉住：贴着 IS 放棋子，IS 不动
+  const st = hexGame(4, 5);
+  const hub = [...st.wordKind.keys()].find((i) => st.wordKind[i] === K.IS);
+  const nb = st.topo.edges[hub].find((c) => st.board[c] === Engine.EMPTY);
+  const pushes = Engine.pushWords(st, [nb]);
+  assert.ok(!pushes.some((q) => q.from === hub));
+  assert.equal(st.wordKind[hub], K.IS);
+});
+
+test('推字：棋子把字沿六边形的直线推到底；贴着同一个 IS 的颜色名字或棋子和效果字都成句', () => {
+  const K = Engine.WORD, BLUE = 0, RED = 2;
+  const st = hexGame(4, 9);
+  st.wordKind.fill(0); st.wordOwner.fill(-1);
+  for (let i = 0; i < st.board.length; i++) if (st.board[i] === Engine.BLOCKED) st.board[i] = Engine.EMPTY;
+  const T = st.topo, step = (c, k) => T.across[c][k];
+  const put = (c, kind, owner = -1) => { st.board[c] = Engine.BLOCKED; st.wordKind[c] = kind; st.wordOwner[c] = owner; };
+  const hub = T.cells.find((c) => T.centerDist[c] < 1e-6) ?? T.cells[Math.floor(T.cells.length / 2)];
+  put(hub, K.IS);
+  // 名字贴在 IS 的一个面上，效果字在另一条线上隔两格：从外面推一下就滑过来贴住 IS
+  const nameCell = step(hub, 0);
+  put(nameCell, K.NOUN, RED);
+  const far = step(step(step(hub, 2), 2), 2);
+  put(far, K.SAFE);
+  assert.deepEqual(Engine.infectLaws(st), []);
+  const pusher = step(far, 2);
+  const pushes = Engine.pushWords(st, [pusher]);
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].to, step(hub, 2), '滑到贴着 IS 才停');
+  st.laws = Engine.infectLaws(st);
+  assert.deepEqual(st.laws.map((l) => [l.target, l.kind]), [[RED, K.SAFE]]);
+  // 蓝方的棋子贴上同一个 IS：也拿到 SAFE
+  const blueCell = step(hub, 4);
+  st.board[blueCell] = BLUE;
+  st.laws = Engine.infectLaws(st);
+  assert.deepEqual(st.laws.map((l) => [l.target, l.kind]).sort(), [[RED, K.SAFE], [BLUE, K.SAFE]].sort());
+});
+
+test('推字：真实对局（3、4、6 方）能下完，字会被推动、句子会变化，重放一致', () => {
+  for (const n of [3, 4, 6]) {
+    const cfg = Engine.buildConfig('hexwords', Engine.MODES.hexwords.seats.slice(0, n).map((s, i) => ({ seat: i })), { seed: 40 + n });
+    const st = Engine.createGame(cfg);
+    let seed = n;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    while (!st.over) {
+      const m = AI.chooseMove(st, 'normal', { rng: rnd });
+      assert.equal(Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' }), null);
+    }
+    assert.ok(st.events.some((e) => e.type === 'push'), n + ' 方：字会被推动');
+    assert.ok(st.events.some((e) => e.type === 'law'), n + ' 方：句子会变化');
+    const again = Engine.replay(cfg, st.actions);
+    assert.deepEqual([...again.board], [...st.board]);
+    assert.deepEqual([...again.wordKind], [...st.wordKind]);
+    const rows = Engine.standings(st);
+    rows.forEach((r) => assert.equal(r.score, r.territory));
+  }
+});

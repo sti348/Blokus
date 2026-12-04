@@ -20,7 +20,7 @@
   var t = I18n.t;
   var EMPTY = Engine.EMPTY;
 
-  var MODE_LIST = ['classic', 'duo', 'trigon', 'gemblo', 'cube', 'prism', 'infect'];
+  var MODE_LIST = ['classic', 'duo', 'trigon', 'gemblo', 'cube', 'prism', 'infect', 'hexwords'];
   var LEVELS = ['easy', 'normal', 'hard', 'expert', 'llm'];
   var SPEED_MS = { fast: 200, normal: 550, slow: 1100 };
   var View3D = BlokusView3D;
@@ -830,9 +830,9 @@
     mode: 'classic',
     tab: 'local',
     nick: '',
-    seats: { classic: defaultSeats(4), duo: defaultSeats(2), trigon: defaultSeats(4), gemblo: defaultSeats(6), cube: defaultSeats(4), prism: defaultSeats(4), infect: defaultSeats(4) },
+    seats: { classic: defaultSeats(4), duo: defaultSeats(2), trigon: defaultSeats(4), gemblo: defaultSeats(6), cube: defaultSeats(4), prism: defaultSeats(4), infect: defaultSeats(4), hexwords: defaultSeats(6) },
     // 每种棋盘的参战人数：用前 n 个座位
-    counts: { classic: 4, duo: 2, trigon: 4, gemblo: 6, cube: 4, prism: 4, infect: 4 },
+    counts: { classic: 4, duo: 2, trigon: 4, gemblo: 6, cube: 4, prism: 4, infect: 4, hexwords: 4 },
     hints: true,
     sound: true,
     speed: 'normal',
@@ -882,9 +882,9 @@
   var prefs = loadPrefs();
   function savePrefs() { save(STORE_PREFS, prefs); }
 
-  // 只有宝石阵可以选 3、4、6 方；其他棋盘人数固定（座位全用）
+  // 宝石阵棋盘（宝石阵、推字）可以选 3、4、6 方；其他棋盘人数固定（座位全用）
   function countOptions(mode) {
-    return mode === 'gemblo' ? [3, 4, 6] : [Engine.MODES[mode].seats.length];
+    return Engine.MODES[mode].counts || [Engine.MODES[mode].seats.length];
   }
 
   function seatCount(mode) {
@@ -901,6 +901,8 @@
     gemblo: '<path d="M8.5 3.5h4l2 3.4-2 3.5h-4l-2-3.5z" fill="var(--p-violet)"/><path d="M14.5 7h4l2 3.4-2 3.5h-4l-2-3.5z" fill="var(--p-yellow)"/><path d="M8.5 10.5h4l2 3.4-2 3.5h-4l-2-3.5z" class="ico-base"/><path d="M2.5 7h4l2 3.4-2 3.5h-4L.5 10.4z" fill="var(--p-orange)"/><path d="M14.5 14h4l2 3.4-2 3.5h-4l-2-3.5z" fill="var(--p-blue)"/>',
     cube: '<path d="M12 3.5l8 4.2-8 4.3-8-4.3z" fill="var(--p-blue)"/><path d="M4 7.7l8 4.3v8.5l-8-4.3z" fill="var(--p-blue)" opacity=".72"/><path d="M20 7.7L12 12v8.5l8-4.3z" fill="var(--p-blue)" opacity=".5"/>',
     prism: '<path d="M6 7l12-2 3 5.5-12 2z" fill="var(--p-red)"/><path d="M6 7l3 5.5v8L6 15z" fill="var(--p-red)" opacity=".72"/><path d="M9 12.5l12-2v8l-12 2z" fill="var(--p-red)" opacity=".5"/>',
+    // 推字：六边形的 IS 旁边贴着颜色和效果字
+    hexwords: '<path d="M8.5 7h7l3.5 5-3.5 5h-7L5 12z" fill="#8b8f98"/><text x="12" y="14.2" font-size="5.4" font-weight="800" text-anchor="middle" fill="#fff" font-family="Rubik,system-ui,sans-serif">IS</text><path d="M1 3.5h4l2 3-2 3H1z" fill="var(--p-blue)"/><path d="M19 14.5h4v6h-4l-2-3z" fill="var(--p-red)"/>',
     // 侵占：被绿色包住的红块
     infect: '<rect x="8.5" y="1.5" width="7" height="7" rx="1.4" fill="var(--p-green)"/><rect x="1.5" y="8.5" width="7" height="7" rx="1.4" fill="var(--p-green)"/>' +
       '<rect x="15.5" y="8.5" width="7" height="7" rx="1.4" fill="var(--p-green)"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.4" fill="var(--p-red)"/>' +
@@ -3603,7 +3605,7 @@
   /* ================= 新手引导 ================= */
 
   // 每种棋盘第一次进入对局时弹出；看完或跳过后记在本机，顶栏的 ? 可以再看
-  var TOUR_FAMILY = { classic: 'square', duo: 'square', trigon: 'trigon', gemblo: 'gemblo', cube: 'cube', prism: 'prism', infect: 'square' };
+  var TOUR_FAMILY = { classic: 'square', duo: 'square', trigon: 'trigon', gemblo: 'gemblo', cube: 'cube', prism: 'prism', infect: 'square', hexwords: 'gemblo' };
   var tour = { steps: null, i: 0, mode: null };
 
   function toursSeen() {
@@ -3616,8 +3618,8 @@
     var flat = fam !== 'cube' && fam !== 'prism';
     var touch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
     return [
-      { target: 'board-wrap', title: 'tour.goalTitle', body: mode === 'infect' ? 'tour.goal.infect' : 'tour.goal.' + fam },
-      { target: 'board-wrap', title: 'tour.startTitle', body: 'tour.start.' + (mode === 'infect' ? 'classic' : mode) },
+      { target: 'board-wrap', title: 'tour.goalTitle', body: mode === 'infect' || mode === 'hexwords' ? 'tour.goal.' + mode : 'tour.goal.' + fam },
+      { target: 'board-wrap', title: 'tour.startTitle', body: 'tour.start.' + (mode === 'infect' ? 'classic' : mode === 'hexwords' ? 'gemblo' : mode) },
       { title: 'tour.ruleTitle', body: 'tour.rule.' + fam, diagram: fam },
       { target: 'dock', title: 'tour.controlsTitle', body: flat ? 'tour.controls.flat' : 'tour.controls.3d', extra: touch ? 'tour.controls.touch' : null },
       { target: 'players', title: 'tour.playersTitle', body: 'tour.players' },
@@ -4485,7 +4487,7 @@
       var cfg = buildLocalConfig();
       if (!cfg) {
         var err = $('setup-error');
-        err.textContent = t(prefs.mode === 'gemblo' ? 'setup.errGemblo' : 'setup.errFew');
+        err.textContent = t(Engine.MODES[prefs.mode].counts ? 'setup.errGemblo' : 'setup.errFew');
         err.hidden = false;
         return;
       }

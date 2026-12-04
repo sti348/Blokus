@@ -85,6 +85,18 @@
       bonus: false,
       seats: SIX
     },
+    // 推字：宝石阵的六边形棋盘和落子规则，加上侵占的包围吃子；棋盘上的字被棋子推着滑动，
+    // 隔着钉住的 IS 相对的「颜色」和「效果字」连成句子。按棋盘上占的格子数排名
+    hexwords: {
+      name: '推字',
+      shape: 'hex',
+      sizeFor: { 3: 3, 4: 4, 6: 6 },
+      counts: [3, 4, 6],
+      bonus: false,
+      infect: true,
+      blocks: 'words',
+      seats: SIX
+    },
     // 侵占：标准棋盘和落子规则；放下的棋子把外圈过半被你包住的对手棋子变成你的。按棋盘上占的格子数排名
     infect: {
       name: '侵占',
@@ -107,7 +119,7 @@
   //   侵占（方格）：机关方块——炸弹、颜料、护盾、星星，被推动停下时直接生效，不用拼句子
   //   推字（宝石阵，六边形）：字——颜色名词、IS、效果字，隔着 IS 相对的两个字连成句子
   var NOUN = 1, IS = 2, MORE = 6, STRONG = 8, WEAK = 9, SAFE = 10, SINK = 11;
-  var WORD_EFFECTS = [SAFE, WEAK, STRONG, MORE, SINK];
+  var WORD_EFFECTS = [SAFE, WEAK, STRONG, SINK];     // 推字（宝石阵）不用 MORE：多下一块会放大先手优势（自对弈蓝方胜率 36% → 42%）
   // 侵占的机关：
   //   BOMB 炸弹：被推动后停在别人的棋子旁边就爆炸，炸掉贴着它的别人的棋子（整块消失），炸弹也没了
   //   PAINT 颜料：被推动后停在别人的棋子旁边，贴着它的别人的棋子全部染成推它的人的颜色，颜料用掉
@@ -151,7 +163,106 @@
     }
     return GADGET_LAYOUT;
   }
-  function wordLayout(state, config) { return []; }   // 推字（宝石阵）的摆法，见下面
+  // 推字（宝石阵）的摆法：棋盘中心钉一个 IS；每个座位那一片（离这个座位的起点比离别人都近的格子）里
+  // 钉一个 IS，旁边贴着这个颜色的名字，再沿某条通向 IS 的直线、隔 1–3 格摆一个效果字（推一下就贴上 IS、成句）；
+  // 再钉一个旁边贴着效果字的 IS，散放四个效果字。其余座位的那一片按棋盘的对称（3、6 方转圈，4 方左右上下翻）照搬，
+  // 所以座位之间公平。自对弈：一片只有一个 IS、两个效果字时每局只有约 1.5 次句子变化；加上棋子也算名字、
+  // 第二个 IS 和更多效果字以后约 18 次。
+  // 每局按种子随机；没有种子时用固定种子 1。开局不能有现成的句子，字不能挨着起点
+  var EXTRA_EFFECTS = 4;     // 每片散放的效果字
+  function wordLayout(state, config) {
+    var topo = state.topo, n = state.players.length, rnd = seededRandom(Number.isInteger(config.seed) ? config.seed : 1);
+    var C = topo.centroids, cx = topo.center[0], cy = topo.center[1];
+    var starts = state.players.map(function (pl) { return pl.startIdx[0]; });
+    if (starts.some(function (x) { return x == null; })) return [];
+    // 座位 0 → 座位 i 的变换（作用在格子中心上），找回落在哪一格
+    var nearest = function (x, y) {
+      var best = -1, bd = 1e9;
+      topo.cells.forEach(function (c) { var d = (C[c * 2] - x) * (C[c * 2] - x) + (C[c * 2 + 1] - y) * (C[c * 2 + 1] - y); if (d < bd) { bd = d; best = c; } });
+      return bd < 1e-3 ? best : -1;
+    };
+    var transforms = [];
+    if (n === 4) {
+      transforms = [function (x, y) { return [x, y]; }, function (x, y) { return [2 * cx - x, y]; },
+        function (x, y) { return [2 * cx - x, 2 * cy - y]; }, function (x, y) { return [x, 2 * cy - y]; }];
+    } else {
+      // 转圈的方向：选让座位 0 的起点转到座位 1 的那个方向
+      var sign = 1;
+      [1, -1].some(function (sg) {
+        var a = sg * 2 * Math.PI / n, x = C[starts[0] * 2] - cx, y = C[starts[0] * 2 + 1] - cy;
+        if (nearest(cx + x * Math.cos(a) - y * Math.sin(a), cy + x * Math.sin(a) + y * Math.cos(a)) === starts[1]) { sign = sg; return true; }
+        return false;
+      });
+      for (var r = 0; r < n; r++) {
+        (function (a) {
+          transforms.push(function (x, y) { x -= cx; y -= cy; return [cx + x * Math.cos(a) - y * Math.sin(a), cy + x * Math.sin(a) + y * Math.cos(a)]; });
+        })(sign * 2 * Math.PI * r / n);
+      }
+    }
+    var mapCell = function (c, i) { var t = transforms[i](C[c * 2], C[c * 2 + 1]); return nearest(t[0], t[1]); };
+    if (transforms.some(function (f, i) { return mapCell(starts[0], i) !== starts[i]; })) return [];
+    var dist2 = function (a, b) { var dx = C[a * 2] - C[b * 2], dy = C[a * 2 + 1] - C[b * 2 + 1]; return dx * dx + dy * dy; };
+    var sector = topo.cells.filter(function (c) {
+      var d0 = dist2(c, starts[0]);
+      return starts.every(function (s, i) { return i === 0 || d0 < dist2(c, s) - 1e-6; });
+    });
+    var center = nearest(cx, cy);
+    var pick = function (list) { return list[Math.floor(rnd() * list.length)]; };
+    for (var tries = 0; tries < 300; tries++) {
+      var words = [], used = {}, ok = true;
+      var take = function (c, kind, owner) {
+        for (var i = 0; i < n; i++) {
+          var m = mapCell(c, i);
+          if (m < 0 || used[m]) return false;
+        }
+        for (i = 0; i < n; i++) { var mm = mapCell(c, i); used[mm] = true; words.push({ i: mm, kind: kind, owner: kind === NOUN ? i : -1 }); }
+        return true;
+      };
+      var nearStart = function (c) { return starts.some(function (s) { return dist2(c, s) < 9; }) || topo.edges[c].length < 6; };
+      var hub = pick(sector);
+      if (nearStart(hub) || hub === center) continue;
+      var k = Math.floor(rnd() * 6), noun = stepFrom(topo, hub, k), back = (k + 1 + Math.floor(rnd() * 5)) % 6;
+      if (noun < 0 || sector.indexOf(noun) < 0 || nearStart(noun)) continue;
+      // 效果字：从 IS 往 back 方向的直线上隔 1–3 格（往 IS 推就会停在 IS 旁边）
+      var e = stepFrom(topo, hub, back), steps = 1 + Math.floor(rnd() * 3), clear = e >= 0;
+      for (var st = 0; st < steps && clear; st++) { e = stepFrom(topo, e, back); clear = e >= 0 && sector.indexOf(e) >= 0; }
+      if (!clear || nearStart(e)) continue;
+      used = {};
+      if (center >= 0) { used[center] = true; words.push({ i: center, kind: IS, owner: -1 }); }
+      if (!take(hub, IS) || !take(noun, NOUN)) continue;
+      var kinds = WORD_EFFECTS.slice().sort(function () { return rnd() - 0.5; });
+      if (!take(e, kinds[0])) continue;
+      for (var q = 1; q < 1 + EXTRA_EFFECTS && ok; q++) {
+        var placed = false;
+        for (var t = 0; t < 60 && !placed; t++) {
+          var c = pick(sector);
+          if (nearStart(c) || used[c] || topo.edges[c].some(function (x) { return used[x]; })) continue;
+          placed = take(c, kinds[q % kinds.length]);
+        }
+        ok = placed;
+      }
+      // 再钉一个 IS，旁边先贴一个效果字（谁的棋子先贴上这个 IS，谁就拿到这句）
+      for (var hb = 1; hb < 2 && ok; hb++) {
+        var placedH = false;
+        for (var t2 = 0; t2 < 80 && !placedH; t2++) {
+          var h2 = pick(sector);
+          if (nearStart(h2) || used[h2] || topo.edges[h2].some(function (x) { return used[x]; })) continue;
+          if (!take(h2, IS)) continue;
+          placedH = true;
+          var adj = stepFrom(topo, h2, Math.floor(rnd() * 6));
+          if (adj < 0 || used[adj] || nearStart(adj) || sector.indexOf(adj) < 0 || !take(adj, pick(kinds))) ok = false;
+        }
+        ok = ok && placedH;
+      }
+      if (!ok) continue;
+      // 开局不能有现成的句子
+      var probe = { wordKind: new Int8Array(topo.n), wordOwner: new Int8Array(topo.n).fill(-1), board: new Int8Array(topo.n).fill(EMPTY), topo: topo, blockMode: 'words' };
+      words.forEach(function (w) { probe.wordKind[w.i] = w.kind; probe.wordOwner[w.i] = w.owner; });
+      if (infectLaws(probe).length) continue;
+      return words;
+    }
+    return [];
+  }
   function rotateLayout(L) {
     var out = [];
     for (var r = 0; r < 4; r++) {
@@ -209,19 +320,29 @@
     return { mine: n, total: rim.length };
   }
 
-  // 推字的句子：隔着一个 IS、在它两侧正对着的「颜色」和「效果字」连成一句（六边形的 IS 有三条轴，最多同时撑起三句）
+  // 推字的句子：同一个 IS 周围（六边形有 6 个面），贴着它的每个颜色（颜色名字，或者那个颜色的棋子）
+  // 和每个效果字都连成一句
   // → [{ target, kind, cells: [名词, IS, 效果] }]
   function infectLaws(state) {
     var out = [], kind = state.wordKind, topo = state.topo;
     if (!kind || state.blockMode !== 'words') return out;
     for (var b = 0; b < kind.length; b++) {
       if (kind[b] !== IS) continue;
-      var len = topo.across[b].length, half = len / 2;
-      for (var k = 0; k < len; k++) {
-        var a = stepFrom(topo, b, k), c = stepFrom(topo, b, (k + half) % len);
-        if (a < 0 || c < 0 || kind[a] !== NOUN || WORD_EFFECTS.indexOf(kind[c]) < 0) continue;
-        out.push({ target: state.wordOwner[a], kind: kind[c], cells: [a, b, c] });
-      }
+      var nouns = [], effects = [], seen = {};
+      topo.across[b].forEach(function (c) {
+        if (c < 0) return;
+        if (kind[c] === NOUN) nouns.push([c, state.wordOwner[c]]);
+        else if (state.board[c] >= 0) nouns.push([c, state.board[c]]);     // 棋子也算它颜色的名字
+        else if (WORD_EFFECTS.indexOf(kind[c]) >= 0) effects.push(c);
+      });
+      nouns.forEach(function (a) {
+        effects.forEach(function (c) {
+          var key = a[1] + ':' + kind[c];
+          if (seen[key]) return;
+          seen[key] = true;
+          out.push({ target: a[1], kind: kind[c], cells: [a[0], b, c] });
+        });
+      });
     }
     return out;
   }
@@ -429,7 +550,7 @@
     state.pieces.push({ owner: p, player: p, piece: -1, size: cells.length, cells: cells });
     for (i = 0; i < cells.length; i++) { state.board[cells[i]] = p; state.pieceAt[cells[i]] = k; }
     var pushes = state.wordKind ? pushWords(state, cells) : [];
-    if (pushes.length && state.blockMode === 'words') state.laws = infectLaws(state);
+    if (state.blockMode === 'words') state.laws = infectLaws(state);
     var g = state.blockMode === 'gadgets' ? fireGadgets(state, p, pushes, k) : { changes: [], fired: [] };
     var changes = spread(state, k);
     if (inspect) inspect(state, pushes, g.fired);
@@ -1277,8 +1398,8 @@
       if (pushes.length) {
         state.lastMove.pushes = pushes;
         state.events.push({ type: 'push', player: p, pushes: pushes, at: state.actions.length });
-        if (state.blockMode === 'words') updateLaws(state, p);
       }
+      if (state.blockMode === 'words') updateLaws(state, p);
       var g = state.blockMode === 'gadgets' ? fireGadgets(state, p, pushes, k) : { changes: [], fired: [] };
       if (g.fired.length) {
         state.lastMove.fired = g.fired;
@@ -1286,6 +1407,7 @@
       }
       var changes = spread(state, k);
       if (changes.length) state.events.push({ type: 'infect', player: p, changes: changes, at: state.actions.length });
+      if (changes.length && state.blockMode === 'words') updateLaws(state, p);     // 吃子换了贴着 IS 的棋子的颜色
       if (g.changes.length || changes.length) state.lastMove.changes = g.changes.concat(changes);
       // MORE：每回合多下一块（多下的那一块之后不再续）
       if (!state.extra && lawHas(state.laws, p, MORE)) state.bonus.push(p);

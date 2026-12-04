@@ -217,10 +217,8 @@
   // 句子对 p 值多少（按格子折算，乘上还剩多少局）：自己 SAFE / STRONG / MORE、对手 WEAK 是好事
   var LAW_V = {};
   function lawsValue(state, p, laws) {
-    var K = Engine.WORD, seen = {}, v = 0, left = state.players[p].remaining.filter(Boolean).length / 21;
-    if (!LAW_V[K.MORE]) { LAW_V[K.MORE] = 24; LAW_V[K.SAFE] = 9; LAW_V[K.WEAK] = 9; LAW_V[K.STRONG] = 9; LAW_V[K.SINK] = 7; }
-    // 快要互换时（这一轮之内），句子按换完之后的效果算一半
-    var sw = Engine.nextSwap ? Engine.nextSwap(state) : null, soon = sw && sw.inMoves <= state.players.length;
+    var K = Engine.WORD, seen = {}, v = 0, left = state.players[p].remaining.filter(Boolean).length / state.players[p].remaining.length;
+    if (!LAW_V[K.SAFE]) { LAW_V[K.MORE] = 24; LAW_V[K.SAFE] = 9; LAW_V[K.WEAK] = 9; LAW_V[K.STRONG] = 9; LAW_V[K.SINK] = 7; }
     function one(target, kind) {
       var mine = target === p, good = (kind !== K.WEAK) === mine;
       return (good ? 1 : -1) * LAW_V[kind] * left * (mine ? 1 : 0.5);
@@ -229,12 +227,44 @@
       var key = l.target + ':' + l.kind;
       if (seen[key] || l.target < 0 || state.players[l.target].done) return;
       seen[key] = true;
-      var after = soon && (l.kind === sw.a ? sw.b : l.kind === sw.b ? sw.a : l.kind);
-      v += soon && after !== l.kind ? (one(l.target, l.kind) + one(l.target, after)) / 2 : one(l.target, l.kind);
+      v += one(l.target, l.kind);
     });
     return v + POT_W * lawPotential(state, p, left);
   }
-  // 推字：一步就能成的句子（瞄准）——见下面的 wordShots；侵占的机关没有句子
+  // 推字：一步就能成的句子（瞄准）。某个 IS 周围的空位：沿一条直线滑过来、刚好停在这个空位上的字
+  // （空位后面得有东西挡住；往 IS 滑的那条线由 IS 自己挡）——效果字贴上去，IS 旁边的每个颜色都多一句；
+  // 颜色贴上去，就拿到 IS 旁边的每个效果
+  function wordShots(state, p, left) {
+    var K = Engine.WORD, kind = state.wordKind, owner = state.wordOwner, board = state.board, topo = state.topo, best = {}, v = 0;
+    var effect = function (k) { return !!LAW_V[k]; };
+    var step = function (c, d) { var a = topo.across[c]; return a ? a[d] : -1; };
+    var look = function (c, d) { for (;;) { c = step(c, d); if (c < 0) return -1; if (board[c] !== Engine.EMPTY) return c; } };
+    for (var b = 0; b < kind.length; b++) {
+      if (kind[b] !== K.IS) continue;
+      var around = topo.across[b], nouns = [], effs = [];
+      around.forEach(function (c) { if (c < 0) return; if (kind[c] === K.NOUN) nouns.push(owner[c]); else if (board[c] >= 0) nouns.push(board[c]); else if (effect(kind[c])) effs.push(kind[c]); });
+      if (!nouns.length && !effs.length) continue;
+      around.forEach(function (c) {
+        if (c < 0 || board[c] !== Engine.EMPTY) return;
+        var len = topo.across[c].length, half = len / 2;
+        for (var d = 0; d < len; d++) {
+          var stop = step(c, d);
+          if (stop < 0 || board[stop] === Engine.EMPTY) continue;
+          var e = look(c, (d + half) % len);
+          if (e < 0) continue;
+          if (effect(kind[e])) nouns.forEach(function (q) { if (q >= 0) best[q + ':' + kind[e]] = 1; });
+          else if (kind[e] === K.NOUN && owner[e] >= 0) effs.forEach(function (k) { best[owner[e] + ':' + k] = 1; });
+        }
+      });
+    }
+    Object.keys(best).forEach(function (key) {
+      var q = +key.split(':')[0], k = +key.split(':')[1], mine = q === p, good = (k !== K.WEAK) === mine;
+      if (state.players[q].done || (state.laws || []).some(function (l) { return l.target === q && l.kind === k; })) return;
+      v += (good ? 1 : -1) * LAW_V[k] * left * (mine ? 1 : 0.5);
+    });
+    return v;
+  }
+  // 侵占的机关没有句子
   var POT_W = 0.5;
   function lawPotential(state, p, left) {
     return state.blockMode === 'words' && typeof wordShots === 'function' ? wordShots(state, p, left) : 0;
