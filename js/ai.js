@@ -517,20 +517,20 @@
   // 机关阵、推字：吃子估值在推演里的权重（自对弈：0.5–1 时困难和普通差不多，3 时困难对三个普通胜率 44%）
   var INFECT_W = 3;
   var CANDIDATES_EXPERT_GADGETS = 60;     // 自对弈（各 144 局）：困难对三个普通 41%，这样的大师 43%；原来的推演大师只有 33%
-  /* ---------- 空岛床战：远征搭桥、抢钻/绿宝石升级、搭桥蛋造路、推弹破防、断桥击落与无床追杀 ---------- */
+  /* ---------- 空岛床战：三资源运营、团队升级、8 向搭桥与火球、黑曜石防线、超级炸弹与虚空风暴生存 ---------- */
 
-  // 从 sources 出发的距离：空格或己方走一步 1；墙、TNT 算 3；敌方棋子（无床或悬空算 2，稳固算 4）；床、坛子过不去
+  // 从 sources 出发的距离：空格或己方 1；墙/火药桶 3；黑曜石 5；敌棋（脆化 2，稳固 4）；床、坛子过不去
   function siegeDist(state, sources, p) {
     var topo = state.topo, board = state.board, kind = state.wordKind, sg = state.siege, n = topo.n, W = Engine.WORD;
     var d = new Int16Array(n).fill(9999), buckets = [[]], i;
     var cost = function (c) {
       var v = board[c];
-      if (v === EMPTY || v === p) return sg.island[c] > 0 ? 1 : 1;
-      if (v === Engine.BLOCKED) return kind[c] === W.STONE || kind[c] === W.TNT ? 3 : -1;
+      if (v === EMPTY || v === p) return 1;
+      if (v === Engine.BLOCKED) return kind[c] === W.STONE || kind[c] === W.KEG ? 3 : kind[c] === W.OBSIDIAN ? 5 : -1;
       var pid = sg.pieceAt[c];
-      return pid >= 0 && Engine.isFragilePiece(state, pid) ? 2 : 4;
+      return pid >= 0 && Engine.isFragilePiece(state, pid, p) ? 2 : 4;
     };
-    sources.forEach(function (s) { d[s] = 0; buckets[0].push(s); });
+    sources.forEach(function (s) { if (d[s] > 0) { d[s] = 0; buckets[0].push(s); } });
     for (var b = 0; b < buckets.length; b++) {
       var list = buckets[b] || [];
       for (i = 0; i < list.length; i++) {
@@ -566,7 +566,6 @@
     }
     return { rings: rings, bedless: bedless };
   }
-  // 有几个对手下一步真能碰到 p 的床
   function bedExposure(state, p) {
     var me = state.players[p], ring = {}, open = 0, n = 0;
     if (!me.coreAlive) return 0;
@@ -578,227 +577,234 @@
     return n;
   }
 
-  var SKY_K = { easy: 4, normal: 6, hard: 12, expert: 18 };
+  var SKY_K = { easy: 4, normal: 6, hard: 10, expert: 14 };
 
-  // 推演之后的局面对 p 有多好
-  function siegeEval(s, p, level) {
-    var sg = s.siege, me = s.players[p];
+  // 评估推演后的局面价值
+  function siegeEval(s, p, level, dGen, dBed) {
+    var sg = s.siege, me = s.players[p], topo = s.topo, c = topo.cols, W = Engine.WORD;
     if (sg.out[p]) return -5000;
     var enemies = liveEnemies(s, p);
     if (!enemies.length) return 9000;
-    var v = (me.coreAlive ? 340 : 0) + (me.bedShield ? 85 : 0) + 240 * sg.kills[p];
-    v += 180 * (s.players.length - 1 - enemies.length);
-    // 陆地（浮岛 + 石桥）格与稳固棋子
-    var myLand = Engine.islandCells(s, p), myTot = Engine.territory(s, p);
-    v += 1.3 * myLand + 0.35 * (myTot - myLand);
-    // 惩罚己方纯悬空易被击落的棋子（若紧邻敌军）
+    var v = (me.coreAlive ? 320 : 0) + (me.trap ? 36 : 0) + (me.forge ? 65 : 0) + (me.sharp ? 72 : 0) + (me.demo ? 82 : 0);
+    v += 280 * sg.kills[p] + 240 * (s.players.length - 1 - enemies.length);
+    v += 2.0 * me.gold + 18 * me.dia + 26 * me.em;
+    sg.gens.forEach(function (g) {
+      if (g.alive === false) return;
+      var h = Engine.genHolder(s, g);
+      if (h === p) v += g.kind === 'emerald' ? 95 : 42;
+      else if (h >= 0) v -= g.kind === 'emerald' ? 35 : 12;
+    });
+    var mid = (c - 1) / 2;
     sg.pieces.forEach(function (rec) {
       if (!rec.alive) return;
       if (rec.owner === p) {
-        if (!rec.cells.some(function (ci) { return sg.island[ci] > 0; })) v -= 2.2;
+        var onNat = rec.cells.some(function (ci) { return sg.island[ci] === 1; });
+        var onBrg = rec.cells.some(function (ci) { return sg.island[ci] === 2; });
+        v += onNat ? 2.5 * rec.cells.length : onBrg ? 1.8 * rec.cells.length : 0.4 * rec.cells.length - 2.2;
+        if (sg.suddenTriggered) {
+          var avgD = rec.cells.reduce(function (a, ci) { return a + Math.hypot(ci % c - mid, Math.floor(ci / c) - mid); }, 0) / rec.cells.length;
+          v -= avgD * 1.6;
+        }
       } else if (!s.players[rec.owner].done) {
-        v -= s.players[rec.owner].coreAlive ? 0.55 * rec.cells.length : 1.8 * rec.cells.length;
+        v -= s.players[rec.owner].coreAlive ? 0.8 * rec.cells.length : 2.8 * rec.cells.length;
       }
     });
     enemies.forEach(function (q) {
-      v -= (s.players[q].coreAlive ? 30 : 0) + (s.players[q].bedShield ? 18 : 0);
+      v -= (s.players[q].coreAlive ? 28 : 0) + (s.players[q].trap ? 10 : 0);
     });
-    v += 1.1 * Math.min(me.res, 6) + 0.2 * Math.max(0, me.res - 6);
-    var dias = 0;
-    sg.gens.forEach(function (g) {
-      var h = Engine.genHolder(s, g);
-      if (h === p) {
-        if (g.kind === 'emerald') v += 36;
-        else { dias++; v += dias === 2 ? 28 : 16; }
-      } else if (h >= 0) {
-        v -= g.kind === 'emerald' ? 14 : 6;
-      }
-    });
-    var tg = enemyTargets(s, p);
-    var goal = tg.rings.length ? tg.rings : tg.bedless;
-    if (goal.length) {
-      var dE = siegeDist(s, goal, p), cur = 9999;
-      for (var i = 0; i < s.topo.n; i++) if (s.board[i] === p && dE[i] < cur) cur = dE[i];
-      v -= 2.8 * Math.min(cur, 45);
-    }
     if (me.coreAlive) {
-      var dM = siegeDist(s, me.coreRing, -9), threat = 9999;
-      for (var j = 0; j < s.topo.n; j++) { var o = s.board[j]; if (o >= 0 && o !== p && dM[j] < threat) threat = dM[j]; }
-      var filled = me.coreRing.filter(function (r) { return s.board[r] !== EMPTY; }).length;
-      v += filled * (threat <= 8 ? 14 : threat <= 16 ? 5 : 1.0);
-      if (level === 'hard' || level === 'expert') v -= (me.bedShield ? 70 : 180) * bedExposure(s, p);
+      var wCnt = 0;
+      me.coreRing.forEach(function (r) {
+        if (s.board[r] === Engine.BLOCKED && s.wordKind[r] === W.OBSIDIAN) { wCnt++; v += 24; }
+        else if (s.board[r] === Engine.BLOCKED && s.wordKind[r] === W.STONE) { wCnt++; if (wCnt <= 3) v += 8; }
+      });
+      if (level === 'hard' || level === 'expert') v -= (me.trap ? 55 : 165) * bedExposure(s, p);
+    }
+    if (dGen) {
+      var mg = 9999;
+      for (var i = 0; i < topo.n; i++) if (s.board[i] === p && dGen[i] < mg) mg = dGen[i];
+      v -= 3.5 * Math.min(mg, 40);
+    }
+    if (dBed) {
+      var mb = 9999;
+      for (var j = 0; j < topo.n; j++) if (s.board[j] === p && dBed[j] < mb) mb = dBed[j];
+      v -= 4.1 * Math.min(mb, 45);
     }
     return v;
   }
 
-  // 买东西的打算：[{ item, need }]；need 是推 TNT 必须盖住的格子
+  // 生成候选购买/升级方案
   function siegePlans(state, p, level) {
-    var pl = state.players[p], topo = state.topo, board = state.board, sg = state.siege, W = Engine.WORD, I = Engine.ITEM, P = Engine.PRICE;
+    var pl = state.players[p], topo = state.topo, board = state.board, sg = state.siege;
+    var W = Engine.WORD, I = Engine.ITEM, C = Engine.ITEM_COST, c = topo.cols;
     var plans = [{ item: null }];
     if (level === 'easy' && Math.random() < 0.45) return plans;
-    var c = topo.cols;
+    var enemies = liveEnemies(state, p);
     var mine = function (i) { return board[i] === p || (state.wordKind[i] === W.CORE && state.wordOwner[i] === p); };
-    var enemyCells = [];
-    for (var i = 0; i < topo.n; i++) if (board[i] >= 0 && board[i] !== p) enemyCells.push(i);
-    var dEn = enemyCells.length ? siegeDist(state, enemyCells, -9) : null;
+    var mid = (c - 1) / 2;
 
-    // 1. 墙（1💰）：敌军逼近时封床边，或钱多时顺手补防
-    if (pl.res >= P[I.WALL] && pl.coreAlive) {
-      var open = pl.coreRing.filter(function (r) { return board[r] === EMPTY; });
-      if (dEn) open.sort(function (a, b) { return dEn[a] - dEn[b]; });
-      var near = dEn && open.length && dEn[open[0]] <= 18;
-      if (open.length && (near || pl.res >= 5)) open.slice(0, 2).forEach(function (r) { plans.push({ item: { k: I.WALL, at: r } }); });
+    var threat = 999;
+    if (pl.coreAlive) {
+      var bx = pl.core[0] % c, by = Math.floor(pl.core[0] / c);
+      for (var ti = 0; ti < topo.n; ti++) if (board[ti] >= 0 && board[ti] !== p) {
+        var dd = Math.abs(ti % c - bx) + Math.abs(Math.floor(ti / c) - by);
+        if (dd < threat) threat = dd;
+      }
     }
 
-    // 2. 搭桥蛋（2💰）：在虚空边缘朝最近未占资源岛 / 敌床铺出 3–4 格石桥
-    if (pl.res >= P[I.BRIDGE] && pl.placed > 0) {
+    // 1. 💎 团队升级
+    if (pl.dia >= C[I.FORGE].c && !pl.forge && pl.coreAlive) plans.push({ item: { k: I.FORGE } });
+    if (pl.dia >= C[I.DEMO].c && !pl.demo) plans.push({ item: { k: I.DEMO } });
+    if (pl.dia >= C[I.SHARP].c && !pl.sharp) plans.push({ item: { k: I.SHARP } });
+    if (pl.dia >= C[I.TRAP].c && !pl.trap && pl.coreAlive && threat <= 18) plans.push({ item: { k: I.TRAP } });
+
+    // 2. 💚 绿宝石神装：末影珍珠 / 黑曜石 / 超级炸弹
+    if (pl.em >= C[I.PEARL].c && pl.placed > 0 && level !== 'easy') plans.push({ item: { k: I.PEARL } });
+    if (pl.em >= C[I.OBSIDIAN].c && pl.coreAlive) {
+      var openO = pl.coreRing.filter(function (r) { return board[r] === EMPTY; });
+      var obsCnt = pl.coreRing.filter(function (r) { return board[r] === Engine.BLOCKED && state.wordKind[r] === W.OBSIDIAN; }).length;
+      if (openO.length && obsCnt < 2 && (threat <= 16 || pl.em >= 3)) {
+        openO.sort(function (a, b) { return Math.hypot(a % c - mid, Math.floor(a / c) - mid) - Math.hypot(b % c - mid, Math.floor(b / c) - mid); });
+        plans.push({ item: { k: I.OBSIDIAN, at: openO[0] } });
+      }
+    }
+    if (pl.em >= C[I.MEGATNT].c) {
+      var mShape = pl.demo ? 'mega5' : 'box', R = Engine.SIEGE.MEGA_THROW;
+      var bestT = null, bv = 0, tried = new Uint8Array(topo.n);
+      for (var o = 0; o < topo.n; o++) {
+        if (!mine(o)) continue;
+        var ox = o % c, oy = (o - ox) / c;
+        for (var dy = -R; dy <= R; dy++) for (var dx = -R; dx <= R; dx++) {
+          var tx = ox + dx, ty = oy + dy;
+          if (tx < 0 || ty < 0 || tx >= c || ty >= topo.rows) continue;
+          var idx = ty * c + tx;
+          if (tried[idx]) continue;
+          tried[idx] = 1;
+          if (state.wordKind[idx] === W.CORE && state.wordOwner[idx] === p) continue;
+          var val = 0;
+          Engine.blastArea(state, idx, mShape).forEach(function (bi) {
+            var v = board[bi], wk = state.wordKind[bi];
+            if (v >= 0 && v !== p) val += state.players[v].coreAlive ? 6 : 14;
+            else if (v === Engine.BLOCKED && wk === W.CORE && state.wordOwner[bi] !== p) val += 110;
+            else if (v === Engine.BLOCKED && wk === W.OBSIDIAN && state.wordOwner[bi] !== p) val += 22;
+            else if (v === Engine.BLOCKED && wk === W.STONE && state.wordOwner[bi] !== p) val += 10;
+          });
+          if (val > bv) { bv = val; bestT = idx; }
+        }
+      }
+      if (bestT != null && bv >= 18) plans.push({ item: { k: I.MEGATNT, at: bestT } });
+    }
+
+    // 3. 🪙 金币商店：石墙 / 8 向搭桥蛋 / 8 向火球
+    if (pl.gold >= C[I.WALL].c && pl.coreAlive) {
+      var openW = pl.coreRing.filter(function (r) { return board[r] === EMPTY; });
+      var wCnt = pl.coreRing.filter(function (r) { return board[r] === Engine.BLOCKED && (state.wordKind[r] === W.STONE || state.wordKind[r] === W.OBSIDIAN); }).length;
+      if (openW.length && wCnt < 3 && threat <= 15) {
+        openW.sort(function (a, b) { return Math.hypot(a % c - mid, Math.floor(a / c) - mid) - Math.hypot(b % c - mid, Math.floor(b / c) - mid); });
+        plans.push({ item: { k: I.WALL, at: openW[0] } });
+      }
+    }
+    if (pl.gold >= C[I.BRIDGE].c && pl.placed > 0) {
       var goals = [];
-      sg.gens.forEach(function (g) { if (Engine.genHolder(state, g) !== p) goals.push({ cell: g.cells[0], w: g.kind === 'emerald' ? 1.5 : 1.2 }); });
-      liveEnemies(state, p).forEach(function (q) {
-        if (state.players[q].coreAlive) goals.push({ cell: state.players[q].core[0], w: 1.8 });
-      });
+      sg.gens.forEach(function (g) { if (g.alive !== false && Engine.genHolder(state, g) !== p) goals.push({ cell: g.cells[0], w: g.kind === 'emerald' ? 3.0 : 1.7 }); });
+      enemies.forEach(function (q) { if (state.players[q].coreAlive) goals.push({ cell: state.players[q].core[0], w: 2.2 }); });
       var eggs = [];
       for (var b = 0; b < topo.n; b++) {
         if (board[b] !== EMPTY || sg.island[b] > 0) continue;
-        if (!topo.edges[b].some(mine)) continue;
         var ray = Engine.bridgeRay(state, p, b);
         if (ray.length < 2) continue;
-        var s0 = ray[0], s1 = ray[ray.length - 1], bestG = 0;
+        var s0 = ray[0], s1 = ray[ray.length - 1], bg = 0;
         goals.forEach(function (g) {
-          var d0 = Math.abs(s0 % c - g.cell % c) + Math.abs(Math.floor(s0 / c) - Math.floor(g.cell / c));
-          var d1 = Math.abs(s1 % c - g.cell % c) + Math.abs(Math.floor(s1 / c) - Math.floor(g.cell / c));
-          var gain = (d0 - d1) * g.w + ray.length * 0.4;
-          if (gain > bestG) bestG = gain;
+          var d0 = Math.hypot(s0 % c - g.cell % c, Math.floor(s0 / c) - Math.floor(g.cell / c));
+          var d1 = Math.hypot(s1 % c - g.cell % c, Math.floor(s1 / c) - Math.floor(g.cell / c));
+          var gain = (d0 - d1) * g.w + ray.length * 0.35;
+          if (gain > bg) bg = gain;
         });
-        if (bestG >= 2.2) eggs.push({ val: bestG, item: { k: I.BRIDGE, at: b } });
+        if (bg >= 2.2) eggs.push({ val: bg, item: { k: I.BRIDGE, at: b } });
       }
       eggs.sort(function (a, b) { return b.val - a.val; });
       eggs.slice(0, level === 'normal' ? 2 : 3).forEach(function (e) { plans.push({ item: e.item }); });
     }
-
-    // 3. TNT（3💰）：放在贴己空格，这一步落子从背后顶推，滑向敌军/敌床/墙引爆
-    if (pl.res >= P[I.TNT]) {
-      var beds = {};
-      liveEnemies(state, p).forEach(function (q) {
-        if (state.players[q].coreAlive) state.players[q].core.forEach(function (bc) { beds[bc] = 1; });
-      });
-      var shots = [];
-      for (var t = 0; t < topo.n; t++) {
-        if (board[t] !== EMPTY || !topo.edges[t].some(mine)) continue;
-        var tx = t % c, ty = (t - tx) / c;
-        [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
-          var ux = tx - d[0], uy = ty - d[1];
-          if (ux < 0 || uy < 0 || ux >= c || uy >= topo.rows || board[uy * c + ux] !== EMPTY) return;
-          var x = tx, y = ty, hitCell = -1;
-          for (;;) {
-            var nx = x + d[0], ny = y + d[1];
-            if (nx < 0 || ny < 0 || nx >= c || ny >= topo.rows) { hitCell = -2; break; }
-            var ni = ny * c + nx;
-            if (board[ni] !== EMPTY) { hitCell = ni; break; }
-            x = nx; y = ny;
-          }
-          if (hitCell === -2) return;
-          var to = y * c + x;
-          var isHostile = function (idx) {
-            if (idx < 0) return false;
-            var v = board[idx], wk = state.wordKind[idx];
-            return (v >= 0 && v !== p) || (v === Engine.BLOCKED && (wk === W.STONE || (wk === W.CORE && state.wordOwner[idx] !== p)));
-          };
-          if (!isHostile(hitCell) && !topo.edges[to].some(isHostile)) return;
-          var val = 0, seenPid = {};
-          for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
-            var bx = x + dx, by = y + dy;
-            if (bx < 0 || by < 0 || bx >= c || by >= topo.rows) continue;
-            var bi = by * c + bx, v = board[bi], k = state.wordKind[bi];
-            if (v >= 0 && v !== p) {
-              var ep = sg.pieceAt[bi];
-              if (ep >= 0 && !seenPid[ep]) { seenPid[ep] = 1; val += sg.pieces[ep].cells.length * 1.4; }
-            } else if (v === Engine.BLOCKED && beds[bi]) val += 90;
-            else if (v === Engine.BLOCKED && (k === W.STONE || k === W.TNT)) val += 3.5;
-          }
-          if (val >= 3.5) shots.push({ val: val, item: { k: I.TNT, at: t }, need: uy * c + ux });
+    if (pl.gold >= C[I.FIREBALL].c && pl.placed > 0) {
+      var fShape = pl.demo ? 'box' : 'cross', shots = [];
+      for (var f = 0; f < topo.n; f++) {
+        if (board[f] !== EMPTY) continue;
+        var fray = Engine.fireballRay(state, p, f);
+        if (!fray) continue;
+        var fval = 0;
+        Engine.blastArea(state, fray.impact, fShape).forEach(function (bi) {
+          var v = board[bi], wk = state.wordKind[bi];
+          if (v >= 0 && v !== p) fval += state.players[v].coreAlive ? 6 : 14;
+          else if (v === Engine.BLOCKED && wk === W.CORE && state.wordOwner[bi] !== p) fval += 85;
+          else if (v === Engine.BLOCKED && (wk === W.STONE || wk === W.OBSIDIAN) && state.wordOwner[bi] !== p) fval += 14;
+          else if (v === Engine.BLOCKED && wk === W.KEG) fval += 16;
+          if (sg.island[bi] === 2 && v >= 0 && v !== p) fval += 8;
         });
+        if (fval >= 9) shots.push({ val: fval, item: { k: I.FIREBALL, at: f } });
       }
       shots.sort(function (a, b) { return b.val - a.val; });
-      shots.slice(0, level === 'normal' ? 2 : 3).forEach(function (s) { plans.push(s); });
+      shots.slice(0, level === 'normal' ? 2 : 3).forEach(function (sh) { plans.push({ item: sh.item }); });
     }
-
-    // 4. 末影珍珠（5💰）：2 格奇袭，钱够时纳入候选比较
-    if (pl.res >= P[I.PEARL] && pl.placed > 0 && level !== 'easy') plans.push({ item: { k: I.PEARL } });
     return plans;
   }
 
-  // 粗估每一步（全部合法走法）
-  function siegeQuick(state, p, moves, level, rng) {
-    var topo = state.topo, pl = state.players[p], W = Engine.WORD, sg = state.siege;
-    var rings = {}, ringList = [], bedlessList = [];
-    liveEnemies(state, p).forEach(function (q) {
-      if (state.players[q].coreAlive) state.players[q].coreRing.forEach(function (r) { rings[r] = 1; ringList.push(r); });
-    });
-    if (!ringList.length || sg.suddenTriggered) {
-      for (var bi = 0; bi < topo.n; bi++) {
-        var bv = state.board[bi];
-        if (bv >= 0 && bv !== p && !state.players[bv].done && !state.players[bv].coreAlive) bedlessList.push(bi);
-      }
-    }
-    var goalList = ringList.length ? ringList : bedlessList;
-    var dE = goalList.length ? siegeDist(state, goalList, p) : null;
-    var cur = 9999, threat = 9999, inMine = {};
-    if (dE) for (var i = 0; i < topo.n; i++) if (state.board[i] === p && dE[i] < cur) cur = dE[i];
-    if (pl.coreAlive) {
-      pl.coreRing.forEach(function (r) { inMine[r] = 1; });
-      var dM = siegeDist(state, pl.coreRing, -9);
-      for (i = 0; i < topo.n; i++) { var o = state.board[i]; if (o >= 0 && o !== p && dM[i] < threat) threat = dM[i]; }
-    }
-    var genNear = new Uint8Array(topo.n), c = topo.cols, R = Engine.SIEGE.GEN_RANGE;
-    sg.gens.forEach(function (g) {
-      if (Engine.genHolder(state, g) === p) return;
-      g.cells.forEach(function (cell) {
-        var x0 = cell % c, y0 = (cell - x0) / c;
-        for (var y = Math.max(0, y0 - R); y <= Math.min(topo.rows - 1, y0 + R); y++)
-          for (var x = Math.max(0, x0 - R); x <= Math.min(c - 1, x0 + R); x++) genNear[y * c + x] = g.kind === 'emerald' ? 2 : 1;
-      });
-    });
-    var noise = level === 'easy' ? 8 : level === 'normal' ? 2 : 0.4;
+  // 快速筛候选落子
+  function siegeQuick(state, p, moves, level, rng, dGen, dBed, curGen, curBed, rings) {
+    var topo = state.topo, sg = state.siege, W = Engine.WORD;
+    var noise = level === 'easy' ? 7 : level === 'normal' ? 1.8 : 0.4;
     return moves.map(function (m) {
-      var cells = moveIndices(state, m), v = 0, minE = 9999, brk = false, pushes = 0, shatters = 0, land = 0;
-      cells.forEach(function (cell) {
-        if (rings[cell]) brk = true;
-        if (dE && dE[cell] < minE) minE = dE[cell];
-        if (sg.island[cell] > 0) { land++; v += 1.2; } else v += 0.2;
-        v += 1.8 * genNear[cell];
-        if (inMine[cell]) v += threat <= 9 ? 16 : threat <= 16 ? 6 : 0.8;
-        topo.edges[cell].forEach(function (e) {
-          var k = state.wordKind[e];
-          if (k === W.TNT || k === W.STONE) pushes++;
+      var cells = moveIndices(state, m), v = cells.length * 1.0 + rng() * noise;
+      var mg = 9999, mb = 9999, brk = false, hot = false;
+      cells.forEach(function (ci) {
+        if (rings[ci]) brk = true;
+        if (dGen && dGen[ci] < mg) mg = dGen[ci];
+        if (dBed && dBed[ci] < mb) mb = dBed[ci];
+        if (sg.island[ci] > 0) v += 1.2;
+        topo.edges[ci].forEach(function (e) {
           var ev = state.board[e];
           if (ev >= 0 && ev !== p) {
             var ep = sg.pieceAt[e];
-            if (ep >= 0 && Engine.isFragilePiece(state, ep)) shatters++;
-          }
+            if (ep >= 0 && Engine.isFragilePiece(state, ep, p)) { v += 22; hot = true; }
+          } else if (ev === Engine.BLOCKED && state.wordKind[e] === W.KEG) { v += 14; hot = true; }
         });
       });
-      if (brk) v += 2000;
-      if (!land) v -= 1.5;
-      if (dE) v += 5.5 * Math.max(0, Math.min(cur, 45) - Math.min(minE, 45)) - 0.5 * Math.min(minE, 45);
-      v += cells.length * 1.1 + 3.5 * pushes + 22 * shatters + rng() * noise;
-      return { move: m, v: v, brk: brk, hot: pushes > 0 || shatters > 0 };
+      if (brk) v += 500;
+      if (dGen) v += 4.8 * Math.max(0, Math.min(curGen, 40) - Math.min(mg, 40));
+      if (dBed) v += 5.2 * Math.max(0, Math.min(curBed, 45) - Math.min(mb, 45));
+      return { move: m, v: v, brk: brk, hot: hot };
     });
   }
 
   function siegeChoose(state, level, rng) {
-    var p = state.current;
+    var p = state.current, sg = state.siege, topo = state.topo, board = state.board;
     if (level === 'llm') level = 'expert';
     var K = SKY_K[level] || 6;
+    var ownDias = Engine.diamondCount(state, p);
+    var goalCells = [], rings = {};
+    sg.gens.forEach(function (g) {
+      if (g.alive === false || Engine.genHolder(state, g) === p) return;
+      if (g.kind === 'emerald') g.cells.forEach(function (gc) { goalCells.push(gc); });
+      else if (ownDias === 0 && sg.round <= 12) g.cells.forEach(function (gc) { goalCells.push(gc); });
+    });
+    var tg = enemyTargets(state, p);
+    tg.rings.forEach(function (r) { rings[r] = 1; });
+    var bedGoal = tg.rings.length ? tg.rings : tg.bedless;
+    var dGen = goalCells.length ? siegeDist(state, goalCells, p) : null;
+    var dBed = bedGoal.length ? siegeDist(state, bedGoal, p) : null;
+    var curGen = 9999, curBed = 9999;
+    for (var i = 0; i < topo.n; i++) if (board[i] === p) {
+      if (dGen && dGen[i] < curGen) curGen = dGen[i];
+      if (dBed && dBed[i] < curBed) curBed = dBed[i];
+    }
+
     var plans = siegePlans(state, p, level);
     var cands = [];
     plans.forEach(function (plan) {
       Engine.withItem(state, plan.item, function (s, bad) {
         if (bad) return;
         var moves = Engine.legalMoves(s, p);
-        if (plan.need != null) moves = moves.filter(function (m) { return moveIndices(s, m).indexOf(plan.need) >= 0; });
         if (!moves.length) return;
-        var q = siegeQuick(s, p, moves, level, rng);
+        var q = siegeQuick(s, p, moves, level, rng, dGen, dBed, curGen, curBed, rings);
         q.sort(function (a, b) { return b.v - a.v; });
         var pick = q.slice(0, plan.item ? Math.max(3, K >> 1) : K);
         q.forEach(function (x) { if (pick.length < K * 2 && pick.indexOf(x) < 0 && (x.brk || (x.hot && !plan.item))) pick.push(x); });
@@ -818,7 +824,7 @@
       var act = { type: 'place', piece: cd.move.piece, orient: cd.move.orient, x: cd.move.x, y: cd.move.y };
       if (cd.item) act.item = cd.item;
       if (Engine.applyAction(s, act)) return;
-      var v = siegeEval(s, p, level) + 0.02 * cd.quick + rng() * (level === 'normal' ? 2.5 : 0.5);
+      var v = siegeEval(s, p, level, dGen, dBed) + 0.02 * cd.quick + rng() * (level === 'normal' ? 2.0 : 0.4);
       if (v > bv) { bv = v; best = cd; }
     });
     if (!best) return null;

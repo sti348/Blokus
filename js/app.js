@@ -674,19 +674,9 @@
     }
   };
 
-  // 空岛床战：上一步被推动、停在棋盘上的墙或接力停驻的 TNT
-  function siegeSlides(lm) {
-    if (!lm.siege) return null;
-    var out = [];
-    lm.siege.forEach(function (e) {
-      if (e.type === 'push') e.moves.forEach(function (mv) {
-        if (!mv.fell && mv.moved && mv.to >= 0 && !mv.detonate) out.push({ from: mv.from, to: mv.to });
-      });
-    });
-    return out.length ? out : null;
-  }
-  // 机关阵、推字：棋盘上的字。旗「颜色 IS」整面描边；成立的句子描金边；刚被推动的字从原来的位置滑过来；
-  // 拿着棋子试放时，虚线标出每个字会滑到哪里
+  // 空岛床战：无滑动方块，仅保留接口兼容
+  function siegeSlides() { return null; }
+  // 机关阵、推字、空岛床战：棋盘上的方块（字、机关、墙、黑曜石、火药桶）
   BoardView.prototype.drawPushWords = function (L, state, ov, anim, now, colorOf) {
     var g = this.ctx, self = this, K = Engine.WORD;
     var hot = {}, slide = null, e = 1;
@@ -709,6 +699,19 @@
       var k = kind || state.wordKind[i], o = owner == null ? state.wordOwner[i] : owner;
       self.drawCell(L, i, blockColor(k, o >= 0 ? colorOf(o) : null), alpha);
       self.drawWord(L, i, blockText(k, o >= 0 ? state.players[o].color : ''), false, alpha);
+      if (k === K.OBSIDIAN && state.siege && state.siege.hp) {
+        var hp = state.siege.hp[i] || 1;
+        var oc = cellCenterPx(L, i);
+        g.save();
+        g.globalAlpha = alpha == null ? 1 : alpha;
+        g.font = '800 ' + Math.max(9, L.k * 0.44).toFixed(1) + 'px system-ui,sans-serif';
+        g.textAlign = 'right';
+        g.textBaseline = 'bottom';
+        g.fillStyle = hp >= 2 ? '#a5f3fc' : '#ff9944';
+        g.fillText(hp >= 2 ? '2' : '1', oc[0] + L.k * 0.44, oc[1] + L.k * 0.46);
+        g.restore();
+        if (hp === 1) self.outline(L, [i], '#ff8833', Math.max(1.5, L.inr * 0.16), [L.k * 0.15, L.k * 0.12]);
+      }
     };
     var cells = [];
     L.topo.cells.forEach(function (i) { if (state.wordKind[i] && state.wordKind[i] !== K.CORE && state.wordKind[i] !== K.GEN) cells.push(i); });
@@ -717,14 +720,12 @@
       g.save();
       g.translate(d[0], d[1]);
       drawOne(i, 1);
-      // 星星：描一圈现在拥有它的颜色
       if (state.wordKind[i] === K.STAR && !slide) {
         var so = Engine.starOwner(state, i);
         if (so >= 0) self.outline(L, [i], colorOf(so), Math.max(2.5, L.inr * 0.22));
       }
       g.restore();
     }, this);
-    // 成立的句子：三格一起描金边（滑动结束后才亮）
     if (!slide && (state.laws || []).length) {
       g.save();
       g.shadowColor = '#ffd34d';
@@ -732,7 +733,6 @@
       state.laws.forEach(function (l) { self.outline(L, l.cells, '#ffd34d', Math.max(2, L.inr * 0.16)); });
       g.restore();
     }
-    // 试放：字会滑到哪里
     if (ov.pushes && ov.pushes.length) {
       g.save();
       g.strokeStyle = palette.ink;
@@ -747,7 +747,6 @@
       ov.pushes.forEach(function (q) { drawOne(q.to, 0.55, q.kind, q.owner); });
       (ov.lawCells || []).forEach(function (cs) { self.outline(L, cs, '#ffd34d', Math.max(2, L.inr * 0.16), [L.k * 0.2, L.k * 0.12]); });
     }
-    // 试放：会被炸掉 / 染色 / 吃掉的棋子
     (ov.hits || []).forEach(function (h) {
       g.save();
       g.globalAlpha = 0.9;
@@ -758,15 +757,15 @@
 
   /* ---------- 空岛床战 ---------- */
 
-  // 地面：浮岛铺草地绿、搭桥蛋铺石桥色、虚空淡天蓝；浮岛轮廓描边；床边一圈；资源坛争夺范围
+  // 地面：绿岛（1）、暖石桥（2）、蓝虚空（0）、下轮虚空风暴预警区、资源坛争夺圈与床环
   BoardView.prototype.drawSiegeGround = function (L, state, colorOf) {
     var g = this.ctx, self = this, sg = state.siege;
     var nat = [], brg = [];
     g.save();
     L.topo.cells.forEach(function (i) {
       var lv = sg.island[i];
-      if (lv === 1) { g.fillStyle = '#82bf5c'; g.globalAlpha = 0.42; nat.push(i); }
-      else if (lv === 2) { g.fillStyle = '#d4b57a'; g.globalAlpha = 0.56; brg.push(i); }
+      if (lv === 1) { g.fillStyle = '#82bf5c'; g.globalAlpha = 0.44; nat.push(i); }
+      else if (lv === 2) { g.fillStyle = '#d4b57a'; g.globalAlpha = 0.58; brg.push(i); }
       else { g.fillStyle = '#73b0e6'; g.globalAlpha = 0.18; }
       pathPoly(g, cellPolyPx(L, i));
       g.fill();
@@ -774,24 +773,37 @@
     g.restore();
     if (nat.length) {
       g.save();
-      g.globalAlpha = 0.48;
+      g.globalAlpha = 0.5;
       this.outline(L, nat, '#4e7f34', Math.max(1.2, L.inr * 0.14));
       g.restore();
     }
     if (brg.length) {
       g.save();
-      g.globalAlpha = 0.72;
+      g.globalAlpha = 0.76;
       this.outline(L, brg, '#8f7242', Math.max(1.2, L.inr * 0.14));
       g.restore();
     }
-    // 钻石坛 / 绿宝石圣坛的争夺范围：谁的棋子多就描谁的颜色
+    // 虚空风暴预警：下轮即将崩塌沉入虚空的岛屿边缘描紫红警戒色
+    var warn = Engine.stormWarningCells(state);
+    if (warn.length) {
+      g.save();
+      g.fillStyle = '#c83264';
+      g.globalAlpha = 0.22;
+      warn.forEach(function (i) { pathPoly(g, cellPolyPx(L, i)); g.fill(); });
+      g.globalAlpha = 0.72;
+      this.outline(L, warn, '#d92b5c', Math.max(1.4, L.inr * 0.15), [L.k * 0.16, L.k * 0.14]);
+      g.restore();
+    }
+    // 钻石坛 / 绿宝石圣坛的争夺范围
     sg.gens.forEach(function (gen) {
+      if (gen.alive === false) return;
       var h = Engine.genHolder(state, gen), area = genArea(state, gen);
       g.save();
       g.globalAlpha = h >= 0 ? 0.85 : 0.42;
       self.outline(L, area, h >= 0 ? colorOf(h) : palette.ink, Math.max(1.2, L.inr * (h >= 0 ? 0.16 : 0.1)), [L.k * 0.2, L.k * 0.16]);
       g.restore();
     });
+    // 活床 8 格床环（挂陷阱时描亮金色虚线）
     state.players.forEach(function (pl, p) {
       if (!pl.coreAlive) return;
       g.save();
@@ -799,7 +811,7 @@
       g.globalAlpha = 0.16;
       pl.coreRing.forEach(function (i) { if (state.board[i] === EMPTY) { pathPoly(g, cellPolyPx(L, i)); g.fill(); } });
       g.globalAlpha = 0.85;
-      self.outline(L, pl.coreRing.concat(pl.core), pl.bedShield ? '#25d0f2' : colorOf(p), Math.max(1.5, L.inr * 0.16), [L.k * 0.18, L.k * 0.12]);
+      self.outline(L, pl.coreRing.concat(pl.core), pl.trap ? '#f0b429' : colorOf(p), Math.max(1.5, L.inr * 0.16), [L.k * 0.18, L.k * 0.12]);
       g.restore();
     });
   };
@@ -819,9 +831,9 @@
   }
   var GEN_LOOK = { diamond: ['#2aa7c2', '💎'], emerald: ['#2fae63', '💚'] };
 
-  // 床、床盾、资源坛、TNT 刷新点、脆化棋子提示、上一步特效动画、瞄准与试放预览
+  // 床、基地陷阱、资源坛、火药桶底座、脆化棋子提示、上一步特效动画、瞄准与试放预览
   BoardView.prototype.drawSiege = function (L, state, ov, anim, now, colorOf) {
-    var g = this.ctx, self = this, sg = state.siege, K = Engine.WORD;
+    var g = this.ctx, self = this, sg = state.siege, K = Engine.WORD, IT = Engine.ITEM;
     var center = function (cells) {
       var x = 0, y = 0;
       cells.forEach(function (i) { var c = cellCenterPx(L, i); x += c[0] / cells.length; y += c[1] / cells.length; });
@@ -839,14 +851,14 @@
     var fire = function (x, y, rad, a) {
       if (a <= 0) return;
       var grd = g.createRadialGradient(x, y, 0, x, y, rad);
-      grd.addColorStop(0, 'rgba(255,240,180,' + (0.95 * a).toFixed(3) + ')');
-      grd.addColorStop(0.5, 'rgba(255,140,40,' + (0.7 * a).toFixed(3) + ')');
-      grd.addColorStop(1, 'rgba(255,60,20,0)');
+      grd.addColorStop(0, 'rgba(255,244,190,' + (0.95 * a).toFixed(3) + ')');
+      grd.addColorStop(0.5, 'rgba(255,125,35,' + (0.75 * a).toFixed(3) + ')');
+      grd.addColorStop(1, 'rgba(255,40,15,0)');
       g.fillStyle = grd;
       g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
     };
-    // 2×2 床：主人颜色床框 + 暖白床单 + 🛏️，若有钻石床盾则描亮青色护盾框并标 🛡️
-    var drawBed = function (cells, col, alpha, shielded) {
+    // 2×2 床：主人颜色床框 + 暖白床单 + 🛏️，挂基地陷阱时角标 ⚡
+    var drawBed = function (cells, col, alpha, trapped) {
       var a = alpha == null ? 1 : alpha;
       cells.forEach(function (i) { self.drawCell(L, i, col, a); });
       var c = center(cells), span = L.k * 1.48;
@@ -858,7 +870,7 @@
       if (g.roundRect) g.roundRect(-span / 2, -span / 2, span, span, L.k * 0.28); else g.rect(-span / 2, -span / 2, span, span);
       g.fill();
       g.lineWidth = Math.max(1.5, L.inr * 0.16);
-      g.strokeStyle = shielded ? '#25d0f2' : col;
+      g.strokeStyle = trapped ? '#f0b429' : col;
       g.stroke();
       g.font = (L.k * 1.15).toFixed(1) + 'px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
       g.textAlign = 'center';
@@ -867,27 +879,36 @@
       g.restore();
       g.save();
       g.globalAlpha = a;
-      self.outline(L, cells, shielded ? '#25d0f2' : 'rgba(255,255,255,0.95)', Math.max(1.8, L.inr * (shielded ? 0.28 : 0.18)));
+      self.outline(L, cells, trapped ? '#f0b429' : 'rgba(255,255,255,0.95)', Math.max(1.8, L.inr * (trapped ? 0.26 : 0.18)));
       g.restore();
-      if (shielded) emoji(c[0] + L.k * 0.56, c[1] - L.k * 0.56, L.k * 0.72, '🛡️', a);
+      if (trapped) emoji(c[0] + L.k * 0.56, c[1] - L.k * 0.56, L.k * 0.72, '⚡', a);
     };
-    // 脆化提示：纯悬空在虚空里的棋子、或已无床者的棋子，边缘画细虚线提示「一碰即碎」
+    // 脆化提示：悬空虚空、失床棋子、或当前行动方持⚔️锋利时敌方石桥棋子，边缘标细虚线
     if (sg.pieces && sg.pieces.length) {
-      var fragCells = [];
+      var fragCells = [], sharpCells = [];
       sg.pieces.forEach(function (rec) {
         if (!rec.alive) return;
-        if (Engine.isFragilePiece(state, rec.id)) rec.cells.forEach(function (ci) { fragCells.push(ci); });
+        if (Engine.isFragilePiece(state, rec.id, -1)) rec.cells.forEach(function (ci) { fragCells.push(ci); });
+        else if (rec.owner !== state.current && Engine.isFragilePiece(state, rec.id, state.current)) {
+          rec.cells.forEach(function (ci) { sharpCells.push(ci); });
+        }
       });
       if (fragCells.length) {
         g.save();
-        g.globalAlpha = 0.58;
+        g.globalAlpha = 0.62;
         this.outline(L, fragCells, '#fff', Math.max(1.2, L.inr * 0.13), [L.k * 0.16, L.k * 0.16]);
         g.restore();
       }
+      if (sharpCells.length) {
+        g.save();
+        g.globalAlpha = 0.78;
+        this.outline(L, sharpCells, '#ffcf40', Math.max(1.4, L.inr * 0.15), [L.k * 0.14, L.k * 0.14]);
+        g.restore();
+      }
     }
-    // 中央圣岛空着的 TNT 刷新底座
+    // 中央圣岛空着的火药桶刷新底座
     (sg.spawners || []).forEach(function (sp) {
-      if (state.board[sp.cell] !== EMPTY) return;
+      if (sg.island[sp.cell] === 0 || state.board[sp.cell] !== EMPTY) return;
       var sc = cellCenterPx(L, sp.cell);
       g.save();
       g.strokeStyle = 'rgba(220,75,45,0.5)';
@@ -897,12 +918,13 @@
       g.restore();
       emoji(sc[0], sc[1], L.k * 0.45, '🧨', 0.28);
     });
-    // 上一步的效果进度（落子落地后开始）
+    // 上一步的效果进度
     var fx = -1;
     if (anim && FX_MS && state.lastMove && state.lastMove.siege) fx = clamp((now - anim.t0 - PLACE_MS * LAND_T) / FX_MS, 0, 1);
     var events = fx >= 0 && fx < 1 ? state.lastMove.siege : [];
     // 资源坛
     sg.gens.forEach(function (gen) {
+      if (gen.alive === false) return;
       var look = GEN_LOOK[gen.kind];
       if (!look) return;
       gen.cells.forEach(function (i) { self.drawCell(L, i, look[0]); });
@@ -914,45 +936,76 @@
     // 床
     state.players.forEach(function (pl, p) {
       if (!pl.coreAlive) return;
-      drawBed(pl.core, colorOf(p), 1, pl.bedShield);
+      drawBed(pl.core, colorOf(p), 1, pl.trap);
       if (ov.ringHit && ov.ringHit.indexOf(p) >= 0) {
         g.save();
         g.globalAlpha = REDUCED_MOTION ? 0.9 : 0.55 + 0.45 * Math.sin(now / 160);
-        self.outline(L, pl.core, pl.bedShield ? '#25d0f2' : '#ff3b3b', Math.max(2.5, L.inr * 0.3));
+        self.outline(L, pl.core, pl.trap ? '#f0b429' : '#ff3b3b', Math.max(2.5, L.inr * 0.3));
         g.restore();
       }
     });
-    // 上一步特效动画：推落虚空的方块、飞出爆炸的 TNT、炸碎/击碎/断桥坠落的整块棋子、碎盾、拆床、搭桥蛋
-    var slideE = 1 - Math.pow(1 - clamp(fx / 0.4, 0, 1), 3), boomT = clamp((fx - 0.3) / 0.7, 0, 1);
+    // 上一步特效动画：火球飞行、爆炸与石桥碎裂、破防、基地陷阱、击碎、断桥坠落、拆床
+    var flyT = clamp(fx / 0.35, 0, 1), boomT = clamp((fx - 0.22) / 0.78, 0, 1);
     events.forEach(function (e) {
-      if (e.type === 'push') e.moves.forEach(function (mv) {
-        if (!mv.fell && !(mv.kind === K.TNT && mv.detonate)) return;
-        var a = cellCenterPx(L, mv.from), b = cellCenterPx(L, mv.end), d = [(b[0] - a[0]) * (1 - slideE), (b[1] - a[1]) * (1 - slideE)];
-        if (mv.kind === K.TNT && !mv.fell && fx >= 0.4) return;
-        var shrink = mv.fell ? 1 - 0.8 * clamp((fx - 0.4) / 0.6, 0, 1) : 1;
-        g.save();
-        g.translate(-d[0], -d[1]);
-        self.drawCell(L, mv.end, GADGET_LOOK[mv.kind][0], shrink, shrink);
-        if (shrink > 0.4) { var cc = cellCenterPx(L, mv.end); emoji(cc[0], cc[1], L.k * 0.55 * shrink, GADGET_LOOK[mv.kind][1]); }
-        g.restore();
-      });
+      if (e.type === 'item') {
+        if (e.item === IT.FIREBALL && e.path && e.path.length && fx < 0.45) {
+          var a = cellCenterPx(L, e.path[0]), b = cellCenterPx(L, e.path[e.path.length - 1]);
+          var px = a[0] + (b[0] - a[0]) * flyT, py = a[1] + (b[1] - a[1]) * flyT;
+          g.save();
+          g.strokeStyle = 'rgba(255,140,30,' + (0.85 * (1 - flyT * 0.5)).toFixed(3) + ')';
+          g.lineWidth = Math.max(2.5, L.inr * 0.28);
+          g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(px, py); g.stroke();
+          g.restore();
+          emoji(px, py, L.k * 0.72, '🔥', 1);
+        } else if ((e.item === IT.WALL || e.item === IT.OBSIDIAN) && fx < 0.45) {
+          var p0 = fx / 0.45, wc = cellCenterPx(L, e.cell);
+          emoji(wc[0], wc[1] - L.k * 0.5 * (1 - p0), L.k * 0.6, e.item === IT.WALL ? '🧱' : '⬛', 1 - p0);
+        } else if (e.item === IT.BRIDGE && e.cells && e.cells.length && fx < 0.45) {
+          var p1 = fx / 0.45, tip = cellCenterPx(L, e.cells[e.cells.length - 1]);
+          emoji(tip[0], tip[1] - L.k * 0.4 * (1 - p1), L.k * 0.65, '🥚', 1 - p1);
+        } else if (e.item === IT.MEGATNT && fx < 0.45) {
+          var mc = cellCenterPx(L, e.cell);
+          emoji(mc[0], mc[1] - L.k * 0.9 * (1 - flyT), L.k * 0.85, '💥', 1 - flyT * 0.5);
+        }
+      }
       if (e.type === 'boom') {
         e.hit.forEach(function (h) {
+          if (h.cracked) return;
           var col = h.owner >= 0 ? colorOf(h.owner) : GADGET_LOOK[h.kind || K.STONE][0];
           self.drawCell(L, h.cell, col, 1 - boomT, 1 - 0.6 * boomT);
         });
-        if (fx >= 0.3) {
+        (e.bridges || []).forEach(function (bi) {
+          self.drawCell(L, bi, '#d4b57a', 0.8 * (1 - boomT), 1 - 0.7 * boomT);
+        });
+        if (fx >= 0.22) {
           var bc = cellCenterPx(L, e.cell);
-          fire(bc[0], bc[1], L.k * 1.9 * (0.3 + 0.9 * Math.sqrt(boomT)), 1 - boomT);
-          e.hit.forEach(function (h) { if (h.kind === K.TNT) { var hc = cellCenterPx(L, h.cell); fire(hc[0], hc[1], L.k * 1.6 * (0.3 + 0.9 * Math.sqrt(boomT)), 1 - boomT); } });
+          var mult = e.shape === 'mega5' ? 3.0 : e.shape === 'box' ? 2.0 : 1.45;
+          fire(bc[0], bc[1], L.k * mult * (0.3 + 0.9 * Math.sqrt(boomT)), 1 - boomT);
+          e.hit.forEach(function (h) {
+            if (h.kind === K.KEG) { var hc = cellCenterPx(L, h.cell); fire(hc[0], hc[1], L.k * 1.9 * (0.3 + 0.9 * Math.sqrt(boomT)), 1 - boomT); }
+          });
         }
+      }
+      if (e.type === 'trap') {
+        var tc = center(e.cells);
+        e.cells.forEach(function (ci) { self.drawCell(L, ci, colorOf(e.victim), 1 - fx, 1 - 0.65 * fx); });
+        emoji(tc[0], tc[1], L.k * (0.9 + 0.5 * fx), '⚡', 1 - fx);
+      }
+      if (e.type === 'breach') {
+        var sc2 = center(state.players[e.victim].core);
+        g.save();
+        g.strokeStyle = (e.by === 'obsidian' ? 'rgba(168,85,247,' : 'rgba(217,165,43,') + (1 - boomT).toFixed(3) + ')';
+        g.lineWidth = Math.max(2.5, L.inr * 0.35);
+        g.beginPath(); g.arc(sc2[0], sc2[1], L.k * (0.8 + 1.4 * boomT), 0, Math.PI * 2); g.stroke();
+        g.restore();
+        emoji(sc2[0], sc2[1], L.k * (0.85 + 0.45 * boomT), '🛡️', 1 - boomT);
       }
       if (e.type === 'shatter') {
         e.hits.forEach(function (h) {
           var col = colorOf(h.owner);
           h.cells.forEach(function (ci) { self.drawCell(L, ci, col, 1 - fx, 1 - 0.65 * fx); });
           var hc = center(h.cells);
-          emoji(hc[0], hc[1], L.k * (0.75 + 0.4 * fx), h.why === 'void' ? '💨' : '💥', 1 - fx);
+          emoji(hc[0], hc[1], L.k * (0.75 + 0.4 * fx), h.why === 'sharp' ? '⚔️' : h.why === 'void' ? '💨' : '💥', 1 - fx);
         });
       }
       if (e.type === 'collapse') {
@@ -963,17 +1016,8 @@
           emoji(dc[0], dc[1] + L.k * 0.5 * fx, L.k * 0.75, '⬇️', 1 - fx);
         });
       }
-      if (e.type === 'shield') {
-        var sc2 = center(state.players[e.victim].core), tS = e.how === 'tnt' ? boomT : fx;
-        g.save();
-        g.strokeStyle = 'rgba(37,208,242,' + (1 - tS).toFixed(3) + ')';
-        g.lineWidth = Math.max(2.5, L.inr * 0.35);
-        g.beginPath(); g.arc(sc2[0], sc2[1], L.k * (0.8 + 1.4 * tS), 0, Math.PI * 2); g.stroke();
-        g.restore();
-        emoji(sc2[0], sc2[1], L.k * (0.9 + 0.5 * tS), '🛡️', 1 - tS);
-      }
       if (e.type === 'bed') {
-        var core = state.players[e.victim].core, t1 = e.how === 'tnt' ? boomT : fx;
+        var core = state.players[e.victim].core, t1 = e.how === 'touch' ? fx : boomT;
         g.save();
         g.translate(Math.sin(t1 * Math.PI * 8) * L.inr * 0.25 * (1 - t1), 0);
         drawBed(core, colorOf(e.victim), 1 - t1, false);
@@ -981,67 +1025,72 @@
         var c2 = center(core);
         emoji(c2[0], c2[1], L.k * (0.9 + 0.8 * t1), '💥', 1 - t1);
       }
-      if (e.type === 'item' && fx < 0.45) {
-        var p0 = fx / 0.45;
-        if (e.item === Engine.ITEM.WALL || e.item === Engine.ITEM.TNT) {
-          var wc = cellCenterPx(L, e.cell);
-          emoji(wc[0], wc[1] - L.k * 0.55 * (1 - p0), L.k * 0.58, e.item === Engine.ITEM.WALL ? '🧱' : '🧨', 1 - p0);
-        } else if (e.item === Engine.ITEM.BRIDGE && e.cells && e.cells.length) {
-          var tip = cellCenterPx(L, e.cells[e.cells.length - 1]);
-          emoji(tip[0], tip[1] - L.k * 0.4 * (1 - p0), L.k * 0.65, '🥚', 1 - p0);
-        }
-      }
     });
-    // 瞄准：能选的目标格淡淡铺一层，选中的格子画出效果
+    // 瞄准范围高亮与实时落点预览（墙 / 黑曜石 / 8 向搭桥蛋 / 8 向火球 / 3 格抛投超级炸弹）
     var aim = ov.aim;
-    if (aim && aim.range) {
+    if (aim && aim.range && aim.range.length) {
       g.save();
-      g.fillStyle = aim.color;
-      g.globalAlpha = REDUCED_MOTION ? 0.24 : 0.17 + 0.08 * Math.sin(now / 260);
+      g.fillStyle = aim.kind === IT.FIREBALL || aim.kind === IT.MEGATNT ? '#ff6a2a' : aim.kind === IT.OBSIDIAN ? '#7c3aed' : aim.color;
+      g.globalAlpha = REDUCED_MOTION ? 0.2 : (aim.kind === IT.MEGATNT ? 0.11 : 0.17) + 0.06 * Math.sin(now / 260);
       aim.range.forEach(function (i) { pathPoly(g, cellPolyPx(L, i)); g.fill(); });
-      g.globalAlpha = 0.85;
-      this.outline(L, aim.range, aim.color, Math.max(1.5, L.inr * 0.16));
+      g.globalAlpha = aim.kind === IT.MEGATNT ? 0.55 : 0.85;
+      this.outline(L, aim.range, aim.kind === IT.FIREBALL || aim.kind === IT.MEGATNT ? '#ff6a2a' : aim.kind === IT.OBSIDIAN ? '#7c3aed' : aim.color, Math.max(1.4, L.inr * 0.15));
       g.restore();
     }
-    var IT = Engine.ITEM;
     if (aim && aim.at != null && !ov.sim) {
-      if (aim.kind === IT.WALL || aim.kind === IT.TNT) {
-        var lk = GADGET_LOOK[aim.kind === IT.WALL ? K.STONE : K.TNT];
-        this.drawCell(L, aim.at, lk[0], aim.valid ? 0.75 : 0.35);
+      if (aim.kind === IT.WALL || aim.kind === IT.OBSIDIAN) {
+        var lk = GADGET_LOOK[aim.kind === IT.WALL ? K.STONE : K.OBSIDIAN];
+        this.drawCell(L, aim.at, lk[0], aim.valid ? 0.78 : 0.35);
         var ac = cellCenterPx(L, aim.at);
-        emoji(ac[0], ac[1], L.k * 0.55, lk[1], aim.valid ? 0.9 : 0.4);
+        emoji(ac[0], ac[1], L.k * 0.55, lk[1], aim.valid ? 0.92 : 0.4);
         this.outline(L, [aim.at], aim.valid ? palette.ink : palette.danger, Math.max(1.5, L.inr * 0.18), aim.valid ? null : [L.k * 0.2, L.k * 0.14]);
       } else if (aim.kind === IT.BRIDGE) {
         var ray = aim.valid ? Engine.bridgeRay(state, state.current, aim.at) : [aim.at];
         g.save();
         g.fillStyle = aim.valid ? '#d4b57a' : palette.danger;
-        g.globalAlpha = aim.valid ? 0.72 : 0.3;
+        g.globalAlpha = aim.valid ? 0.75 : 0.3;
         ray.forEach(function (i) { pathPoly(g, cellPolyPx(L, i)); g.fill(); });
         g.restore();
         this.outline(L, ray, aim.valid ? '#8f7242' : palette.danger, Math.max(1.5, L.inr * 0.18), aim.valid ? [L.k * 0.18, L.k * 0.12] : null);
         var ec = cellCenterPx(L, ray[ray.length - 1]);
         emoji(ec[0], ec[1], L.k * 0.58, '🥚', aim.valid ? 0.95 : 0.4);
+      } else if (aim.kind === IT.FIREBALL) {
+        var fray = aim.valid ? Engine.fireballRay(state, state.current, aim.at) : null;
+        if (fray) {
+          var pStart = cellCenterPx(L, fray.path[0]), pEnd = cellCenterPx(L, fray.impact);
+          var fShape = state.players[state.current].demo ? 'box' : 'cross';
+          var fArea = Engine.blastArea(state, fray.impact, fShape);
+          g.save();
+          g.fillStyle = '#ff6a2a';
+          g.globalAlpha = 0.34;
+          fArea.forEach(function (i) { pathPoly(g, cellPolyPx(L, i)); g.fill(); });
+          g.strokeStyle = '#ff7b29';
+          g.lineWidth = Math.max(2, L.inr * 0.22);
+          g.setLineDash([L.k * 0.2, L.k * 0.12]);
+          g.globalAlpha = 0.9;
+          g.beginPath(); g.moveTo(pStart[0], pStart[1]); g.lineTo(pEnd[0], pEnd[1]); g.stroke();
+          g.restore();
+          this.outline(L, fArea, '#ff4818', Math.max(1.8, L.inr * 0.2), [L.k * 0.16, L.k * 0.12]);
+          emoji(pEnd[0], pEnd[1], L.k * 0.68, '🔥', 0.95);
+        } else {
+          this.outline(L, [aim.at], palette.danger, Math.max(1.5, L.inr * 0.18), [L.k * 0.2, L.k * 0.14]);
+        }
+      } else if (aim.kind === IT.MEGATNT) {
+        var mShape = state.players[state.current].demo ? 'mega5' : 'box';
+        var mArea = aim.valid ? Engine.blastArea(state, aim.at, mShape) : [aim.at];
+        g.save();
+        g.fillStyle = aim.valid ? '#e63946' : palette.danger;
+        g.globalAlpha = aim.valid ? 0.32 : 0.25;
+        mArea.forEach(function (i) { pathPoly(g, cellPolyPx(L, i)); g.fill(); });
+        g.restore();
+        this.outline(L, mArea, aim.valid ? '#dc2626' : palette.danger, Math.max(2, L.inr * 0.22), [L.k * 0.18, L.k * 0.12]);
+        var tc2 = cellCenterPx(L, aim.at);
+        emoji(tc2[0], tc2[1], L.k * 0.72, '💥', aim.valid ? 0.95 : 0.4);
       }
     }
-    // 试放：方块滑行、停驻、坠落、TNT 3×3 爆炸、击碎、断桥坠落、碎盾、拆床
+    // 试放预测：爆炸范围、破防、触发陷阱、击碎、断桥坠落、拆床
     var sim = ov.sim;
     if (!sim) return;
-    g.save();
-    g.strokeStyle = palette.ink;
-    g.lineWidth = Math.max(1.5, L.inr * 0.12);
-    g.setLineDash([L.k * 0.16, L.k * 0.12]);
-    g.globalAlpha = 0.8;
-    sim.pushes.forEach(function (q) {
-      var a = cellCenterPx(L, q.from), b = cellCenterPx(L, q.end);
-      g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
-    });
-    g.restore();
-    sim.pushes.forEach(function (q) {
-      var c = cellCenterPx(L, q.end);
-      if (q.fell) emoji(c[0], c[1], L.k * 0.6, '⬇️', 0.85);
-      else if (q.kind === K.STONE) self.drawCell(L, q.end, GADGET_LOOK[K.STONE][0], 0.5);
-      else if (q.parked) { self.drawCell(L, q.end, GADGET_LOOK[K.TNT][0], 0.5); emoji(c[0], c[1], L.k * 0.55, '🧨', 0.85); }
-    });
     sim.blasts.forEach(function (cells) {
       g.save();
       g.fillStyle = '#ff5a2a';
@@ -1050,20 +1099,25 @@
       g.restore();
       self.outline(L, cells, '#ff5a2a', Math.max(2, L.inr * 0.2), [L.k * 0.18, L.k * 0.12]);
     });
+    (sim.traps || []).forEach(function (tr) {
+      self.outline(L, tr.cells, '#f0b429', Math.max(2, L.inr * 0.24), [L.k * 0.16, L.k * 0.12]);
+      var tc3 = center(tr.cells);
+      emoji(tc3[0], tc3[1], L.k * 0.72, '⚡', 0.95);
+    });
     (sim.shatters || []).forEach(function (h) {
       self.outline(L, h.cells, '#ff3b3b', Math.max(1.8, L.inr * 0.22), [L.k * 0.16, L.k * 0.12]);
       var hc = center(h.cells);
-      emoji(hc[0], hc[1], L.k * 0.62, h.why === 'void' ? '💨' : '💥', 0.9);
+      emoji(hc[0], hc[1], L.k * 0.62, h.why === 'sharp' ? '⚔️' : h.why === 'void' ? '💨' : '💥', 0.9);
     });
     (sim.collapses || []).forEach(function (dr) {
       self.outline(L, dr.cells, '#ff8a2a', Math.max(1.8, L.inr * 0.2), [L.k * 0.16, L.k * 0.12]);
       var dc = center(dr.cells);
       emoji(dc[0], dc[1], L.k * 0.62, '⬇️', 0.9);
     });
-    (sim.shields || []).forEach(function (q) {
+    (sim.breaches || []).forEach(function (q) {
       g.save();
       g.globalAlpha = REDUCED_MOTION ? 0.9 : 0.55 + 0.45 * Math.sin(now / 160);
-      self.outline(L, state.players[q].core, '#25d0f2', Math.max(2.5, L.inr * 0.32));
+      self.outline(L, state.players[q].core, '#a855f7', Math.max(2.5, L.inr * 0.3));
       g.restore();
     });
     sim.beds.forEach(function (q) {
@@ -1274,21 +1328,45 @@
   GADGET_LOOK[Engine.WORD.PAINT] = ['#b46ad0', '🎨'];
   GADGET_LOOK[Engine.WORD.SHIELD] = ['#5f86b3', '🛡️'];
   GADGET_LOOK[Engine.WORD.STAR] = ['#d9a52b', '⭐'];
-  // 空岛床战：墙、TNT
+  // 空岛床战：石墙、黑曜石、火药桶
   GADGET_LOOK[Engine.WORD.STONE] = ['#8a8279', '🧱'];
-  GADGET_LOOK[Engine.WORD.TNT] = ['#c8372d', '🧨'];
-  // 空岛床战的商店
+  GADGET_LOOK[Engine.WORD.OBSIDIAN] = ['#3b2554', '⬛'];
+  GADGET_LOOK[Engine.WORD.KEG] = ['#c8372d', '🧨'];
+  // 空岛床战：三资源商店与团队升级
+  var RES_ICON = { gold: '🪙', dia: '💎', em: '💚' };
   var ITEM_ICON = {};
   ITEM_ICON[Engine.ITEM.WALL] = '🧱';
   ITEM_ICON[Engine.ITEM.BRIDGE] = '🥚';
-  ITEM_ICON[Engine.ITEM.TNT] = '🧨';
+  ITEM_ICON[Engine.ITEM.FIREBALL] = '🔥';
+  ITEM_ICON[Engine.ITEM.OBSIDIAN] = '⬛';
   ITEM_ICON[Engine.ITEM.PEARL] = '🔮';
+  ITEM_ICON[Engine.ITEM.MEGATNT] = '💥';
+  ITEM_ICON[Engine.ITEM.FORGE] = '⚒️';
+  ITEM_ICON[Engine.ITEM.TRAP] = '⚡';
+  ITEM_ICON[Engine.ITEM.SHARP] = '⚔️';
+  ITEM_ICON[Engine.ITEM.DEMO] = '💣';
   var ITEM_KEY = {};
   ITEM_KEY[Engine.ITEM.WALL] = 'wall';
   ITEM_KEY[Engine.ITEM.BRIDGE] = 'bridge';
-  ITEM_KEY[Engine.ITEM.TNT] = 'tnt';
+  ITEM_KEY[Engine.ITEM.FIREBALL] = 'fireball';
+  ITEM_KEY[Engine.ITEM.OBSIDIAN] = 'obsidian';
   ITEM_KEY[Engine.ITEM.PEARL] = 'pearl';
-  var SHOP = [Engine.ITEM.WALL, Engine.ITEM.BRIDGE, Engine.ITEM.TNT, Engine.ITEM.PEARL];
+  ITEM_KEY[Engine.ITEM.MEGATNT] = 'megatnt';
+  ITEM_KEY[Engine.ITEM.FORGE] = 'forge';
+  ITEM_KEY[Engine.ITEM.TRAP] = 'trap';
+  ITEM_KEY[Engine.ITEM.SHARP] = 'sharp';
+  ITEM_KEY[Engine.ITEM.DEMO] = 'demo';
+  var INSTANT_ITEMS = {};
+  INSTANT_ITEMS[Engine.ITEM.PEARL] = true;
+  INSTANT_ITEMS[Engine.ITEM.FORGE] = true;
+  INSTANT_ITEMS[Engine.ITEM.TRAP] = true;
+  INSTANT_ITEMS[Engine.ITEM.SHARP] = true;
+  INSTANT_ITEMS[Engine.ITEM.DEMO] = true;
+  var SHOP_GROUPS = [
+    { res: 'gold', icon: '🪙', items: [Engine.ITEM.WALL, Engine.ITEM.BRIDGE, Engine.ITEM.FIREBALL] },
+    { res: 'em', icon: '💚', items: [Engine.ITEM.OBSIDIAN, Engine.ITEM.PEARL, Engine.ITEM.MEGATNT] },
+    { res: 'dia', icon: '💎', items: [Engine.ITEM.FORGE, Engine.ITEM.TRAP, Engine.ITEM.SHARP, Engine.ITEM.DEMO] }
+  ];
   function blockColor(kind, ownerColor) {
     if (GADGET_LOOK[kind]) return GADGET_LOOK[kind][0];
     return kind === Engine.WORD.NOUN && ownerColor ? ownerColor : NEUTRAL_WORD_COLOR;
@@ -2256,31 +2334,36 @@
     return notes;
   }
 
-  // 空岛床战：买东西、推下虚空、爆炸、击碎、断桥坠落、碎盾、拆床、全员碎床、出局的提示
+  // 空岛床战：道具、爆炸、破防、基地陷阱、击碎、断桥坠落、拆床、绿宝石狂潮、全床碎裂、虚空风暴与出局提示
   function siegeNote(st, ev, notes) {
     var who = function (q) { return nameOf(st.players[q]); };
     if (ev.type === 'item') {
       notes.push(t('siege.buy.' + ITEM_KEY[ev.item], { name: who(ev.player) }));
-    } else if (ev.type === 'push') {
-      var fell = ev.moves.filter(function (m) { return m.fell; }).length;
-      if (fell) notes.push(t('siege.fell', { name: who(ev.player), n: fell }));
     } else if (ev.type === 'boom') {
       notes.push(t('siege.boom', { name: who(ev.player), n: ev.hit.length }));
       sound('boom');
+    } else if (ev.type === 'breach') {
+      notes.push(t('siege.breach', { name: who(ev.player), victim: who(ev.victim) }));
+      sound('hit');
+    } else if (ev.type === 'trap') {
+      notes.push(t('siege.trap', { name: who(ev.victim), owner: who(ev.owner) }));
+      sound('hit');
     } else if (ev.type === 'shatter') {
       notes.push(t('siege.shatter', { name: who(ev.player), n: ev.hits.length }));
       sound('hit');
     } else if (ev.type === 'collapse') {
       notes.push(t('siege.collapse', { n: ev.drops.length }));
-    } else if (ev.type === 'shield') {
-      notes.push(t('siege.shield', { name: who(ev.player), victim: who(ev.victim) }));
-      sound('hit');
     } else if (ev.type === 'bed') {
-      notes.push(t(ev.how === 'tnt' ? 'siege.bedTnt' : 'siege.bed', { name: who(ev.player), victim: who(ev.victim) }));
+      notes.push(t(ev.how === 'touch' ? 'siege.bed' : 'siege.bedBlast', { name: who(ev.player), victim: who(ev.victim) }));
       sound('hit');
+    } else if (ev.type === 'surge') {
+      notes.push(t('siege.surge'));
+      sound('select');
     } else if (ev.type === 'sudden') {
       notes.push(t('siege.sudden'));
       sound('boom');
+    } else if (ev.type === 'storm') {
+      notes.push(t('siege.storm'));
     } else if (ev.type === 'out') {
       notes.push(t('siege.out', { name: who(ev.player) }));
     } else if (ev.type === 'pass') {
@@ -2296,14 +2379,16 @@
     if (off.length) out.push(t('law.off', { s: off.map(function (l) { return lawText(st, l); }).join(t('list.sep')) }));
     return out.join(t('list.sep'));
   }
-  // 没在试放时，提示栏列出现在成立的句子
+  // 没在试放时，提示栏列出现在成立的句子或空岛三幕阶段进度
   function lawsNow() {
     var st = game.state;
     if (st && st.siege && !st.over) {
       var sg = st.siege;
       var head = sg.suddenTriggered
-        ? t('siege.roundSudden', { n: sg.round })
-        : t('siege.round', { n: sg.round, sd: sg.suddenDeath });
+        ? t('siege.phaseStorm', { n: sg.round })
+        : sg.surgeTriggered
+          ? t('siege.phaseSurge', { n: sg.round, sd: sg.suddenDeath })
+          : t('siege.phaseRush', { n: sg.round, sr: sg.surgeRound, sd: sg.suddenDeath });
       return head + '\n' + t('siege.legend');
     }
     if (!st || !st.pieceAt || st.over) return '';
@@ -2801,42 +2886,70 @@
     return Engine.withItem(st, game.item, function (s, bad) { return bad || Engine.checkPlacement(s, s.current, m.piece, m.orient, m.x, m.y, m.z); });
   }
 
-  // 角点、每块棋子能不能下（据点战用了物资后会变）
+  // 角点、每块棋子能不能下（空岛床战用了物资后会变）
   function computeAnchors() {
     var st = game.state, pl = cur();
     var calc = function (s) {
       var forb = Engine.forbiddenMask(s.board, s.topo, s.current);
-      return { anchors: Engine.anchorMask(s.board, s.topo, s.current, s.players[s.current], forb), per: Engine.movesPerPiece(s, s.current) };
+      return { anchors: Engine.anchorMask(s.board, s.topo, s.current, s.players[s.current], forb, s), per: Engine.movesPerPiece(s, s.current) };
     };
     var r = st.siege && game.item ? Engine.withItem(st, game.item, calc) : calc(st);
     game.anchors = r.anchors;
     game.perPiece = r.per;
     game.anchorDots = game.anchors.list;
-    // 推字 TELE、据点战的珍珠：远处也能下，不再标角点
     if (pl.tele && pl.placed > 0 && !pl.wiped) game.anchorDots = [];
     if (st.siege && game.item && game.item.k === Engine.ITEM.PEARL) game.anchorDots = [];
   }
 
   function itemName(kind) { return t('item.' + ITEM_KEY[kind]); }
+  function itemOwned(pl, kind) {
+    var I = Engine.ITEM;
+    return (kind === I.FORGE && pl.forge) || (kind === I.TRAP && pl.trap) || (kind === I.SHARP && pl.sharp) || (kind === I.DEMO && pl.demo);
+  }
+  function itemDescDefault() {
+    if (game.aiming != null) return t('item.aim.' + ITEM_KEY[game.aiming]);
+    if (game.item != null) return t('item.tip.' + ITEM_KEY[game.item.k]);
+    return t('item.idle');
+  }
+  function setItemDesc(kind) {
+    var el = $('items') && $('items').querySelector('.items-desc');
+    if (el) el.textContent = kind ? t('item.tip.' + ITEM_KEY[kind]) : itemDescDefault();
+  }
 
-  // 点商店里的东西：要选位置的先进入瞄准状态；珍珠直接备好；再点一次取消
+  // 点商店里的道具或团队升级：无目标的直接备好；需选目标的进入瞄准；再点一次取消
   function pickItem(kind) {
     if (!canAct() || !game.state.siege || !ITEM_KEY[kind]) return;
     if ((game.item && game.item.k === kind) || game.aiming === kind) { clearItem(true); return; }
-    if (cur().res < Engine.PRICE[kind]) { toast(t('item.poor', { n: Engine.PRICE[kind] }), 'warn'); sound('bad'); return; }
+    var pl = cur(), cost = Engine.ITEM_COST[kind];
+    if (itemOwned(pl, kind)) return;
+    if (pl[cost.r] < cost.c) {
+      toast(t('item.poor', { res: RES_ICON[cost.r], n: cost.c }), 'warn');
+      sound('bad');
+      return;
+    }
+    if (INSTANT_ITEMS[kind] && Engine.itemCheck(game.state, game.state.current, { k: kind })) {
+      toast(t('item.cantUse'), 'warn');
+      sound('bad');
+      return;
+    }
     game.item = null;
     game.aiming = null;
     game.aimRange = null;
-    if (kind === Engine.ITEM.PEARL) {
+    if (INSTANT_ITEMS[kind]) {
       game.item = { k: kind };
       itemChanged();
-      toast(t('item.ready.pearl'));
+      toast(kind === Engine.ITEM.PEARL ? t('item.ready.pearl') : t('item.ready', { item: itemName(kind) }));
     } else {
+      var targets = aimTargets(kind);
+      if (!targets.length) {
+        toast(t('item.badTarget.' + ITEM_KEY[kind]), 'warn');
+        sound('bad');
+        return;
+      }
       game.aiming = kind;
-      game.aimRange = aimTargets(kind);
+      game.aimRange = targets;
       computeAnchors();
       toast(t('item.aim.' + ITEM_KEY[kind]));
-      // 手机上棋盘可能滚出了屏幕：瞄准要点棋盘，滚回来
       var bw = $('board-wrap').getBoundingClientRect();
       if (bw.top < -bw.height * 0.25 || bw.bottom > window.innerHeight + bw.height * 0.25) $('board-wrap').scrollIntoView({ behavior: REDUCED_MOTION ? 'auto' : 'smooth', block: 'center' });
     }
@@ -2897,7 +3010,7 @@
 
   // 棋盘上的瞄准预览
   function aimOverlay(color) {
-    var st = game.state, pl = cur();
+    var st = game.state;
     if (game.aiming != null) {
       var at = cellIdxOf(st, game.hover);
       return {
@@ -2909,7 +3022,7 @@
     return null;
   }
 
-  // 试放的棋子碰到了谁的据点圈
+  // 试放的棋子碰到了谁的床环
   function ringHits(st, cells) {
     var out = [];
     st.players.forEach(function (q, qi) {
@@ -2919,22 +3032,37 @@
     return out;
   }
 
-  // 商店：床/床盾、💰、钻石数，四样东西按价钱排好，钱不够就点不了
+  // 三资源指令栏：状态条（床/增益 + 🪙/💎/💚）+ 三组按钮（战术商店 / 绿宝石神装 / 钻石团队升级）+ 实时说明条
   function renderItems(owner, active) {
     var box = $('items');
     var st = game.state;
     box.hidden = !st.siege;
     if (box.hidden) return;
-    var res = owner.res || 0, dias = Engine.diamondCount(st, owner.index);
-    var bedIcon = !owner.coreAlive ? '💔' : owner.bedShield ? '🛏️🛡️' : '🛏️';
-    var html = '<span class="items-hp" title="' + escapeHtml(t('item.res')) + '">' + bedIcon + ' 💰' + res + (dias ? ' 💎' + dias : '') + '</span>' +
-      SHOP.map(function (kind) {
+    var bedIcon = !owner.coreAlive ? '💔' : (owner.trap ? '🛏️⚡' : '🛏️');
+    var ups = (owner.forge ? '⚒️' : '') + (owner.sharp ? '⚔️' : '') + (owner.demo ? '💣' : '');
+    var bar = '<div class="items-bar">' +
+      '<span class="items-hp" title="' + escapeHtml(t('item.res')) + '">' + bedIcon + (ups ? ' ' + ups : '') + '</span>' +
+      '<span class="items-res">' +
+        '<span class="res-pill gold">🪙' + (owner.gold || 0) + '</span>' +
+        '<span class="res-pill dia">💎' + (owner.dia || 0) + '</span>' +
+        '<span class="res-pill em">💚' + (owner.em || 0) + '</span>' +
+      '</span></div>';
+    var rows = SHOP_GROUPS.map(function (grp) {
+      var btns = grp.items.map(function (kind) {
         var on = (game.item && game.item.k === kind) || game.aiming === kind;
-        var price = Engine.PRICE[kind], poor = res < price;
-        return '<button type="button" class="item-btn' + (on ? ' on' : '') + (poor ? ' poor' : '') + '" data-k="' + kind + '"' + (active && (!poor || on) ? '' : ' disabled') +
+        var owned = itemOwned(owner, kind);
+        var cost = Engine.ITEM_COST[kind], poor = !owned && (owner[cost.r] || 0) < cost.c;
+        var cant = owned || poor || (INSTANT_ITEMS[kind] && !on && !!Engine.itemCheck(st, owner.index, { k: kind }));
+        var costText = owned ? '✓' : String(cost.c);
+        return '<button type="button" class="item-btn' + (on ? ' on' : '') + (owned ? ' owned' : '') + (poor ? ' poor' : '') + '" data-k="' + kind + '"' +
+          (active && (!cant || on) ? '' : ' disabled') +
           ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[kind])) + '" aria-pressed="' + on + '">' +
-          '<i aria-hidden="true">' + ITEM_ICON[kind] + '</i><span>' + escapeHtml(itemName(kind)) + '</span><b>💰' + price + '</b></button>';
+          '<i aria-hidden="true">' + ITEM_ICON[kind] + '</i><span>' + escapeHtml(itemName(kind)) + '</span><b>' + costText + '</b></button>';
       }).join('');
+      return '<div class="items-grp' + (grp.items.length > 3 ? ' cols-4' : '') + '"><span class="items-lbl" title="' + escapeHtml(t('item.grp.' + grp.res)) + '">' + grp.icon + '</span>' + btns + '</div>';
+    }).join('');
+    var desc = '<div class="items-desc">' + escapeHtml(itemDescDefault()) + '</div>';
+    var html = bar + rows + desc;
     if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
   }
 
@@ -3094,25 +3222,25 @@
     return val;
   }
   // 机关阵、推字：拿着棋子悬停时，说出放在这里会吃掉谁的哪几块、句子怎么变
-  // 空岛床战：在副本上真的走一遍这一步，看方块怎么滑、TNT 炸到哪、拆谁的床
+  // 空岛床战：在副本上推演这一步，预览爆炸、破防、触发陷阱、击碎、断桥坠落与拆床
   var siegeSimPrev = null;
   function siegeSim(st, m) {
     var key = st.actions.length + '|' + m.piece + '|' + m.orient + '|' + m.x + '|' + m.y + '|' + JSON.stringify(game.item || null);
     if (siegeSimPrev && siegeSimPrev.st === st && siegeSimPrev.key === key) return siegeSimPrev.val;
     var s2 = Engine.cloneState(st), act = { type: 'place', piece: m.piece, orient: m.orient, x: m.x, y: m.y };
     if (game.item) act.item = game.item;
-    var val = { pushes: [], blasts: [], beds: [], shields: [], shatters: [], collapses: [], hit: 0 };
+    var val = { blasts: [], beds: [], breaches: [], traps: [], shatters: [], collapses: [], hit: 0 };
     if (!Engine.applyAction(s2, act)) {
       (s2.lastMove.siege || []).forEach(function (e) {
-        if (e.type === 'push') e.moves.forEach(function (mv) { if (mv.moved) val.pushes.push(mv); });
         if (e.type === 'boom') {
-          val.blasts.push(Engine.blastCells(st, e.cell));
-          e.hit.forEach(function (h) { if (h.kind === Engine.WORD.TNT) val.blasts.push(Engine.blastCells(st, h.cell)); });
+          val.blasts.push(Engine.blastArea(st, e.cell, e.shape || 'box'));
+          e.hit.forEach(function (h) { if (h.kind === Engine.WORD.KEG) val.blasts.push(Engine.blastArea(st, h.cell, 'box')); });
           val.hit += e.hit.filter(function (h) { return h.owner >= 0; }).length;
         }
+        if (e.type === 'trap') val.traps.push(e);
         if (e.type === 'shatter') e.hits.forEach(function (h) { val.shatters.push(h); });
         if (e.type === 'collapse') e.drops.forEach(function (dr) { val.collapses.push(dr); });
-        if (e.type === 'shield') val.shields.push(e.victim);
+        if (e.type === 'breach') val.breaches.push(e.victim);
         if (e.type === 'bed') val.beds.push(e.victim);
       });
     }
@@ -3126,12 +3254,11 @@
     if (!m || placeCheck(st, m) !== null) return '';
     var sim = siegeSim(st, m), parts = [];
     sim.beds.forEach(function (q) { parts.push(t('siege.pvBed', { victim: nameOf(st.players[q]) })); });
-    sim.shields.forEach(function (q) { parts.push(t('siege.pvShield', { victim: nameOf(st.players[q]) })); });
+    sim.breaches.forEach(function (q) { parts.push(t('siege.pvBreach', { victim: nameOf(st.players[q]) })); });
+    sim.traps.forEach(function (tr) { parts.push(t('siege.pvTrap', { owner: nameOf(st.players[tr.owner]) })); });
     if (sim.blasts.length) parts.push(t('siege.pvBoom', { n: sim.hit }));
     if (sim.shatters.length) parts.push(t('siege.pvShatter', { n: sim.shatters.length }));
     if (sim.collapses.length) parts.push(t('siege.pvCollapse', { n: sim.collapses.length }));
-    var fell = sim.pushes.filter(function (q) { return q.fell; }).length;
-    if (fell) parts.push(t('siege.pvFell', { n: fell }));
     return parts.length ? t('infect.preview', { s: parts.join(t('list.sep')) }) : '';
   }
 
@@ -3330,14 +3457,15 @@
         (st.laws || []).forEach(function (l) { var w = wordText(l.kind); if (l.target === p && tagsI.indexOf(w) < 0) tagsI.push(w); });
         stateText += '<span class="pcard-tags">' + tagsI.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
       }
-      // 空岛床战：床/床盾、钱、钻石、陆地格、拆床数
+      // 空岛床战：床/陷阱、三资源（🪙💎💚）、已购升级（⚒️⚔️💣）、拆床数
       if (st.siege) {
-        var diasP = Engine.diamondCount(st, p);
-        var bedTag = !pl.coreAlive ? '💔' : pl.bedShield ? '🛏️🛡️' : '🛏️';
-        var tagsS = [bedTag, '💰' + pl.res];
-        if (diasP) tagsS.push('💎' + diasP);
-        tagsS.push(th('card.island', { n: Engine.islandCells(st, p) }));
-        if (st.siege.kills[p]) tagsS.push('⚔️' + st.siege.kills[p]);
+        var bedTag = !pl.coreAlive ? '💔' : pl.trap ? '🛏️⚡' : '🛏️';
+        var tagsS = [bedTag, '🪙' + (pl.gold || 0)];
+        if (pl.dia) tagsS.push('💎' + pl.dia);
+        if (pl.em) tagsS.push('💚' + pl.em);
+        var upTag = (pl.forge ? '⚒️' : '') + (pl.sharp ? '⚔️' : '') + (pl.demo ? '💣' : '');
+        if (upTag) tagsS.push(upTag);
+        if (st.siege.kills[p]) tagsS.push('☠️' + st.siege.kills[p]);
         stateText += '<span class="pcard-tags">' + tagsS.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
       }
       return '<div class="pcard' + (current ? ' current' : '') + (pl.done ? ' done' : '') + (viewing === pl ? ' viewing' : '') +
@@ -5244,6 +5372,15 @@
       var b = e.target.closest('.item-btn');
       if (b && !b.disabled) pickItem(+b.dataset.k);
     });
+    $('items').addEventListener('mouseover', function (e) {
+      var b = e.target.closest('.item-btn');
+      if (b) setItemDesc(+b.dataset.k);
+    });
+    $('items').addEventListener('focusin', function (e) {
+      var b = e.target.closest('.item-btn');
+      if (b) setItemDesc(+b.dataset.k);
+    });
+    $('items').addEventListener('mouseleave', function () { setItemDesc(null); });
     $('join-code').addEventListener('keydown', function (e) { if (e.key === 'Enter') doJoin(); });
     $('rejoin-room').addEventListener('click', function () {
       var last = load(STORE_ONLINE);
