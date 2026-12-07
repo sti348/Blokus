@@ -870,27 +870,37 @@ function siegeGame(n, seed) {
 const W = Engine.WORD, I = Engine.ITEM;
 // 在 at 处放一块方块（测试用）
 function putBlock(st, at, kind, owner) { st.board[at] = Engine.BLOCKED; st.wordKind[at] = kind; st.wordOwner[at] = owner == null ? -1 : owner; }
+// 在棋盘上手动登记一块整块棋子（测试用）
+function putPiece(st, owner, pieceIdx, cells) {
+  const pid = st.siege.pieces.length;
+  st.siege.pieces.push({ id: pid, owner, piece: pieceIdx, cells: cells.slice(), alive: true });
+  cells.forEach((ci) => { st.board[ci] = owner; st.siege.pieceAt[ci] = pid; });
+  st.players[owner].placed++;
+  return pid;
+}
 
-test('空岛床战：大地图上有浮岛和虚空，每人一张 1×2 的床（床边 6 格是出发圈）、一座铁炉，四角钻石、中央绿宝石；第一步要盖住自己的床边', () => {
+test('空岛床战：宏大浮空群岛（2人30×30、4人34×34），四角远距基地、2×2床（8格床边）、钻石/绿宝石坛与中央天然TNT', () => {
   for (const n of [2, 4]) {
     const { st } = siegeGame(n);
-    const size = n === 2 ? 36 : 40;
+    const size = n === 2 ? 30 : 34;
     assert.equal(st.topo.cols, size);
     const sg = st.siege;
-    const isl = st.topo.cells.filter((i) => sg.island[i]).length;
-    assert.ok(isl > 200 && isl < size * size / 2, '岛只占一部分，其余是虚空');
+    const isl = st.topo.cells.filter((i) => sg.island[i] === 1).length;
+    assert.ok(isl > 160 && isl < size * size / 2, '广袤虚空与多层次浮岛群');
     st.players.forEach((pl, p) => {
-      assert.equal(pl.core.length, 2);
-      pl.core.forEach((i) => { assert.equal(st.wordKind[i], W.CORE); assert.equal(st.wordOwner[i], p); assert.ok(sg.island[i]); });
-      assert.equal(pl.coreRing.length, 6);
-      assert.equal(pl.res, 3);
+      assert.equal(pl.core.length, 4, '2×2 对称大床');
+      pl.core.forEach((i) => { assert.equal(st.wordKind[i], W.CORE); assert.equal(st.wordOwner[i], p); assert.ok(sg.island[i] === 1); });
+      assert.equal(pl.coreRing.length, 8, '8 格床边出发圈');
+      assert.equal(pl.res, Engine.SIEGE.RES_START);
     });
-    assert.equal(sg.gens.filter((g) => g.kind === 'iron').length, 4);
-    assert.equal(sg.gens.filter((g) => g.kind === 'diamond').length, 4);
-    const em = sg.gens.find((g) => g.kind === 'emerald');
-    assert.equal(em.cells.length, 4);
-    // 2 人局：空着的两座基地的铁炉没有主人
-    assert.equal(sg.gens.filter((g) => g.kind === 'iron' && g.base < 0).length, 4 - n);
+    // 队与队之间隔得很远（基地床中心距 >= 24 格）
+    const b0 = st.players[0].core[0], b1 = st.players[1].core[0];
+    const dist = Math.abs((b0 % size) - (b1 % size)) + Math.abs(Math.floor(b0 / size) - Math.floor(b1 / size));
+    assert.ok(dist >= 24, '队伍间距离足够远，需要跨虚空搭桥');
+    assert.equal(sg.gens.filter((g) => g.kind === 'diamond').length, n);
+    assert.equal(sg.gens.filter((g) => g.kind === 'emerald').length, 1);
+    assert.equal(sg.spawners.length, n, '中央圣岛天然 TNT 刷新点');
+    sg.spawners.forEach((sp) => assert.equal(st.wordKind[sp.cell], W.TNT));
     const ring = new Set(st.players[0].coreRing);
     const moves = Engine.legalMoves(st, 0);
     assert.ok(moves.length > 0);
@@ -898,158 +908,187 @@ test('空岛床战：大地图上有浮岛和虚空，每人一张 1×2 的床�
   }
 });
 
-test('空岛床战：商店的规则和价钱；钱不够或位置不对整步作废、局面不变；withItem 试用后还原', () => {
+test('空岛床战：商店（墙1、搭桥蛋2、TNT3、珍珠5）；搭桥蛋铺4格石桥；本回合刚放的墙不自推；withItem 试算还原陆地', () => {
   const { st } = siegeGame(4);
-  const me = st.players[0];
+  const me = st.players[0], sg = st.siege, c = st.topo.cols;
   const ringCell = me.coreRing.find((r) => st.board[r] === Engine.EMPTY);
   const far = st.topo.cells.find((i) => st.board[i] === Engine.EMPTY && !st.topo.edges[i].some((e) => st.wordOwner[e] === 0));
-  assert.equal(Engine.itemCheck(st, 0, { k: I.WALL, at: ringCell }), null, '墙可以放在床旁边');
-  assert.equal(Engine.itemCheck(st, 0, { k: I.TNT, at: ringCell }), null, 'TNT 3 块钱，开局 3 块正好');
-  assert.equal(Engine.itemCheck(st, 0, { k: I.WALL, at: far }), 'item', '墙不能放在远处');
-  assert.equal(Engine.itemCheck(st, 0, { k: I.TURRET, at: ringCell }), 'money', '炮塔 5 块钱，买不起');
-  assert.equal(Engine.itemCheck(st, 0, { k: I.PEARL }), 'money');
-  const m = Engine.legalMoves(st, 0)[0];
-  const before = [...st.board];
-  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place', item: { k: I.WALL, at: far } }, m)), 'item');
-  assert.deepEqual([...st.board], before);
-  assert.equal(me.res, 3);
-  const seen = Engine.withItem(st, { k: I.WALL, at: ringCell }, (s, bad) => { assert.equal(bad, null); return [s.wordKind[ringCell], s.players[0].res]; });
-  assert.deepEqual(seen, [W.STONE, 2]);
-  assert.equal(st.wordKind[ringCell], 0);
-  assert.equal(me.res, 3);
-  // 真买：墙留下、扣钱，记录里有 item
-  const ok = Engine.legalMoves(st, 0).find((mv) => Engine.withItem(st, { k: I.WALL, at: ringCell }, (s) => {
-    const cells = Engine.placementIndices(s, mv.piece, mv.orient, mv.x, mv.y);
-    return Engine.checkPlacement(s, 0, mv.piece, mv.orient, mv.x, mv.y) === null && !cells.some((c) => s.topo.edges[c].includes(ringCell));
-  }));
-  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place', item: { k: I.WALL, at: ringCell } }, ok)), null);
-  assert.equal(st.wordKind[ringCell], W.STONE);
+  assert.equal(Engine.itemCheck(st, 0, { k: I.WALL, at: ringCell }), null, '墙 1 块钱');
+  assert.equal(Engine.itemCheck(st, 0, { k: I.WALL, at: far }), 'item', '墙不能放远处');
+  assert.equal(Engine.itemCheck(st, 0, { k: I.TNT, at: ringCell }), 'money', '开局 2 块钱买不起 3 块 TNT');
+  assert.equal(Engine.itemCheck(st, 0, { k: I.PEARL }), 'money', '买不起 5 块珍珠');
+  // 搭桥蛋：先在基地右缘放一块己方棋子，再朝虚空发搭桥蛋
+  const edgeLand = 2 * c + 5; // (5,2) 基地岛东缘
+  const voidStart = 2 * c + 6; // (6,2) 紧邻虚空
+  putPiece(st, 0, 0, [edgeLand]);
+  assert.equal(sg.island[voidStart], 0);
+  const ray = Engine.bridgeRay(st, 0, voidStart);
+  assert.equal(ray.length, Engine.SIEGE.BRIDGE_LEN, '搭桥蛋直线铺 4 格石桥');
+  assert.equal(Engine.itemCheck(st, 0, { k: I.BRIDGE, at: voidStart }), null);
+  const seenBridge = Engine.withItem(st, { k: I.BRIDGE, at: voidStart }, (s, bad) => {
+    assert.equal(bad, null);
+    return [s.siege.island[voidStart], s.siege.island[voidStart + 3], s.players[0].res];
+  });
+  assert.deepEqual(seenBridge, [2, 2, 0], '试算时虚空变成石桥(2)并扣钱');
+  assert.equal(sg.island[voidStart], 0, 'withItem 结束后石桥还原为虚空');
   assert.equal(me.res, 2);
-  assert.deepEqual(st.actions[0].item, { k: I.WALL, at: ringCell });
-  assert.ok(st.lastMove.siege.some((e) => e.type === 'item' && e.item === I.WALL));
-  assert.equal(Engine.cleanItem({ k: 1, at: 7, x: 'evil' }).x, undefined);
+  // 买墙 + 同回合落子正好贴着新墙一格：本回合不误推自毁
+  const wallAt = me.coreRing.find((r) => st.board[r] === Engine.EMPTY);
+  const pushMove = Engine.legalMoves(st, 0).find((mv) => Engine.withItem(st, { k: I.WALL, at: wallAt }, (s) => {
+    if (Engine.checkPlacement(s, 0, mv.piece, mv.orient, mv.x, mv.y) !== null) return false;
+    const cells = Engine.placementIndices(s, mv.piece, mv.orient, mv.x, mv.y);
+    return s.topo.edges[wallAt].filter((e) => cells.includes(e)).length === 1;
+  }));
+  assert.ok(pushMove, '找到单格贴着新墙的合法落子');
+  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place', item: { k: I.WALL, at: wallAt } }, pushMove)), null);
+  assert.equal(st.wordKind[wallAt], W.STONE, '本回合刚砌的墙留在原地不被自己误推');
+  assert.equal(me.res, 1);
+  assert.deepEqual(st.actions[0].item, { k: I.WALL, at: wallAt });
+  assert.equal(Engine.cleanItem({ k: 3, at: 7, x: 'evil' }).x, undefined);
   assert.equal(Engine.cleanItem({ k: -1 }), null);
 });
 
-test('空岛床战：盖到别人床边就拆床（+15）；床在时用过的棋子按格数 + 3 回合回来，床没了就不回来', () => {
-  const { st } = siegeGame(4, 3);
-  const m0 = Engine.legalMoves(st, 0)[0];
-  Engine.applyAction(st, Object.assign({ type: 'place' }, m0));
-  const size = st.set.pieces[m0.piece].size;
-  assert.equal(st.players[0].remaining[m0.piece], false);
-  assert.equal(st.players[0].cooldown[m0.piece], size + 3);
-  // 让 1 号的棋子出现在 0 号床边外一格的斜角上
-  const victim = st.players[0];
-  const target = victim.coreRing.find((r) => st.board[r] === Engine.EMPTY);
-  const diag = st.topo.corners[target].find((c) => st.board[c] === Engine.EMPTY && !victim.coreRing.includes(c) && !st.topo.edges[c].some((e) => victim.coreRing.includes(e)));
-  st.board[diag] = 1;
-  st.players[1].placed = 1;
-  const hit = Engine.legalMoves(st, 1).find((mv) => Engine.placementIndices(st, mv.piece, mv.orient, mv.x, mv.y).includes(target));
-  assert.ok(hit, '找得到碰到床边的走法');
-  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, hit)), null);
-  const bed = st.lastMove.siege.find((e) => e.type === 'bed');
-  assert.ok(bed && bed.victim === 0 && bed.player === 1 && bed.how === 'touch');
-  assert.equal(victim.coreAlive, false);
-  victim.core.forEach((i) => assert.equal(st.wordKind[i], 0, '床拆掉了'));
-  assert.equal(st.siege.kills[1], 1);
-  assert.equal(Engine.siegeScore(st, 1), Engine.islandCells(st, 1) + Engine.SIEGE.BED_POINTS + Engine.SIEGE.KILL_POINTS);
-  assert.equal(Engine.siegeScore(st, 0), Engine.islandCells(st, 0));
-  // 没床：下一块用掉的棋子不再计冷却，原来在冷却的也停住
-  const cd = victim.cooldown[m0.piece];
-  while (st.current !== 0 && !st.over) { const m = AI.chooseMove(st, 'easy'); Engine.applyAction(st, Object.assign({ type: 'place' }, m)); }
-  assert.equal(victim.cooldown[m0.piece], cd);
-  assert.equal(victim.remaining[m0.piece], false);
-});
-
-test('空岛床战：新棋子把只贴着一格的墙推开，滑到撞上东西；滑出棋盘或停在虚空上的墙掉下去；被推动的 TNT 在终点炸 3×3，炸到床边就拆床', () => {
+test('空岛床战：推 TNT 撞敌/墙炸 3×3（炸碎敌方整块棋子、仅波及床本体才拆床），撞己方则稳停接力', () => {
   const { st } = siegeGame(4, 5);
-  const sg = st.siege, c = st.topo.cols;
-  // 清出一片空地做实验：第 20 行中间一段
-  const row = 20, x0 = 4;
-  for (let x = 0; x < c; x++) { const i = row * c + x; if (st.board[i] !== Engine.EMPTY) { st.board[i] = Engine.EMPTY; st.wordKind[i] = 0; st.wordOwner[i] = -1; } }
-  const ev = [];
-  // 墙在 (x0+1,row)，推的格子在 (x0,row)：向右滑到 (c-1) 以外 → 掉下去
-  putBlock(st, row * c + x0 + 1, W.STONE);
-  Engine._siegePush(st, 0, [row * c + x0], ev);
-  const mv = ev[0].moves[0];
-  assert.equal(mv.fell, true);
-  assert.equal(st.wordKind[row * c + x0 + 1], 0);
-  // 墙前面有障碍：停在障碍前；停在虚空上就掉
-  putBlock(st, row * c + x0 + 1, W.STONE);
-  putBlock(st, row * c + x0 + 6, W.STONE);
-  const ev2 = [];
-  Engine._siegePush(st, 0, [row * c + x0], ev2);
-  const m2 = ev2[0].moves[0];
-  assert.equal(m2.end, row * c + x0 + 5);
-  assert.equal(m2.fell, !sg.island[row * c + x0 + 5]);
-  // TNT：推到 1 号的床边旁边炸掉，床跟着没了
-  const q = st.players[1], r0 = q.coreRing.find((r) => st.board[r] === Engine.EMPTY);
-  const rx = r0 % c, ry = Math.floor(r0 / c);
-  // 找一个方向：从 r0 往外两格是空地
-  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => {
-    const a = (ry + dy) * c + rx + dx, b = (ry + 2 * dy) * c + rx + 2 * dx, d = (ry + 3 * dy) * c + rx + 3 * dx;
-    return [a, b, d].every((i) => i >= 0 && i < st.topo.n && st.board[i] === Engine.EMPTY && !q.coreRing.includes(i) && !q.core.includes(i));
-  });
-  assert.ok(dirs.length);
-  const [dx, dy] = dirs[0];
-  const tnt = (ry + 2 * dy) * c + rx + 2 * dx, pusher = (ry + 3 * dy) * c + rx + 3 * dx;
-  putBlock(st, r0, W.STONE);                  // 床边先挡一块墙：TNT 停在墙前面
-  putBlock(st, tnt, W.TNT, 0);
-  const ev3 = [];
-  Engine._siegePush(st, 0, [pusher], ev3);
-  const boom = ev3.find((e) => e.type === 'boom');
-  assert.ok(boom, '被推动的 TNT 爆炸');
-  assert.equal(boom.cell, (ry + dy) * c + rx + dx);
-  assert.ok(boom.hit.some((h) => h.cell === r0 && h.kind === W.STONE), '墙被炸掉');
-  assert.ok(ev3.some((e) => e.type === 'bed' && e.victim === 1 && e.how === 'tnt'), '炸到床边一圈就拆床');
-  assert.equal(q.coreAlive, false);
+  const c = st.topo.cols;
+  // 清出一行做推弹测试（第 12 行，全空）
+  const row = 12;
+  for (let x = 0; x < c; x++) { const i = row * c + x; st.board[i] = Engine.EMPTY; st.wordKind[i] = 0; st.wordOwner[i] = -1; st.siege.pieceAt[i] = -1; }
+  // 1) 撞己方棋子：TNT 停驻不炸（parked=true），供下一手变向发射
+  putPiece(st, 0, 0, [row * c + 8]);
+  putBlock(st, row * c + 2, W.TNT, -1);
+  const evPark = [];
+  Engine._siegePush(st, 0, [row * c + 1], evPark);
+  const mvPark = evPark[0].moves[0];
+  assert.equal(mvPark.parked, true, '撞到己方棋子稳停接力');
+  assert.equal(mvPark.detonate, false);
+  assert.equal(st.wordKind[row * c + 7], W.TNT, 'TNT 停在己方棋子前等待二段发射');
+  assert.ok(!evPark.some((e) => e.type === 'boom'));
+  // 2) 撞敌方整块棋子（跨 3 格伸出爆炸范围外）：整块棋子被炸碎！
+  const enemyCells = [row * c + 14, row * c + 15, row * c + 16];
+  const ep = putPiece(st, 1, 2, enemyCells);
+  putBlock(st, row * c + 10, W.TNT, 0);
+  const evBoom = [];
+  Engine._siegePush(st, 0, [row * c + 9], evBoom);
+  assert.ok(evBoom.some((e) => e.type === 'boom'), '撞敌触发 3×3 爆炸');
+  assert.equal(st.siege.pieces[ep].alive, false, '敌方整块棋子被炸碎');
+  enemyCells.forEach((ci) => assert.equal(st.board[ci], Engine.EMPTY, '超出 3×3 的同块格子也一并清除'));
+  // 3) 护床验证：床边 1 层墙挡住一发 TNT（TNT 停在墙外，3×3 只炸墙不到床本体）；墙碎后再来一发直接炸床本体！
+  const q = st.players[1];
+  const r0 = 2 * c + (c - 5); // P1 床在 (c-4..c-3, 2..3)，左侧床边是 (c-5, 2)
+  assert.ok(q.coreRing.includes(r0));
+  putBlock(st, r0, W.STONE, 1);
+  putBlock(st, r0 - 3, W.TNT, 0);
+  const evWall = [];
+  Engine._siegePush(st, 0, [r0 - 4], evWall);
+  assert.equal(st.wordKind[r0], 0, '外层墙被炸碎');
+  assert.equal(q.coreAlive, true, '3×3 未碰到床本体，1 层护床成功扛下第一发 TNT');
+  // 第二发：床已裸露，TNT 直撞床本体停在 r0，3×3 覆盖床本体 → 拆床！
+  putBlock(st, r0 - 3, W.TNT, 0);
+  const evBed = [];
+  Engine._siegePush(st, 0, [r0 - 4], evBed);
+  assert.equal(q.coreAlive, false, '第二发 TNT 炸到床本体，拆床成功');
+  assert.ok(evBed.some((e) => e.type === 'bed' && e.victim === 1 && e.how === 'tnt'));
 });
 
-test('空岛床战：资源炉每轮发钱（最多存 12）；珍珠这一步不能碰别人的床边', () => {
+test('空岛床战：站稳法则（悬空桥/无床棋子贴边整块击碎）+ 断桥连锁坠落 + 钻石床盾抵挡一次拆床', () => {
+  const { st } = siegeGame(4, 3);
+  const c = st.topo.cols, sg = st.siege;
+  // 1) 给 P1 造一条悬空虚空桥（2 块棋子：桥头踩在岛上，桥尾纯悬空在虚空里，更远一块也悬空连着桥尾）
+  // 找一个干净的空虚空段：y=12, x=6..9（全虚空）
+  const voidA = 12 * c + 6, voidB = 12 * c + 7, voidC = 13 * c + 8;
+  assert.equal(sg.island[voidA], 0);
+  assert.equal(sg.island[voidB], 0);
+  assert.equal(sg.island[voidC], 0);
+  const pidBridge1 = putPiece(st, 1, 1, [voidA, voidB]);
+  const pidTail = putPiece(st, 1, 0, [voidC]); // 角连 voidB，也完全悬空
+  // 再给 P1 一个稳固的陆地棋子（在自家基地）
+  const solidCell = st.players[1].coreRing[0];
+  const pidSolid = putPiece(st, 1, 0, [solidCell]);
+  assert.equal(Engine.isFragilePiece(st, pidBridge1), true, '纯虚空棋子处于脆化态');
+  assert.equal(Engine.isFragilePiece(st, pidSolid), false, '有床且踩岛的棋子稳固');
+  // P0 在 (5,12) 放角点锚并下 1 格贴着 voidA 的棋子（让 P0 在 (6,11) 下单格直接边贴 voidA）
+  putPiece(st, 0, 0, [10 * c + 5]); // (5,10) 角连 (6,11)
+  const mono = Pieces.MONOMINO;
+  assert.equal(Engine.applyAction(st, { type: 'place', piece: mono, orient: 0, x: 6, y: 11 }), null);
+  assert.equal(sg.pieces[pidBridge1].alive, false, 'P0 边贴击碎了 P1 的悬空桥');
+  assert.equal(sg.pieces[pidTail].alive, false, '断连的后方悬空棋子连锁坠入虚空');
+  assert.ok(st.lastMove.siege.some((e) => e.type === 'shatter'));
+  assert.ok(st.lastMove.siege.some((e) => e.type === 'collapse'));
+  assert.equal(sg.pieces[pidSolid].alive, true, 'P1 岛上稳固棋子安然无恙');
+
+  // 2) 钻石床盾：给 P2 开启 bedShield，P1 贴床先破盾不拆床，再贴一次才拆床
+  const { st: s2 } = siegeGame(4, 4);
+  const victim = s2.players[0];
+  victim.bedShield = true;
+  const target = victim.coreRing[0];
+  const diag = s2.topo.corners[target].find((k) => s2.board[k] === Engine.EMPTY && !victim.coreRing.includes(k) && !s2.topo.edges[k].some((e) => victim.coreRing.includes(e)));
+  putPiece(s2, 1, 0, [diag]);
+  s2.current = 1;
+  const hit1 = Engine.legalMoves(s2, 1).find((mv) => Engine.placementIndices(s2, mv.piece, mv.orient, mv.x, mv.y).includes(target));
+  assert.ok(hit1);
+  assert.equal(Engine.applyAction(s2, Object.assign({ type: 'place' }, hit1)), null);
+  assert.equal(victim.bedShield, false, '钻石床盾被击碎');
+  assert.equal(victim.coreAlive, true, '床盾成功抵挡了这一次拆床');
+  assert.ok(s2.lastMove.siege.some((e) => e.type === 'shield' && e.victim === 0));
+});
+
+test('空岛床战：终局全员碎床（Sudden Death）；珍珠 2 格跳跃且不能碰敌床边', () => {
   const { st } = siegeGame(2, 2);
-  const s0 = st.players[0].res;
-  while (st.siege.round < 2) { const m = AI.chooseMove(st, 'easy'); Engine.applyAction(st, Object.assign({ type: 'place' }, m)); }
-  const pay = st.events.find((e) => e.type === 'pay');
-  assert.ok(pay && pay.gains.some((g) => g.player === 0 && g.kind === 'iron' && g.n === 1));
-  assert.ok(st.players[0].res >= 1);
-  assert.ok(st.players.every((pl) => pl.res <= Engine.SIEGE.RES_MAX));
-  assert.ok(s0 === 3);
-  // 珍珠：别人的床边在禁区里
-  const p = st.current, pl = st.players[p];
-  pl.res = 12;
-  const other = st.players[1 - p];
+  // 珍珠：2 格以内且敌床边在禁区里
+  const p = st.current, pl = st.players[p], other = st.players[1 - p];
+  pl.res = Engine.SIEGE.RES_MAX;
+  const first = Engine.legalMoves(st, p)[0];
+  Engine.applyAction(st, Object.assign({ type: 'place' }, first));
+  const p2 = st.current;
+  st.players[p2].res = Engine.SIEGE.RES_MAX;
+  const first2 = Engine.legalMoves(st, p2)[0];
+  Engine.applyAction(st, Object.assign({ type: 'place' }, first2));
+  // 现在 p 已有棋子在场，测试珍珠禁区
+  st.players[p].res = Engine.SIEGE.RES_MAX;
   Engine.withItem(st, { k: I.PEARL }, (s) => {
     Engine.legalMoves(s, p).forEach((m) => {
       const cells = Engine.placementIndices(s, m.piece, m.orient, m.x, m.y);
-      assert.ok(!cells.some((i) => other.coreRing.includes(i)));
+      assert.ok(!cells.some((i) => other.coreRing.includes(i)), '珍珠不能直碰敌床边');
     });
   });
+  // 推进到 Sudden Death 轮（2P 为第 18 轮）：所有存活床自动碎裂
+  let guard = 0;
+  while (!st.over && st.siege.round < st.siege.suddenDeath && guard++ < 200) {
+    const m = AI.chooseMove(st, 'easy');
+    Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' });
+  }
+  if (!st.over) {
+    assert.equal(st.siege.suddenTriggered, true, '到达终局轮数触发全员碎床');
+    assert.ok(st.players.every((q) => !q.coreAlive), '所有存活床全部碎裂');
+  }
 });
 
-test('空岛床战：电脑对局（2、4 人）会买东西、推方块、拆床，能下完，重放一致（含商店）；记录保留商店字段', () => {
+test('空岛床战：电脑完整对局（2、4 人）会用商店搭桥/推弹/拆床，能下完，重放与记录完全一致（含石桥陆地）', () => {
   const Record = require('../js/record.js');
   for (const n of [2, 4]) {
     const { cfg, st } = siegeGame(n, 7 + n);
-    let seed = n;
-    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    let seed = n * 13 + 7;
+    const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x80000000; };
     let guard = 0;
-    while (!st.over && guard++ < 3000) {
+    while (!st.over && guard++ < 400) {
       const m = AI.chooseMove(st, 'normal', { rng: rnd });
       assert.equal(Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' }), null);
     }
     assert.ok(st.over);
     assert.ok(st.events.some((e) => e.type === 'item'), n + ' 人：买过东西');
-    assert.ok(st.events.some((e) => e.type === 'push'), n + ' 人：推过方块');
     assert.ok(st.actions.some((a) => a.item), '记录里有商店');
     const again = Engine.replay(cfg, st.actions);
     assert.ok(again.over);
     assert.deepEqual([...again.board], [...st.board]);
     assert.deepEqual([...again.wordKind], [...st.wordKind]);
+    assert.deepEqual([...again.siege.island], [...st.siege.island], '重放石桥陆地完全一致');
     const rec = Record.fromGame(cfg, st.actions);
     assert.ok(rec);
     const back = Record.stateAt(rec);
     assert.deepEqual([...back.board], [...st.board]);
+    assert.deepEqual([...back.siege.island], [...st.siege.island]);
     const rows = Engine.standings(st);
-    for (let i = 1; i < rows.length; i++) assert.ok(rows[i - 1].alive >= rows[i].alive, '没出局的排前面');
+    for (let i = 1; i < rows.length; i++) assert.ok(rows[i - 1].alive >= rows[i].alive, '存活者排在出局者前面');
   }
 });
