@@ -452,28 +452,31 @@
   // 机关阵、推字的得分：棋盘上属于自己的格子 + 星星分 + 句子给的分（RICH）
   function infectScore(state, p) { return territory(state, p) + starPoints(state, p) + ((state.points && state.points[p]) || 0); }
 
-  // 机关阵的炸弹和颜料：这一步被推动、停下来的那一格贴着别人的棋子就生效。返回 { changes, fired }：
+  // 机关阵的炸弹和颜料：这一步被推动、撞上别人的棋子才生效（撞上棋盘边、方块、自己的棋子都不算）。返回 { changes, fired }：
   //   changes [{ piece, from, to, by, sink?, cause }]（炸掉的 to = -1）；fired [{ kind, cell, removed? }]
   function fireGadgets(state, p, pushes, k) {
     var changes = [], fired = [], kind = state.wordKind, edges = state.topo.edges;
+    var foe = function (t) { return t >= 0 && state.pieces[t].owner >= 0 && state.pieces[t].owner !== p && !shielded(state, t); };
     pushes.forEach(function (q) {
       var c = q.to, kd = kind[c];
       if (kd !== BOMB && kd !== PAINT) return;
-      var targets = [];
-      edges[c].forEach(function (e) {
+      // 颜料只染撞上的那一块；炸弹炸掉撞上的那块和贴着炸弹的其他别人的棋子。
+      // 自对弈（4 人方格）：以前「停在别人旁边就生效」时颜料一下染一片、染出去的棋子散在别人的角落里，
+      // 改成撞上才生效后每局触发次数没少（22 → 26 次），领先者被追上的局多了
+      var hitPiece = q.hit >= 0 ? state.pieceAt[q.hit] : -1;
+      if (!foe(hitPiece)) return;
+      var targets = [hitPiece];
+      if (kd === BOMB) edges[c].forEach(function (e) {
         var t = state.pieceAt[e];
-        if (t < 0 || targets.indexOf(t) >= 0) return;
-        var o = state.pieces[t].owner;
-        if (o >= 0 && o !== p && !shielded(state, t)) targets.push(t);
+        if (targets.indexOf(t) < 0 && foe(t)) targets.push(t);
       });
-      if (!targets.length) return;
       targets.forEach(function (t) {
         var from = state.pieces[t].owner;
         if (kd === BOMB) { changes.push({ piece: t, from: from, to: -1, by: k, sink: true, cause: 'bomb' }); sinkPiece(state, t); }
         else { changes.push({ piece: t, from: from, to: p, by: k, cause: 'paint' }); recolor(state, t, p); }
       });
-      // 用掉就从棋盘上拿走，然后在最空旷的空格补一个同种的（位置由局面决定，重放一致）；
-      // 自对弈：不补时机关到第 40 手就基本用光了，补了之后每局触发从 8 次升到 18 次，一直打到终局
+      // 用掉就从棋盘上拿走，然后在交战区补一个同种的（位置由局面决定，重放一致）；
+      // 自对弈：不补时机关到第 40 手就基本用光了，补了之后一直打到终局
       fired.push({ kind: kd, cell: c, removed: true });
       kind[c] = 0; state.wordOwner[c] = -1; state.board[c] = EMPTY;
       var spawn = spawnCell(state, c);
@@ -481,8 +484,13 @@
     });
     return { changes: changes, fired: fired };
   }
-  // 补方块的位置：四周 8 格里有东西的最少的空格（最好四周全空），一样时按局面算出的散列挑；没有空格就不补
+  // 补方块的位置：四周一圈全空（不会一补出来就贴着谁）的格子里，再往外一圈棋子最多的那格（交战区），
+  // 一样时按局面算出的散列挑。以前补在最空旷的地方，常常落在没人去的死角里，三角 2 人局每局只触发 4–5 次
   function spawnCell(state, salt) {
+    return spawnContested(state, salt);
+  }
+  // 最空旷的空格：四周 8 格里有东西的最少的空格；没有空格就不补
+  function spawnEmptiest(state, salt) {
     var best = -1, bestN = 99, bestH = -1, n = state.actions.length;
     state.topo.cells.forEach(function (i) {
       if (state.board[i] !== EMPTY) return;
@@ -492,6 +500,25 @@
       if (busy < bestN || (busy === bestN && h > bestH)) { best = i; bestN = busy; bestH = h; }
     });
     return best;
+  }
+
+  // 交战区；没有四周全空的格子（或者附近都没人）就退回最空旷的格子
+  function spawnContested(state, salt) {
+    var topo = state.topo, board = state.board, n = state.actions.length, best = -1, bestV = -1, bestH = -1;
+    topo.cells.forEach(function (i) {
+      if (board[i] !== EMPTY) return;
+      var nb = topo.edges[i].concat(topo.corners[i]), j;
+      for (j = 0; j < nb.length; j++) if (board[nb[j]] !== EMPTY) return;
+      var seen = {}, v = 0;
+      for (j = 0; j < nb.length; j++) {
+        var far = topo.edges[nb[j]].concat(topo.corners[nb[j]]);
+        for (var q = 0; q < far.length; q++) { var c = far[q]; if (seen[c]) continue; seen[c] = 1; if (board[c] >= 0) v++; }
+      }
+      var h = (i * 7919 + n * 104729 + salt * 31 + (state.seed || 0)) % 1009;
+      if (v > bestV || (v === bestV && h > bestH)) { best = i; bestV = v; bestH = h; }
+    });
+    if (best >= 0 && bestV > 0) return best;
+    return spawnEmptiest(state, salt);
   }
 
   // 还原顺序：先撤掉补出来的方块，再把棋子还原，最后放回用掉的方块（补的位置可能正好是被炸空的格子）
@@ -514,18 +541,23 @@
 
   // 刚放下的格子把贴着的方块推开：只被一个格子贴着的方块才动（被两格以上贴着、夹住的不动），
   // 沿直线滑到底，碰到棋子、方块或棋盘边才停（推字模式里的 IS 钉在棋盘上，推不动）。
+  // 撞上别的方块时像台球一样把它弹出去：自己停在它跟前，它接着沿同一个方向滑（一串挨着的方块只有最前面那个飞出去）。
   // 方格、六边形：沿着格子的第 k 条边一直走；三角块：每一步挑最贴近那条直线的邻格（三角格的直线是一条之字形的带子）。
   // 返回 [{ from, to, kind, owner }]（按发生顺序）
-  function slideTo(state, from, pusher) {
+  function slideDir(state, from, pusher) {
+    var topo = state.topo;
+    if (topo.kind !== 'tri') { var k = topo.across[pusher].indexOf(from); return k < 0 ? null : { k: k }; }
+    var C = topo.centroids, dx = C[from * 2] - C[pusher * 2], dy = C[from * 2 + 1] - C[pusher * 2 + 1], len = Math.sqrt(dx * dx + dy * dy);
+    return { dx: dx / len, dy: dy / len, len: len };
+  }
+  // 沿 dir 滑到底 → { to, hit }：hit 是挡住它的那一格（棋盘边为 -1）
+  function slideAlong(state, from, dir) {
     var topo = state.topo, board = state.board, cur = from;
-    if (topo.kind !== 'tri') {
-      var k = topo.across[pusher].indexOf(from);
-      if (k < 0) return from;
-      for (;;) { var nx = topo.across[cur][k]; if (nx < 0 || board[nx] !== EMPTY) return cur; cur = nx; }
+    if (dir.k != null) {
+      for (;;) { var nx = topo.across[cur][dir.k]; if (nx < 0 || board[nx] !== EMPTY) return { to: cur, hit: nx }; cur = nx; }
     }
     // 三角格：垂直于那条边的直线穿过三角形的尖，所以一步跨边、一步跨尖，交替前进
-    var C = topo.centroids, dx = C[from * 2] - C[pusher * 2], dy = C[from * 2 + 1] - C[pusher * 2 + 1], len = Math.sqrt(dx * dx + dy * dy);
-    dx /= len; dy /= len;
+    var C = topo.centroids, dx = dir.dx, dy = dir.dy, len = dir.len;
     for (;;) {
       var best = -1, bd = 1e9;
       topo.edges[cur].concat(topo.corners[cur]).forEach(function (nb) {
@@ -533,13 +565,17 @@
         if (along <= len * 0.2 || Math.abs(vx * dy - vy * dx) > len * 0.15) return;
         if (along < bd) { bd = along; best = nb; }
       });
-      if (best < 0 || board[best] !== EMPTY) return cur;
+      if (best < 0 || board[best] !== EMPTY) return { to: cur, hit: best };
       cur = best;
     }
   }
+  function slideTo(state, from, pusher) {
+    var dir = slideDir(state, from, pusher);
+    return dir ? slideAlong(state, from, dir).to : from;
+  }
   function pushWords(state, idxs) {
     var topo = state.topo, kind = state.wordKind, fixed = state.fixedKinds || [];
-    var own = {}, pusherOf = {}, order = [], out = [], i;
+    var own = {}, pusherOf = {}, order = [], out = [], landed = {}, i;
     for (i = 0; i < idxs.length; i++) own[idxs[i]] = true;
     for (i = 0; i < idxs.length; i++) {
       topo.edges[idxs[i]].forEach(function (w) {
@@ -547,13 +583,21 @@
         if (pusherOf[w] === undefined) { pusherOf[w] = idxs[i]; order.push(w); } else pusherOf[w] = -1;
       });
     }
+    var movable = function (c) { return c >= 0 && kind[c] && !own[c] && fixed.indexOf(kind[c]) < 0 && state.board[c] === BLOCKED; };
     order.sort(function (a, b) { return a - b; });
     order.forEach(function (w) {
-      if (pusherOf[w] < 0) return;
-      var to = slideTo(state, w, pusherOf[w]);
-      if (to === w) return;
-      out.push({ from: w, to: to, kind: kind[w], owner: state.wordOwner[w] });
-      moveWord(state, w, to);
+      if (pusherOf[w] < 0 || !kind[w] || landed[w]) return;
+      var dir = slideDir(state, w, pusherOf[w]);
+      if (!dir) return;
+      for (var cur = w, guard = 0; cur >= 0 && guard < 64; guard++) {
+        var r = slideAlong(state, cur, dir);
+        if (r.to !== cur) {
+          out.push({ from: cur, to: r.to, kind: kind[cur], owner: state.wordOwner[cur], hit: r.hit });
+          moveWord(state, cur, r.to);
+          landed[r.to] = true;
+        }
+        cur = movable(r.hit) && !landed[r.hit] ? r.hit : -1;
+      }
     });
     return out;
   }
@@ -576,6 +620,30 @@
       recolor(state, q, p);
     });
     return changes;
+  }
+  // WEAK 抢一次就失效：抢到棋子后，让那个颜色 WEAK 的效果字被震飞到交战区（句子跟着断）→ [{ from, to, kind, owner }]
+  function consumeWeak(state, changes) {
+    var out = [], victims = {}, laws = state.laws || [];
+    changes.forEach(function (c) { victims[c.from] = true; });
+    laws.forEach(function (l) {
+      if (l.kind !== WEAK || !victims[l.target]) return;
+      var c = l.cells[2];
+      if (state.wordKind[c] !== WEAK) return;      // 同一个字已经飞走了
+      var owner = state.wordOwner[c];
+      state.wordKind[c] = 0; state.wordOwner[c] = -1; state.board[c] = EMPTY;
+      var to = spawnCell(state, c);
+      if (to < 0) to = c;
+      state.wordKind[to] = WEAK; state.wordOwner[to] = owner; state.board[to] = BLOCKED;
+      out.push({ from: c, to: to, kind: WEAK, owner: owner, fly: true });
+    });
+    return out;
+  }
+  function undoConsume(state, used) {
+    for (var i = used.length - 1; i >= 0; i--) {
+      var u = used[i];
+      state.wordKind[u.to] = 0; state.wordOwner[u.to] = -1; state.board[u.to] = EMPTY;
+      state.wordKind[u.from] = u.kind; state.wordOwner[u.from] = u.owner; state.board[u.from] = BLOCKED;
+    }
   }
   // 句子决定的、每个玩家此刻的状态：TELE 能隔一格跳着下
   function applyLawFlags(state) {
@@ -605,7 +673,10 @@
     if (state.blockMode === 'words') state.laws = infectLaws(state);
     var g = state.blockMode === 'gadgets' ? fireGadgets(state, p, pushes, k) : { changes: [], fired: [] };
     var weak = state.blockMode === 'words' ? weakSteal(state, k) : [];
+    var used = weak.length ? consumeWeak(state, weak) : [];
+    if (used.length) state.laws = infectLaws(state);
     if (inspect) inspect(state, pushes, g.fired);
+    undoConsume(state, used);
     for (i = weak.length - 1; i >= 0; i--) recolor(state, weak[i].piece, weak[i].from);
     undoGadgets(state, g);
     if (pushes.length) undoPushes(state, pushes);
@@ -2341,6 +2412,11 @@
       var changes = state.blockMode === 'words' ? weakSteal(state, k) : [];
       if (changes.length) {
         state.events.push({ type: 'infect', player: p, changes: changes, at: state.actions.length });
+        var used = consumeWeak(state, changes);
+        if (used.length) {
+          state.lastMove.pushes = (state.lastMove.pushes || []).concat(used);
+          state.events.push({ type: 'push', player: p, pushes: used, at: state.actions.length });
+        }
         updateLaws(state, p);     // 抢来的棋子可能正贴着 IS
       }
       if (g.changes.length || changes.length) state.lastMove.changes = g.changes.concat(changes);

@@ -537,14 +537,16 @@ test('机关阵：开局 20 个方块（星星、护盾、颜料、炸弹）绕�
   assert.ok(seen.size > 35);
 });
 
-test('机关阵：棋子把贴着的方块推开，方块沿直线滑到碰上东西为止；两面夹住的不动；试放会还原', () => {
+test('机关阵：棋子把贴着的方块推开，方块沿直线滑到碰上东西为止；撞上别的方块就弹弹连锁；两面夹住的不动；试放会还原', () => {
   const K = Engine.WORD, BLUE = 0;
   let st = infectGame();
   block(st, 5, 5, K.STAR);
   block(st, 12, 5, K.SHIELD);
   let r = place(st, BLUE, [[4, 5]]);
-  assert.deepEqual(r.pushes.map((q) => [q.from, q.to]), [[at(5, 5), at(11, 5)]]);
+  // 星星滑到护盾跟前停下，护盾被撞得接着滑到棋盘边
+  assert.deepEqual(r.pushes.map((q) => [q.from, q.to]), [[at(5, 5), at(11, 5)], [at(12, 5), at(19, 5)]]);
   assert.equal(st.wordKind[at(11, 5)], K.STAR);
+  assert.equal(st.wordKind[at(19, 5)], K.SHIELD);
   assert.equal(st.board[at(5, 5)], Engine.EMPTY);
   r = place(st, BLUE, [[11, 6]]);
   assert.equal(st.wordKind[at(11, 0)], K.STAR, '从下面推：滑到棋盘上边');
@@ -596,18 +598,30 @@ test('机关阵炸弹：推过去停在别人的棋子旁边就爆炸，炸掉�
   assert.equal(st.wordKind[at(19, 5)], K.BOMB);
 });
 
-test('机关阵颜料：推过去停在别人的棋子旁边，贴着的别人的棋子全部变成推的人的颜色；颜料用掉后补一个', () => {
+test('机关阵颜料：推过去撞上别人的棋子，只把撞上的那一块染成推的人的颜色；颜料用掉后补在交战区；撞墙不生效', () => {
   const K = Engine.WORD, BLUE = 0, RED = 2;
-  const st = infectGame();
+  let st = infectGame();
   const r1 = infectPut(st, RED, [[10, 5], [11, 5]]);
   const r2 = infectPut(st, RED, [[9, 6], [9, 7]]);
   block(st, 5, 5, K.PAINT);
   const r = placeFull(st, BLUE, [[4, 5]]);
   assert.equal(r.fired[0].cell, at(9, 5));
-  assert.deepEqual(r.gadget.map((c) => [c.piece, c.to, c.cause]).sort(), [[r1, BLUE, 'paint'], [r2, BLUE, 'paint']].sort());
+  assert.deepEqual(r.gadget.map((c) => [c.piece, c.to, c.cause]), [[r1, BLUE, 'paint']]);
   assert.equal(st.board[at(11, 5)], BLUE);
-  assert.equal(st.board[at(9, 7)], BLUE);
+  assert.equal(st.board[at(9, 7)], RED, '只是贴着、没被撞上的不变色');
+  assert.equal(st.pieces[r1].player, RED, '原主人记着（界面上画原色小圆点）');
   assert.equal(count(st, K.PAINT), 1);
+  const sp = r.fired[0].spawn;
+  st.topo.edges[sp].concat(st.topo.corners[sp]).forEach((j) => assert.equal(st.board[j], Engine.EMPTY, '补在四周都空着的地方'));
+  // 撞上的是自己的棋子：不生效，颜料留在那里
+  st = infectGame();
+  infectPut(st, BLUE, [[10, 5]]);
+  infectPut(st, RED, [[9, 6]]);
+  block(st, 5, 5, K.PAINT);
+  const r3 = placeFull(st, BLUE, [[4, 5]]);
+  assert.equal(r3.fired.length, 0);
+  assert.equal(st.wordKind[at(9, 5)], K.PAINT);
+  assert.equal(st.board[at(9, 6)], RED);
 });
 
 test('机关阵星星：星星归四周 8 格里占得最多的颜色，值 5 分，计入名次', () => {
@@ -791,7 +805,21 @@ function hexPut(st, p, cells) {
   return k;
 }
 
-test('推字效果：WEAK 的颜色被别人的新棋子边贴着就归他；SAFE 不受 WEAK 影响；试放会还原', () => {
+test('推字：字撞上别的字会弹弹连锁，被撞的字接着滑；IS 钉住不动，连锁到 IS 就停', () => {
+  const K = Engine.WORD;
+  const st = lawBoard(9), T = st.topo;
+  const line = (c) => { const a = [c]; for (let i = 1; i < 8 && a[i - 1] >= 0; i++) a.push(T.across[a[i - 1]][1]); return a; };
+  const a = T.cells.map(line).find((l) => l.length === 8 && l.every((c) => c >= 0));
+  const put = (c, k) => { st.board[c] = Engine.BLOCKED; st.wordKind[c] = k; st.wordOwner[c] = -1; };
+  put(a[1], K.MORE); put(a[3], K.TELE); put(a[7], K.IS);
+  const pushes = Engine.pushWords(st, [a[0]]);
+  assert.deepEqual(pushes.map((q) => [q.from, q.to]), [[a[1], a[2]], [a[3], a[6]]]);
+  assert.equal(st.wordKind[a[2]], K.MORE);
+  assert.equal(st.wordKind[a[6]], K.TELE);
+  assert.equal(st.wordKind[a[7]], K.IS, 'IS 不动');
+});
+
+test('推字效果：WEAK 的颜色被别人的新棋子边贴着就归他（抢一次 WEAK 就飞走）；SAFE 不受 WEAK 影响；试放会还原', () => {
   const K = Engine.WORD, BLUE = 0, RED = 1;
   const st = lawBoard(3), T = st.topo;
   const hub = T.cells[10];
@@ -802,6 +830,15 @@ test('推字效果：WEAK 的颜色被别人的新棋子边贴着就归他；SAF
   const pv = Engine.previewSpread(st, BLUE, [nb]);
   assert.deepEqual(pv.map((c) => [c.piece, c.to, c.cause]), [[red, BLUE, 'weak']]);
   assert.equal(st.pieces[red].owner, RED, '试放后还原');
+  // 抢过一次：这句的 WEAK 被震飞到别处，句子断开；试放后放回原处
+  const weakCell = T.across[hub][3];
+  let seen = null;
+  Engine.previewSpread(st, BLUE, [nb], (s) => {
+    seen = { here: s.wordKind[weakCell], weakLaws: s.laws.filter((l) => l.kind === K.WEAK).length, weakWords: [...s.wordKind].filter((k) => k === K.WEAK).length };
+  });
+  assert.deepEqual(seen, { here: 0, weakLaws: 0, weakWords: 1 });
+  assert.equal(st.wordKind[weakCell], K.WEAK, '试放后 WEAK 回到原处');
+  assert.equal(st.laws.filter((l) => l.kind === K.WEAK).length, 1);
   giveLaw(st, RED, K.SAFE, T.cells[40]);
   st.laws = Engine.infectLaws(st);
   assert.equal(Engine.previewSpread(st, BLUE, [nb]).length, 0, 'SAFE 不被抢');

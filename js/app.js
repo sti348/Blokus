@@ -544,6 +544,23 @@
       if (v < 0 || (animSet && animSet[i])) return;
       self.drawCell(L, i, colorOf(v));
     });
+    // 机关阵、推字：被染走 / 抢走的棋子在中间点一个原主人颜色的小圆点，看得出这块原来是谁的
+    if (state.pieces && state.pieceAt) {
+      g.save();
+      state.pieces.forEach(function (pc) {
+        if (pc.sunk || pc.owner < 0 || pc.owner === pc.player || pc.player < 0 || !pc.cells.length) return;
+        if (animSet && pc.cells.some(function (i) { return animSet[i]; })) return;
+        var cx = 0, cy = 0;
+        pc.cells.forEach(function (i) { var c = cellCenterPx(L, i); cx += c[0] / pc.cells.length; cy += c[1] / pc.cells.length; });
+        var best = pc.cells[0], bd = Infinity;
+        pc.cells.forEach(function (i) { var c = cellCenterPx(L, i), d = (c[0] - cx) * (c[0] - cx) + (c[1] - cy) * (c[1] - cy); if (d < bd) { bd = d; best = i; } });
+        var bc = cellCenterPx(L, best), r = Math.max(2.5, L.inr * 0.36);
+        g.beginPath(); g.arc(bc[0], bc[1], r, 0, Math.PI * 2);
+        g.fillStyle = colorOf(pc.player); g.fill();
+        g.lineWidth = Math.max(1, r * 0.35); g.strokeStyle = 'rgba(255,255,255,0.92)'; g.stroke();
+      });
+      g.restore();
+    }
     // 机关阵的炸弹：炸掉的棋子（棋盘上已经空了）先照原样画着，棋子落下后缩小、变淡
     var sinks = anim ? lastSinks(state) : [];
     if (sinks.length && SLIDE_MS) {
@@ -3454,6 +3471,7 @@
       if (st.pieceAt) {
         var tagsI = [th('card.territory', { n: Engine.territory(st, p) })];
         if (Engine.starPoints(st, p)) tagsI.push('⭐' + Engine.starPoints(st, p));
+        if (st.points && st.points[p]) tagsI.push(th('card.lawPoints', { n: st.points[p] }));
         (st.laws || []).forEach(function (l) { var w = wordText(l.kind); if (l.target === p && tagsI.indexOf(w) < 0) tagsI.push(w); });
         stateText += '<span class="pcard-tags">' + tagsI.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
       }
