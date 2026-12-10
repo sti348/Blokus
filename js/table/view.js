@@ -447,39 +447,33 @@ export function createTableView(host, api) {
     return new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.75 });
   }
 
-  // 机关阵、推字：字砖顶面贴的字（贴图按文字缓存）
-  const wordTex = new Map();
-  function wordTexture(text) {
-    if (wordTex.has(text)) return wordTex.get(text);
+  // 机关阵：炸弹砖顶面的图（贴图按引信和颜色缓存）：💣，点着的右下角是点火人颜色的圆牌，写着还有几手爆炸
+  const bombTex = new Map();
+  function bombTexture(fuse, color) {
+    const key = fuse + ':' + (color || '');
+    if (bombTex.has(key)) return bombTex.get(key);
     const c = document.createElement('canvas');
     c.width = c.height = 128;
     const g = c.getContext('2d');
-    let size = 56;
-    g.font = '800 ' + size + 'px Rubik, system-ui, sans-serif';
-    // 量实际宽度缩到格子里（字贴在 0.9 格宽的面上，左右各留一点边）
-    const mw = g.measureText(text).width;
-    if (mw > 104) { size = Math.floor(size * 104 / mw); g.font = '800 ' + size + 'px Rubik, system-ui, sans-serif'; }
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.lineJoin = 'round';
-    g.lineWidth = size * 0.2;
-    g.strokeStyle = 'rgba(0,0,0,0.38)';
-    g.strokeText(text, 64, 67);
-    g.fillStyle = '#ffffff';
-    g.fillText(text, 64, 67);
+    g.font = '66px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+    g.fillText('💣', 60, 62);
+    if (fuse > 0) {
+      g.beginPath(); g.arc(94, 94, 27, 0, Math.PI * 2);
+      g.fillStyle = color || '#444'; g.fill();
+      g.lineWidth = 6; g.strokeStyle = '#ffffff'; g.stroke();
+      g.fillStyle = '#ffffff';
+      g.font = '800 38px Rubik, system-ui, sans-serif';
+      g.fillText(String(fuse), 94, 97);
+    }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
-    wordTex.set(text, tex);
+    bombTex.set(key, tex);
     return tex;
   }
   const labelGeo = new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2);
-  const WORD_NAMES = { 2: 'IS', 6: 'MORE', 9: 'WEAK', 10: 'SAFE', 12: 'TELE', 13: 'RICH' };
-  // 机关阵的机关方块：底色和图标
-  const GADGET_LOOK = { 21: ['#3d414c', '💣'], 22: ['#b46ad0', '🎨'], 23: ['#5f86b3', '🛡️'], 24: ['#d9a52b', '⭐'] };
-  function wordText(kind, color) {
-    return kind === Engine.WORD.NOUN ? String(color || '').toUpperCase() : WORD_NAMES[kind] || '';
-  }
   function applyGeo(pc, orient) {
     const g = geoFor(pc.piece, orient);
     pc.mesh.geometry = g.geo;
@@ -580,7 +574,8 @@ export function createTableView(host, api) {
   function syncPieces(animateNew) {
     const st = api.state();
     const placed = {};
-    st.actions.forEach((a) => { if (a.type === 'place') placed[a.player + ':' + a.piece] = a; });
+    // 机关阵：被炸掉、回到手上的棋子不算下过（飞回托盘）
+    st.actions.forEach((a) => { if (a.type === 'place' && !st.players[a.player].remaining[a.piece]) placed[a.player + ':' + a.piece] = a; });
     const sel = api.canAct() ? api.selection() : null;
     const newest = animateNew && st.actions.length > V.actionsSeen ? st.actions.slice(V.actionsSeen) : [];
     V.P.forEach((list) => list.forEach((pc) => {
@@ -626,7 +621,7 @@ export function createTableView(host, api) {
         V.heldOrient = -1;
       }
     }
-    // 机关阵、推字：棋子的颜色跟着现在的主人走（被吃掉的染成对方的颜色）
+    // 机关阵：炸掉的棋子从棋盘上消失（回到手上的飞回托盘）
     if (st.pieceAt) {
       const ownerOf = {};
       st.pieces.forEach((pc) => { ownerOf[pc.player + ':' + pc.piece] = pc.owner; });
@@ -650,12 +645,12 @@ export function createTableView(host, api) {
     V.actionsSeen = st.actions.length;
   }
 
-  // 机关阵、推字：棋盘上的字是一块块方砖，被推动时滑过去；成立的句子发金光
+  // 机关阵：炸弹是一块块方砖，被推动时滑过去；下一手就炸的发红光
   const wordMats = new Map();
   function wordMat(hex, hot) {
     const k = hex + (hot ? '+' : '');
     if (!wordMats.has(k)) {
-      const m = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.45, emissive: hot ? '#ffcf40' : hex, emissiveIntensity: hot ? 0.55 : 0.04 });
+      const m = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.45, emissive: hot ? '#ff4a2a' : hex, emissiveIntensity: hot ? 0.6 : 0.04 });
       m.userData = { keep: true };
       wordMats.set(k, m);
     }
@@ -664,12 +659,9 @@ export function createTableView(host, api) {
   function syncWords(animate) {
     const st = api.state();
     if (!st.wordKind || V.board.dims === 3) { if (wordGroup.children.length) { disposeGroup(wordGroup); V.wordSig = ''; } return; }
-    const hot = {};
-    (st.laws || []).forEach((l) => l.cells.forEach((c) => { hot[c] = 1; }));
-    st.wordKind.forEach((k, i) => { if (k === Engine.WORD.STAR && Engine.starOwner(st, i) >= 0) hot[i] = 1; });
     const cells = [];
     st.wordKind.forEach((k, i) => { if (k) cells.push(i); });
-    const sig = cells.map((i) => i + ':' + st.wordKind[i] + ':' + st.wordOwner[i] + (hot[i] ? '*' : '')).join(',');
+    const sig = cells.map((i) => i + ':' + st.wordOwner[i] + ':' + st.fuse[i]).join(',');
     if (sig === V.wordSig) return;
     V.wordSig = sig;
     V.wordAnims = [];
@@ -678,14 +670,14 @@ export function createTableView(host, api) {
     if (animate && st.lastMove && st.lastMove.pushes && st.actions.length > V.actionsSeen) st.lastMove.pushes.forEach((q) => { moved[q.to] = q.from; });
     const B = V.board, top = V.surface - 0.01;
     cells.forEach((i) => {
-      const k = st.wordKind[i], o = st.wordOwner[i];
-      const hex = GADGET_LOOK[k] ? GADGET_LOOK[k][0] : k === Engine.WORD.NOUN && o >= 0 ? COLORS[st.players[o].color] || '#888888' : '#8b8f98';
-      const block = new THREE.Mesh(cellGeometry(B.cellPoly(i), 0, B.pieceH, 0.9, 0.06), wordMat(hex, !!hot[i]));
+      const o = st.wordOwner[i], f = st.fuse[i], lit = f > 0 && o >= 0;
+      const hex = lit ? '#2b2e35' : '#6b717c';
+      const block = new THREE.Mesh(cellGeometry(B.cellPoly(i), 0, B.pieceH, 0.9, 0.06), wordMat(hex, lit && f <= 1));
       block.userData.sharedMat = true;
       block.castShadow = true; block.receiveShadow = true;
       const c = B.cellCenter(i);
       block.position.set(0, top, 0);
-      const label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: wordTexture(GADGET_LOOK[k] ? GADGET_LOOK[k][1] : wordText(k, o >= 0 ? st.players[o].color : '')), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      const label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: bombTexture(lit ? f : 0, lit ? COLORS[st.players[o].color] : null), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
       label.userData.sharedGeo = true;
       label.raycast = () => {}; block.raycast = () => {};
       label.position.set(c[0], top + B.pieceH + 0.006, c[2]);

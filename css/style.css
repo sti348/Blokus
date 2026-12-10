@@ -1166,7 +1166,7 @@ dialog.tour.dim { background: rgba(12, 14, 20, .55); }
 .modes {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
   border-radius: var(--r-md);
@@ -1174,8 +1174,11 @@ dialog.tour.dim { background: rgba(12, 14, 20, .55); }
   border: 1px solid var(--line);
   isolation: isolate;
 }
-/* 卡片数不是整行时，最后一张占满最后一行 */
+/* 一行三张；最后一行只剩一张时占满，剩两张时各占一半 */
+.modes .mode-card { grid-column: span 2; }
 .modes .mode-card:last-child:nth-of-type(3n+1) { grid-column: 1 / -1; }
+.modes .mode-card:last-child:nth-of-type(3n+2),
+.modes .mode-card:nth-last-of-type(2):nth-of-type(3n+1) { grid-column: span 3; }
 .mode-thumb {
   position: absolute;
   left: 0;
@@ -1242,7 +1245,10 @@ dialog.tour.dim { background: rgba(12, 14, 20, .55); }
 .variant input:disabled + span { cursor: default; }
 @media (max-width: 560px) {
   .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .modes .mode-card:last-child:nth-of-type(3n+1) { grid-column: auto; }
+  .modes .mode-card,
+  .modes .mode-card:last-child:nth-of-type(3n+1),
+  .modes .mode-card:last-child:nth-of-type(3n+2),
+  .modes .mode-card:nth-last-of-type(2):nth-of-type(3n+1) { grid-column: auto; }
   .modes .mode-card:last-child:nth-of-type(odd) { grid-column: 1 / -1; }
   .presets .btn { white-space: normal; line-height: 1.2; min-height: 40px; padding: 3px 6px; }
   .presets { min-height: 86px; }
@@ -1555,7 +1561,7 @@ dialog.tour[open] { animation: fade-in .25s ease-out; }
 .tu-tip.word-tip { color: #fff; font-weight: 600; }
 
 
-/* 空岛床战：三资源状态条、分区商店与团队升级、棋子冷却 */
+/* 空岛床战：床和金币、回合；五件可以放在方块上的东西；棋子冷却 */
 .items { display: grid; gap: 5px; margin: 2px 0 8px; }
 .items-bar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px;
@@ -1569,33 +1575,23 @@ dialog.tour[open] { animation: fade-in .25s ease-out; }
   padding: 1px 6px; border-radius: 999px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
   border: 1px solid var(--line); background: var(--surface); color: var(--ink);
 }
+.res-pill small { font-size: 10.5px; font-weight: 600; color: #228f4f; margin-left: 2px; }
 .res-pill.gold { border-color: rgba(217, 165, 43, .45); background: rgba(217, 165, 43, .12); }
-.res-pill.dia { border-color: rgba(42, 167, 194, .45); background: rgba(42, 167, 194, .12); }
-.res-pill.em { border-color: rgba(47, 174, 99, .45); background: rgba(47, 174, 99, .12); }
-.items-grp { display: grid; grid-template-columns: 15px repeat(3, minmax(0, 1fr)); align-items: center; gap: 3px; }
-.items-grp.cols-4 { grid-template-columns: 15px repeat(2, minmax(0, 1fr)); }
-.items-grp.cols-4 .items-lbl { grid-row: 1 / span 2; }
-.items-lbl {
-  font-size: 12px; font-weight: 700; color: var(--ink-soft); text-align: center;
-  user-select: none;
-}
+.items-grp { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
 .item-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 2px;
-  min-height: 26px; min-width: 0; padding: 2px 5px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  min-height: 48px; min-width: 0; padding: 3px 2px;
   border: 1px solid var(--line); border-radius: 8px;
   background: var(--surface); color: var(--ink);
-  font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  font: inherit; font-size: 11px; font-weight: 600; line-height: 1.15; cursor: pointer;
   transition: background-color .15s, border-color .15s, transform .15s, box-shadow .15s;
 }
-.item-btn span { overflow: hidden; text-overflow: ellipsis; }
-.item-btn i { font-style: normal; font-size: 13px; line-height: 1; flex: none; }
+.item-btn span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-btn i { font-style: normal; font-size: 16px; line-height: 1; }
 .item-btn:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--c, var(--ink)); }
 .item-btn.on { border-color: var(--c, var(--ink)); background: color-mix(in srgb, var(--c, var(--ink)) 18%, var(--surface)); box-shadow: 0 0 0 1px var(--c, var(--ink)); animation: pick .32s cubic-bezier(.2, 1.4, .4, 1); }
-.item-btn.owned { border-color: rgba(47, 174, 99, .55); background: rgba(47, 174, 99, .14); opacity: 1; }
-.item-btn.owned b { color: #228f4f; }
 .item-btn:disabled { cursor: default; opacity: .5; }
-.item-btn.owned:disabled { opacity: .92; }
-.item-btn b { font-size: 10.5px; font-weight: 700; color: var(--ink-soft); font-variant-numeric: tabular-nums; flex: none; }
+.item-btn b { font-size: 10.5px; font-weight: 700; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .item-btn.poor b { color: var(--danger, #d23c3c); }
 .items-desc {
   font-size: 11.5px; line-height: 1.35; color: var(--ink-soft);
