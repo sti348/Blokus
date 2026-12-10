@@ -306,8 +306,8 @@
   }
 
   BoardView.prototype.resize = function () {
-    var rect = this.canvas.getBoundingClientRect();
-    var css = Math.max(40, Math.floor(rect.width));
+    // 用排版宽度（不受入场动画的缩放影响）；还没排版时退回到屏幕上的大小
+    var css = Math.max(40, Math.floor(this.canvas.clientWidth || this.canvas.getBoundingClientRect().width));
     var dpr = Math.min(3, window.devicePixelRatio || 1);
     if (css === this.css && dpr === this.dpr) return false;
     this.css = css;
@@ -318,25 +318,46 @@
     return true;
   };
 
-  // 顶点坐标 -> 画布像素
+  // 大地图的视口：一屏看几格（格子太小就少看几格）；视口可以拖出地图边 CAM_MARGIN 格
+  var CAM_MARGIN = 2;
+  function camCells(css, size) { return Math.min(size, clamp(Math.round(css / 27), 14, 26)); }
+  function camClamp(cam, size) {
+    cam.x = clamp(cam.x, -CAM_MARGIN, size - cam.n + CAM_MARGIN);
+    cam.y = clamp(cam.y, -CAM_MARGIN, size - cam.n + CAM_MARGIN);
+  }
+
+  // 顶点坐标 -> 画布像素（有视口 camera = { x, y, n } 时只放大显示从 (x, y) 起的 n×n 格）
   BoardView.prototype.layout = function (topo) {
-    if (this.L && this.L.topo === topo && this.L.css === this.css) return this.L;
-    var b = topo.bounds, css = this.css;
+    var cam = this.camera && topo.kind === 'square' && topo.dims !== 3 ? this.camera : null, css = this.css;
+    if (cam && cam.css !== css) {
+      // 画布大小变了：一屏的格数跟着变，中心不动
+      var n = camCells(css, topo.cols), cx = cam.x + cam.n / 2, cy = cam.y + cam.n / 2;
+      cam.n = n;
+      cam.x = cx - n / 2;
+      cam.y = cy - n / 2;
+      cam.css = css;
+      camClamp(cam, topo.cols);
+    }
+    var ck = cam ? cam.x + ',' + cam.y + ',' + cam.n : '';
+    if (this.L && this.L.topo === topo && this.L.css === css && this.L.ck === ck) return this.L;
+    var b = topo.bounds;
     var pad = Math.max(6, css * 0.026);
     var wS = (b.maxVX - b.minVX) * topo.unitX, hS = (b.maxVY - b.minVY) * topo.unitY;
-    var k = Math.min((css - 2 * pad) / wS, (css - 2 * pad) / hS);
+    var k = cam ? (css - 2 * pad) / cam.n : Math.min((css - 2 * pad) / wS, (css - 2 * pad) / hS);
     var sx = topo.unitX * k, sy = topo.unitY * k;
     var L = {
       topo: topo,
       css: css,
+      ck: ck,
       pad: pad,
       k: k,
       sx: sx,
       sy: sy,
-      ox: (css - wS * k) / 2 - b.minVX * sx,
-      oy: (css - hS * k) / 2 - b.minVY * sy,
+      ox: cam ? pad - (b.minVX + cam.x) * sx : (css - wS * k) / 2 - b.minVX * sx,
+      oy: cam ? pad - (b.minVY + cam.y) * sy : (css - hS * k) / 2 - b.minVY * sy,
       inr: topo.kind === 'tri' ? k * 0.2887 : k * 0.5,
-      box: new Float64Array(topo.n * 4)
+      box: new Float64Array(topo.n * 4),
+      vis: new Uint8Array(topo.n)       // 这一格有没有露在画布里
     };
     topo.cells.forEach(function (i) {
       var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -351,6 +372,7 @@
       L.box[i * 4 + 1] = y0;
       L.box[i * 4 + 2] = x1 - x0;
       L.box[i * 4 + 3] = y1 - y0;
+      L.vis[i] = x1 > 0 && y1 > 0 && x0 < css && y0 < css ? 1 : 0;
     });
     this.L = L;
     return L;
@@ -365,8 +387,8 @@
     if (topo.dims === 3) return View3D.pick(this, state, clientX, clientY);
     var r = this.canvas.getBoundingClientRect();
     if (clientX < r.left || clientY < r.top || clientX > r.right || clientY > r.bottom) return null;
-    var L = this.layout(topo);
-    var vx = (clientX - r.left - L.ox) / L.sx, vy = (clientY - r.top - L.oy) / L.sy;
+    var L = this.layout(topo), sc = r.width ? this.css / r.width : 1;    // 画布正在缩放（入场动画）时按比例换算
+    var vx = ((clientX - r.left) * sc - L.ox) / L.sx, vy = ((clientY - r.top) * sc - L.oy) / L.sy;
     if (topo.kind === 'square') {
       return { x: clamp(Math.floor(vx), 0, topo.cols - 1), y: clamp(Math.floor(vy), 0, topo.rows - 1) };
     }
@@ -496,7 +518,8 @@
     var L = this.layout(topo);
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.clearRect(0, 0, this.css, this.css);
-    g.drawImage(this.background(topo), 0, 0, this.css, this.css);
+    if (state.sky) this.drawSkyBack(L);
+    else g.drawImage(this.background(topo), 0, 0, this.css, this.css);
 
     function colorOf(p) { return palette.colors[state.players[p].color] || palette.ink; }
     function ring(i, color, filled, alpha) {
@@ -731,12 +754,20 @@
     g.restore();
   };
 
-  /* ---------- 机关阵：定时炸弹 ---------- */
+  /* ---------- 机关阵：定时机关 ---------- */
 
-  // 炸弹：没点着是灰的；点着后描上点火人的颜色，右下角是引信（再过几手爆炸），四周一圈是爆炸范围，
-  // 下一手就炸的那颗范围涂红。上一步：被推开的炸弹滑过去、新点着的亮一圈、爆炸的火光、补出来的新炸弹慢慢出现
+  // 四种机关：💣 炸弹、🎨 颜料、⭐ 星星、🛡️ 护盾
+  function kindEmoji(k) {
+    var W = Engine.WORD;
+    return k === W.PAINT ? '🎨' : k === W.STAR ? '⭐' : k === W.SHIELD ? '🛡️' : '💣';
+  }
+  var SHIELD_COL = '#5fb4ff', STAR_COL = '#ffc93c';
+
+  // 机关：没点着是灰的；点着后描上点火人的颜色，右下角是引信（再过几手生效），四周一圈是作用范围（星星没有范围），
+  // 下一手就炸的炸弹范围涂红。挂了护盾的棋子描一圈蓝边、带个小盾。
+  // 上一步：被推开的机关滑过去、新点着的亮一圈；炸弹冒火、颜料溅开、星星飘 +5、护盾发光；补出来的新机关慢慢出现
   BoardView.prototype.drawBombs = function (L, state, ov, anim, now, colorOf) {
-    var g = this.ctx, self = this, B = Engine.WORD.BOMB, lm = state.lastMove;
+    var g = this.ctx, self = this, W = Engine.WORD, lm = state.lastMove;
     var kind = state.wordKind, owner = state.wordOwner, fuse = state.fuse;
     var t0 = anim ? now - anim.t0 - PLACE_MS * LAND_T : Infinity;
     var slideT = anim && SLIDE_MS ? clamp(t0 / SLIDE_MS, 0, 1) : 1;
@@ -754,26 +785,34 @@
     };
     var spawned = {};
     if (lm && lm.booms && fx < 1) lm.booms.forEach(function (b) { b.spawns.forEach(function (s) { spawned[s] = 1; }); });
+    // 护盾：棋子描蓝边，中间一个小盾
+    state.pieces.forEach(function (pc) {
+      if (!pc.shield || pc.owner < 0 || pc.sunk) return;
+      self.outlineA(L, pc.cells, SHIELD_COL, Math.max(1.5, L.inr * 0.18), null, 0.9);
+      var c = cellsCenter(L, pc.cells), w = cellW(L, pc.cells[0]);
+      emojiAt(g, c[0], c[1], w * 0.42, '🛡️', 0.9);
+    });
     var cells = [];
-    L.topo.cells.forEach(function (i) { if (kind[i] === B) cells.push(i); });
-    // 点着的炸弹的爆炸范围
+    L.topo.cells.forEach(function (i) { if (kind[i] > 0) cells.push(i); });
+    // 点着的机关的作用范围
     if (!slide) cells.forEach(function (i) {
-      if (!(fuse[i] > 0)) return;
-      var area = Engine.bombBlast(state, i), soon = fuse[i] <= 1, col = soon ? palette.danger : colorOf(owner[i]);
-      self.tint(L, area, col, soon ? 0.22 : 0.1);
-      self.outlineA(L, area, col, Math.max(1.2, L.inr * 0.12), [L.k * 0.16, L.k * 0.12], soon ? 0.9 : 0.6);
+      if (!(fuse[i] > 0) || kind[i] === W.STAR) return;
+      var area = Engine.bombBlast(state, i), soon = fuse[i] <= 1 && kind[i] === W.BOMB;
+      var col = soon ? palette.danger : kind[i] === W.SHIELD ? SHIELD_COL : colorOf(owner[i]);
+      self.tint(L, area, col, soon ? 0.22 : kind[i] === W.PAINT ? 0.14 : 0.1);
+      self.outlineA(L, area, col, Math.max(1.2, L.inr * 0.12), kind[i] === W.PAINT ? [L.k * 0.06, L.k * 0.1] : [L.k * 0.16, L.k * 0.12], soon ? 0.9 : 0.6);
     });
     cells.forEach(function (i) {
       var d = off(i), a = spawned[i] ? clamp((fx - 0.45) / 0.55, 0, 1) : 1;
       if (a <= 0) return;
       g.save();
       g.translate(d[0], d[1]);
-      self.drawBomb(L, i, fuse[i], owner[i], colorOf, a);
+      self.drawBomb(L, i, fuse[i], owner[i], colorOf, a, kind[i]);
       g.restore();
     });
-    // 这一手新点着 / 抢到的炸弹：亮一圈往外扩
+    // 这一手新点着 / 抢到的机关：亮一圈往外扩
     if (lm && lm.lit && slideT < 1) lm.lit.forEach(function (i) {
-      if (kind[i] !== B || owner[i] < 0) return;
+      if (!kind[i] || owner[i] < 0) return;
       var c = cellCenterPx(L, i);
       g.save();
       g.globalAlpha = 1 - slideT;
@@ -782,16 +821,46 @@
       g.beginPath(); g.arc(c[0], c[1], L.inr * (0.7 + 1.3 * slideT), 0, Math.PI * 2); g.stroke();
       g.restore();
     });
-    // 爆炸：范围闪一下，炸弹格冒火
+    // 生效：炸弹的范围闪橙光、冒火；颜料把染走的棋子刷一遍；星星往上飘 +5；挂上护盾的棋子发蓝光
     if (lm && lm.booms && fx < 1) lm.booms.forEach(function (b) {
-      self.tint(L, b.blast, '#ff7a2a', 0.35 * (1 - fx));
-      b.cells.forEach(function (c) {
-        var p = cellCenterPx(L, c);
-        if (fx < 0.3) self.drawBomb(L, c, 1, b.owner, colorOf, 1 - fx / 0.3);
-        fireAt(g, p[0], p[1], L.k * (0.5 + 1.6 * Math.sqrt(fx)), 1 - fx);
+      var col = b.owner >= 0 ? colorOf(b.owner) : palette.ink;
+      b.cells.forEach(function (c, qi) {
+        var k = b.kinds ? b.kinds[qi] : W.BOMB, p = cellCenterPx(L, c);
+        if (fx < 0.3) self.drawBomb(L, c, 1, b.owner, colorOf, 1 - fx / 0.3, k);
+        if (k === W.BOMB) {
+          self.tint(L, Engine.bombBlast(state, c), '#ff7a2a', 0.35 * (1 - fx));
+          fireAt(g, p[0], p[1], L.k * (0.5 + 1.6 * Math.sqrt(fx)), 1 - fx);
+        } else if (k === W.STAR) {
+          emojiAt(g, p[0], p[1] - L.k * 1.2 * fx, cellW(L, c) * (0.6 + 0.5 * fx), '⭐', 1 - fx);
+          g.save();
+          g.globalAlpha = 1 - fx;
+          g.fillStyle = STAR_COL;
+          g.strokeStyle = palette.ink;
+          g.lineWidth = Math.max(1, L.k * 0.06);
+          g.font = '800 ' + Math.round(L.k * 0.7) + 'px system-ui, sans-serif';
+          g.textAlign = 'center'; g.textBaseline = 'middle';
+          g.strokeText('+' + Engine.STAR_POINTS, p[0], p[1] - L.k * (0.5 + 1.4 * fx));
+          g.fillText('+' + Engine.STAR_POINTS, p[0], p[1] - L.k * (0.5 + 1.4 * fx));
+          g.restore();
+        } else {
+          var ring = k === W.SHIELD ? SHIELD_COL : col;
+          g.save();
+          g.globalAlpha = (1 - fx) * 0.8;
+          g.strokeStyle = ring;
+          g.lineWidth = Math.max(2, L.inr * 0.3);
+          g.beginPath(); g.arc(p[0], p[1], L.k * (0.4 + 1.5 * fx), 0, Math.PI * 2); g.stroke();
+          g.restore();
+        }
+      });
+      b.changes.forEach(function (ch) {
+        if (ch.cause !== 'paint') return;
+        self.tint(L, state.pieces[ch.piece].cells, col, 0.55 * (1 - fx));
+      });
+      (b.shields || []).forEach(function (q) {
+        self.tint(L, state.pieces[q].cells, SHIELD_COL, 0.45 * (1 - fx));
       });
     });
-    // 试放预览：推到哪、点着 / 抢到哪几颗（新的引信）、这一手会炸掉什么
+    // 试放预览：推到哪、点着 / 抢到哪几个（新的引信）、这一手会生效什么
     var pv = ov.bombs;
     if (!pv) return;
     if (pv.pushes.length) {
@@ -805,23 +874,23 @@
         g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
       });
       g.restore();
-      pv.pushes.forEach(function (q) { self.drawBomb(L, q.to, q.fuse, q.owner, colorOf, 0.55); });
+      pv.pushes.forEach(function (q) { self.drawBomb(L, q.to, q.fuse, q.owner, colorOf, 0.55, q.kind); });
     }
     pv.lit.forEach(function (l) {
-      self.outlineA(L, Engine.bombBlast(state, l.cell), pv.color, Math.max(1.5, L.inr * 0.14), [L.k * 0.14, L.k * 0.1], 0.9);
+      if (l.kind !== W.STAR) self.outlineA(L, Engine.bombBlast(state, l.cell), pv.color, Math.max(1.5, L.inr * 0.14), [L.k * 0.14, L.k * 0.1], 0.9);
       var c = cellCenterPx(L, l.cell), w = cellW(L, l.cell);
       badgeAt(g, c[0] + w * 0.28, c[1] + w * 0.28, Math.max(5, w * 0.22), pv.color, String(l.fuse), 0.95);
     });
     pv.booms.forEach(function (b) {
-      self.tint(L, b.blast, '#ff5a2a', 0.3);
+      self.tint(L, b.blast, '#ff5a2a', 0.22);
       self.outline(L, b.blast, '#ff5a2a', Math.max(2, L.inr * 0.2), [L.k * 0.18, L.k * 0.12]);
     });
-    pv.hits.forEach(function (h) { self.outlineA(L, h.cells, palette.danger, Math.max(2, L.inr * 0.22), [L.k * 0.16, L.k * 0.1], 0.95); });
+    pv.hits.forEach(function (h) { self.outlineA(L, h.cells, h.paint ? pv.color : palette.danger, Math.max(2, L.inr * 0.22), [L.k * 0.16, L.k * 0.1], 0.95); });
   };
-  BoardView.prototype.drawBomb = function (L, i, f, o, colorOf, alpha) {
+  BoardView.prototype.drawBomb = function (L, i, f, o, colorOf, alpha, k) {
     var g = this.ctx, lit = f > 0 && o >= 0, c = cellCenterPx(L, i), w = cellW(L, i);
     this.drawCell(L, i, lit ? '#2b2e35' : '#6b717c', alpha);
-    emojiAt(g, c[0], c[1], w * 0.56, '💣', alpha);
+    emojiAt(g, c[0], c[1], w * 0.56, kindEmoji(k), alpha);
     if (!lit) return;
     this.outlineA(L, [i], colorOf(o), Math.max(2, L.inr * 0.24), null, alpha);
     badgeAt(g, c[0] + w * 0.28, c[1] + w * 0.28, Math.max(5, w * 0.22), colorOf(o), String(f), alpha);
@@ -829,23 +898,54 @@
 
   /* ---------- 空岛床战 ---------- */
 
+  // 大地图只画看得见的一块：底色、地图外框、每格的浅色底
+  BoardView.prototype.drawSkyBack = function (L) {
+    var g = this.ctx, topo = L.topo, vis = L.vis;
+    g.fillStyle = palette.groove;
+    g.fillRect(0, 0, L.css, L.css);
+    g.save();
+    g.lineJoin = 'round';
+    pathPoly(g, topo.outline.map(function (v) { return vpx(L, v); }));
+    g.strokeStyle = palette.frame;
+    g.lineWidth = Math.max(3, L.k * 0.35);
+    g.stroke();
+    g.fillStyle = palette.cell;
+    g.beginPath();
+    topo.cells.forEach(function (i) {
+      if (!vis[i]) return;
+      var bx = L.box[i * 4], by = L.box[i * 4 + 1], bw = L.box[i * 4 + 2], bh = L.box[i * 4 + 3], m = bw * 0.06;
+      g.rect(bx + m, by + m, bw - 2 * m, bh - 2 * m);
+    });
+    g.fill();
+    g.restore();
+  };
+
   // 下层：虚空（淡蓝）、陆地（草绿）、资源格（💎 / 💚）、各家的基地岛（主人颜色，床没了变淡、描虚线）
   BoardView.prototype.drawSkyGround = function (L, state, colorOf) {
-    var g = this.ctx, self = this, sky = state.sky, LAND = Engine.LAND, land = [];
+    var g = this.ctx, self = this, sky = state.sky, LAND = Engine.LAND, land = [], vis = L.vis;
+    var fills = [['#73b0e6', 0.16], ['#82bf5c', 0.5]];
+    fills[LAND.DIA] = [SKY_TILE[LAND.DIA][0], 0.62];
+    fills[LAND.EM] = [SKY_TILE[LAND.EM][0], 0.62];
     g.save();
-    L.topo.cells.forEach(function (i) {
-      var v = sky.land[i];
-      if (v === LAND.VOID) { g.fillStyle = '#73b0e6'; g.globalAlpha = 0.16; }
-      else if (v === LAND.LAND) { g.fillStyle = '#82bf5c'; g.globalAlpha = 0.5; land.push(i); }
-      else { g.fillStyle = SKY_TILE[v][0]; g.globalAlpha = 0.62; land.push(i); }
-      pathPoly(g, cellPolyPx(L, i));
+    fills.forEach(function (f, v) {
+      g.fillStyle = f[0];
+      g.globalAlpha = f[1];
+      g.beginPath();
+      L.topo.cells.forEach(function (i) {
+        if (!vis[i] || sky.land[i] !== v) return;
+        if (v) land.push(i);
+        var p = cellPolyPx(L, i);
+        g.moveTo(p[0][0], p[0][1]);
+        for (var k = 1; k < p.length; k++) g.lineTo(p[k][0], p[k][1]);
+        g.closePath();
+      });
       g.fill();
     });
     g.restore();
     this.outlineA(L, land, '#4e7f34', Math.max(1.2, L.inr * 0.14), null, 0.55);
     L.topo.cells.forEach(function (i) {
       var tile = SKY_TILE[sky.land[i]];
-      if (!tile || state.board[i] !== EMPTY) return;
+      if (!vis[i] || !tile || state.board[i] !== EMPTY) return;
       var c = cellCenterPx(L, i);
       emojiAt(g, c[0], c[1], cellW(L, i) * 0.5, tile[1], 0.85);
     });
@@ -882,43 +982,107 @@
     emojiAt(g, c[0], c[1] - bh / 2 - w * 0.24, w * 0.38, hearts, a);
   };
 
-  // 上层：方块上的东西。白色圆底让图标在彩色方块上也看得清；箭塔底下一排小点是剩下的弹药
-  BoardView.prototype.drawItem = function (L, i, k, ammo, alpha) {
+  // 黑曜石：方块中间压一块紫黑色的石头（边上留一圈主人的颜色）；挨过一次爆炸裂一道，两次裂两道
+  BoardView.prototype.drawObsidian = function (L, i, obs, alpha) {
+    var g = this.ctx, bx = L.box[i * 4], by = L.box[i * 4 + 1], w = L.box[i * 4 + 2], a = alpha == null ? 1 : alpha;
+    if (a <= 0) return;
+    var m = w * 0.16, s = w - 2 * m;
+    g.save();
+    g.globalAlpha = a;
+    var grd = g.createLinearGradient(bx + m, by + m, bx + m + s, by + m + s);
+    grd.addColorStop(0, '#4a3470');
+    grd.addColorStop(0.55, '#20152f');
+    grd.addColorStop(1, '#130c1d');
+    g.fillStyle = grd;
+    g.beginPath();
+    if (g.roundRect) g.roundRect(bx + m, by + m, s, s, w * 0.1); else g.rect(bx + m, by + m, s, s);
+    g.fill();
+    g.strokeStyle = 'rgba(190,150,255,0.55)';
+    g.lineWidth = Math.max(1, w * 0.045);
+    g.beginPath(); g.moveTo(bx + m + s * 0.2, by + m + s * 0.32); g.lineTo(bx + m + s * 0.38, by + m + s * 0.16); g.stroke();
+    g.strokeStyle = 'rgba(255,255,255,0.85)';
+    g.lineWidth = Math.max(1, w * 0.05);
+    g.beginPath();
+    if (obs <= 2) { g.moveTo(bx + m + s * 0.55, by + m + s * 0.05); g.lineTo(bx + m + s * 0.45, by + m + s * 0.45); g.lineTo(bx + m + s * 0.68, by + m + s * 0.62); g.lineTo(bx + m + s * 0.58, by + m + s * 0.95); }
+    if (obs <= 1) { g.moveTo(bx + m + s * 0.05, by + m + s * 0.62); g.lineTo(bx + m + s * 0.42, by + m + s * 0.55); g.lineTo(bx + m + s * 0.3, by + m + s * 0.92); }
+    g.stroke();
+    g.restore();
+  };
+
+  // 炮塔：灰色石台 + 炮管（指向现在会打的那格），下面一排小点是剩下的炮弹
+  BoardView.prototype.drawTurret = function (L, i, ammo, alpha, target) {
     var g = this.ctx, c = cellCenterPx(L, i), w = cellW(L, i), a = alpha == null ? 1 : alpha;
     if (a <= 0) return;
+    var ang = -Math.PI / 2;
+    if (target != null && target >= 0) { var tc = cellCenterPx(L, target); ang = Math.atan2(tc[1] - c[1], tc[0] - c[0]); }
     g.save();
-    g.globalAlpha = 0.88 * a;
-    g.fillStyle = '#fffaf0';
-    g.beginPath(); g.arc(c[0], c[1], w * 0.4, 0, Math.PI * 2); g.fill();
+    g.globalAlpha = a;
+    g.translate(c[0], c[1] - w * 0.04);
+    // 石台：灰色八角形 + 白边
+    g.beginPath();
+    for (var q = 0; q < 8; q++) {
+      var qa = Math.PI / 8 + q * Math.PI / 4, qr = w * 0.38;
+      if (q) g.lineTo(Math.cos(qa) * qr, Math.sin(qa) * qr); else g.moveTo(Math.cos(qa) * qr, Math.sin(qa) * qr);
+    }
+    g.closePath();
+    g.fillStyle = '#7b8291';
+    g.fill();
+    g.lineWidth = Math.max(1.2, w * 0.07);
+    g.strokeStyle = '#fff';
+    g.stroke();
+    // 炮管和炮座
+    g.rotate(ang);
+    g.fillStyle = '#23262d';
+    g.beginPath();
+    if (g.roundRect) g.roundRect(0, -w * 0.09, w * 0.46, w * 0.18, w * 0.05); else g.rect(0, -w * 0.09, w * 0.46, w * 0.18);
+    g.fill();
+    g.beginPath(); g.arc(0, 0, w * 0.17, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#9aa1ad';
+    g.beginPath(); g.arc(0, 0, w * 0.07, 0, Math.PI * 2); g.fill();
     g.restore();
-    emojiAt(g, c[0], c[1] + w * 0.02, w * 0.56, ITEM_ICON[k], a);
-    if (k === Engine.ITEM.TURRET && ammo > 0) {
+    if (ammo > 0) {
       g.save();
       g.globalAlpha = a;
-      g.fillStyle = '#2b2e35';
       for (var n = 0; n < ammo; n++) {
         g.beginPath();
-        g.arc(c[0] + (n - (ammo - 1) / 2) * w * 0.2, c[1] + w * 0.42, Math.max(1.4, w * 0.07), 0, Math.PI * 2);
-        g.fill();
+        g.arc(c[0] + (n - (ammo - 1) / 2) * w * 0.17, c[1] + w * 0.38, Math.max(1.3, w * 0.06), 0, Math.PI * 2);
+        g.fillStyle = '#2b2e35'; g.fill();
+        g.strokeStyle = '#fff'; g.lineWidth = Math.max(0.8, w * 0.025); g.stroke();
       }
       g.restore();
     }
   };
 
-  // 一件东西够得着哪里：TNT 的爆炸圈（圈里的敌方方块、床），箭塔的射程和现在会打的那格，导弹现在会打的目标
+  // 发射出去的东西：主人颜色的圆底 + 图标；TNT 右上角是还有几回合爆炸
+  BoardView.prototype.drawShot = function (L, i, k, col, fuse, alpha, at) {
+    var g = this.ctx, c = at || cellCenterPx(L, i), w = cellW(L, i), a = alpha == null ? 1 : alpha;
+    if (a <= 0) return;
+    g.save();
+    g.globalAlpha = a;
+    g.fillStyle = '#fffaf0';
+    g.beginPath(); g.arc(c[0], c[1], w * 0.4, 0, Math.PI * 2); g.fill();
+    g.lineWidth = Math.max(1.5, w * 0.09);
+    g.strokeStyle = col;
+    g.stroke();
+    g.restore();
+    emojiAt(g, c[0], c[1] + w * 0.02, w * 0.52, ITEM_ICON[k], a);
+    if (fuse > 0) badgeAt(g, c[0] + w * 0.34, c[1] - w * 0.34, Math.max(5, w * 0.2), '#e0452b', String(fuse), a);
+  };
+
+  // 一样东西够得着哪里：TNT 的爆炸圈（圈里的敌方方块、床），炮塔的射程和现在会打的那格
   BoardView.prototype.drawReach = function (L, r, color) {
-    var g = this.ctx, self = this, IT = Engine.ITEM, from = cellCenterPx(L, r.at);
-    if (r.k === IT.TNT) {
-      this.tint(L, r.area, '#ff5a2a', 0.2);
-      this.outline(L, r.area, '#ff5a2a', Math.max(1.8, L.inr * 0.18), [L.k * 0.18, L.k * 0.12]);
-    } else if (r.k === IT.TURRET) {
+    var g = this.ctx, self = this;
+    if (r.k === Engine.ITEM.TURRET) {
       this.tint(L, r.area, color, 0.08);
       this.outlineA(L, r.area, color, Math.max(1.5, L.inr * 0.14), [L.k * 0.18, L.k * 0.12], 0.85);
+    } else {
+      this.tint(L, r.area, '#ff5a2a', 0.2);
+      this.outline(L, r.area, '#ff5a2a', Math.max(1.8, L.inr * 0.18), [L.k * 0.18, L.k * 0.12]);
     }
     r.hits.forEach(function (x) { self.outlineA(L, [x], palette.danger, Math.max(1.8, L.inr * 0.2), null, 0.95); });
     r.beds.forEach(function (cells) { self.outlineA(L, cells, palette.danger, Math.max(2.5, L.inr * 0.3), null, 1); });
     if (r.target >= 0) {
-      var to = cellCenterPx(L, r.target);
+      var from = cellCenterPx(L, r.at), to = cellCenterPx(L, r.target);
       g.save();
       g.strokeStyle = palette.danger;
       g.lineWidth = Math.max(1.5, L.inr * 0.14);
@@ -930,77 +1094,210 @@
     }
   };
 
-  // 床、方块上的东西、TNT 的爆炸圈；上一步的放置、拆除、开火、爆炸、坠落；悬停查看；试放预览
+  // 床边的发射方向：每个方向一个箭头（选中 / 光标指着的那个实心放大）
+  BoardView.prototype.drawLaunchArrows = function (L, opts, sel, color) {
+    var g = this.ctx;
+    opts.forEach(function (o) {
+      var on = sel && sel.at === o.at && sel.dir === o.dir;
+      if (o.ok === false && !on) { g.save(); g.globalAlpha = 0.35; }
+      var c = cellCenterPx(L, o.cell), w = cellW(L, o.cell), d = Engine.DIRS[o.dir], r = w * (on ? 0.4 : 0.3);
+      g.save();
+      g.translate(c[0], c[1]);
+      g.rotate(Math.atan2(d[1], d[0]));
+      g.beginPath();
+      g.moveTo(r, 0); g.lineTo(-r * 0.7, -r * 0.8); g.lineTo(-r * 0.35, 0); g.lineTo(-r * 0.7, r * 0.8); g.closePath();
+      g.globalAlpha = on ? 1 : 0.8;
+      g.fillStyle = on ? color : '#fff';
+      g.fill();
+      g.lineWidth = Math.max(1.2, w * 0.07);
+      g.strokeStyle = on ? '#fff' : color;
+      g.stroke();
+      g.restore();
+      if (o.ok === false && !on) g.restore();
+    });
+  };
+
+  // 发射路线预览：从床出发经过的格子（在路上滑 = 实线，飞 = 虚线）、弹性 TNT 的转弯、落点和落地后的效果
+  BoardView.prototype.drawFlight = function (L, pv, color) {
+    var g = this.ctx, self = this, f = pv.f, IT = Engine.ITEM;
+    var pts = [cellCenterPx(L, f.at)].concat(f.path.map(function (i) { return cellCenterPx(L, i); }));
+    g.save();
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    g.strokeStyle = '#fff';
+    g.lineWidth = Math.max(3, L.inr * 0.36);
+    g.globalAlpha = 0.85;
+    g.beginPath();
+    pts.forEach(function (p, n) { if (n) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); });
+    g.stroke();
+    g.strokeStyle = color;
+    g.lineWidth = Math.max(1.6, L.inr * 0.2);
+    g.globalAlpha = 1;
+    g.setLineDash(f.k === IT.ELASTIC ? [] : [L.k * 0.18, L.k * 0.12]);
+    g.beginPath();
+    pts.forEach(function (p, n) { if (n) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); });
+    g.stroke();
+    g.restore();
+    f.turns.forEach(function (i) {
+      var c = cellCenterPx(L, i);
+      emojiAt(g, c[0], c[1], cellW(L, i) * 0.5, '↪️', 0.95);
+    });
+    if (f.k === IT.PAINT) {
+      this.tint(L, pv.area, color, 0.2);
+      this.outlineA(L, pv.area, color, Math.max(1.8, L.inr * 0.18), [L.k * 0.18, L.k * 0.12], 0.95);
+      pv.paint.forEach(function (x) { self.drawCell(L, x, color, 0.45, 0.62); });
+    } else {
+      this.tint(L, pv.area, '#ff5a2a', f.k === IT.TNT ? 0.14 : 0.24);
+      this.outline(L, pv.area, '#ff5a2a', Math.max(1.8, L.inr * 0.18), [L.k * 0.18, L.k * 0.12]);
+      pv.hits.forEach(function (h) { self.outlineA(L, [h.cell], h.obs ? '#9a7bd8' : palette.danger, Math.max(1.8, L.inr * 0.2), null, 0.95); });
+      pv.tnts.forEach(function (x) { self.outlineA(L, [x], '#2fae63', Math.max(2, L.inr * 0.22), null, 1); });
+      pv.beds.forEach(function (cells) { self.outlineA(L, cells, palette.danger, Math.max(2.5, L.inr * 0.3), null, 1); });
+    }
+    this.drawShot(L, f.land, f.k, color, f.k === IT.TNT ? Engine.SKY.FUSE : 0, 0.85);
+  };
+
+  // 上一步的事件各在动画的哪一段演：落子时的（发射、放东西）先演，落地的效果接着演，下一位回合开始时的（爆炸、炮击、坠落）最后演
+  var SKY_SLOTS = {
+    place: { launch: [0, 0.42], item: [0, 0.4], paint: [0.4, 0.75], boom: [0.4, 0.82], bedhit: [0.45, 0.88], bed: [0.45, 0.9], fall: [0.62, 0.95] },
+    start: { boom: [0.5, 1], shot: [0.5, 0.95], bedhit: [0.58, 1], bed: [0.58, 1], fall: [0.75, 1] }
+  };
+  function skySlot(e, fx) {
+    var s = SKY_SLOTS[e.phase === 'start' ? 'start' : 'place'][e.type];
+    return s ? clamp((fx - s[0]) / (s[1] - s[0]), 0, 1) : 1;
+  }
+  // 发射出去的东西飞到第 n 段（0..1）时的位置
+  function flightPos(L, e, t) {
+    var pts = [e.from].concat(e.path), u = t * (pts.length - 1), k = Math.min(pts.length - 2, Math.floor(u)), f = u - k;
+    if (pts.length < 2) return cellCenterPx(L, e.from);
+    var a = cellCenterPx(L, pts[k]), b = cellCenterPx(L, pts[k + 1]);
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  }
+
+  // 床、方块上的黑曜石和炮塔、飞出去的 TNT；上一步的发射、爆炸、染色、炮击、坠落；悬停查看；试放预览
   BoardView.prototype.drawSky = function (L, state, ov, anim, now, colorOf) {
-    var g = this.ctx, self = this, sky = state.sky, IT = Engine.ITEM, board = state.board;
+    var g = this.ctx, self = this, sky = state.sky, IT = Engine.ITEM, board = state.board, vis = L.vis;
+    var lm = state.lastMove, evs = lm && lm.sky && anim && SKY_FX_MS ? lm.sky : null;
+    var fx = evs ? clamp((now - anim.t0 - PLACE_MS * LAND_T) / SKY_FX_MS, 0, 1) : 1;
+    var live = evs && fx < 1 ? evs : [];
+    // 还没演到的事：刚发射的 TNT 还没落地、染色还没染上
+    var hideTnt = {};
+    live.forEach(function (e) {
+      if (e.type === 'launch' && e.item === IT.TNT && skySlot(e, fx) < 1) hideTnt[e.land] = 1;
+    });
     // 资源格被方块盖住时：方块左上角一个小图标
     L.topo.cells.forEach(function (i) {
       var tile = SKY_TILE[sky.land[i]];
-      if (!tile || board[i] < 0) return;
+      if (!vis[i] || !tile || board[i] < 0) return;
       var c = cellCenterPx(L, i), w = cellW(L, i);
       emojiAt(g, c[0] - w * 0.32, c[1] - w * 0.32, w * 0.32, tile[1], 0.95);
     });
-    // TNT 的爆炸圈（主人下一回合开始时爆炸）
-    L.topo.cells.forEach(function (i) {
-      if (sky.item[i] !== IT.TNT || board[i] < 0) return;
-      var area = Engine.skyArea(state, i, 1);
-      self.tint(L, area, '#ff5a2a', 0.1);
-      self.outlineA(L, area, colorOf(board[i]), Math.max(1.4, L.inr * 0.14), [L.k * 0.16, L.k * 0.12], 0.8);
+    // 染色：还没染上的格子先照原来的颜色画
+    live.forEach(function (e) {
+      if (e.type !== 'paint') return;
+      var t = skySlot(e, fx);
+      e.cells.forEach(function (x) { if (t < 1) self.drawCell(L, x.cell, colorOf(x.from), 1 - t); });
     });
     state.players.forEach(function (pl, p) { if (pl.bed) self.drawBed(L, pl.bedCells, colorOf(p), pl.bedHp, 1); });
-    L.topo.cells.forEach(function (i) { if (sky.item[i] && board[i] >= 0) self.drawItem(L, i, sky.item[i], sky.ammo[i], 1); });
+    L.topo.cells.forEach(function (i) {
+      if (!vis[i] || board[i] < 0) return;
+      if (sky.obs[i]) self.drawObsidian(L, i, sky.obs[i], 1);
+      if (sky.item[i] === IT.TURRET) self.drawTurret(L, i, sky.ammo[i], 1, Engine.turretTarget(state, board[i], i));
+    });
+    // TNT：爆炸圈（主人的颜色，虚线）+ 图标和倒数
+    L.topo.cells.forEach(function (i) {
+      if (!(sky.fuse[i] > 0) || hideTnt[i]) return;
+      var col = colorOf(sky.owner[i]), area = Engine.skyArea(state, i, 1);
+      self.tint(L, area, '#ff5a2a', sky.fuse[i] <= 1 ? 0.16 : 0.08);
+      self.outlineA(L, area, col, Math.max(1.4, L.inr * 0.14), [L.k * 0.16, L.k * 0.12], 0.8);
+    });
+    L.topo.cells.forEach(function (i) {
+      if (sky.fuse[i] > 0 && !hideTnt[i] && vis[i]) self.drawShot(L, i, IT.TNT, colorOf(sky.owner[i]), sky.fuse[i], 1);
+    });
 
-    // 上一步：落子时的事（放东西、拆 TNT）先演，下一位回合开始时的事（爆炸、导弹、箭塔、坠落）接着演
-    var lm = state.lastMove, evs = lm && lm.sky && anim && SKY_FX_MS ? lm.sky : null;
-    var fx = evs ? clamp((now - anim.t0 - PLACE_MS * LAND_T) / SKY_FX_MS, 0, 1) : 1;
-    var gone = function (cell, own, item, tt) {
+    // 上一步的动画
+    var gone = function (cell, own, tt, item, obs) {
       if (tt >= 1) return;
       self.drawCell(L, cell, colorOf(own), 1 - tt, 1 - 0.6 * tt);
-      if (item) self.drawItem(L, cell, item, 0, 1 - tt);
+      if (obs) self.drawObsidian(L, cell, 1, 1 - tt);
+      if (item === IT.TURRET) self.drawTurret(L, cell, 0, 1 - tt);
     };
-    if (evs && fx < 1) evs.forEach(function (e) {
-      var t = e.phase === 'start' ? clamp((fx - 0.25) / 0.75, 0, 1) : clamp(fx / 0.55, 0, 1);
-      if (e.type === 'fall') t = clamp((fx - 0.55) / 0.45, 0, 1);
+    live.forEach(function (e) {
+      var t = skySlot(e, fx), c, w;
       if (t >= 1) return;
-      var c, w;
-      if (e.type === 'item') {
+      if (e.type === 'launch') {
+        var col = colorOf(e.player), pts = [e.from].concat(e.path);
+        if (t <= 0) return;
+        g.save();
+        g.strokeStyle = col;
+        g.globalAlpha = 0.5;
+        g.lineWidth = Math.max(1.5, L.inr * 0.2);
+        g.lineCap = 'round';
+        g.beginPath();
+        var head = flightPos(L, e, t), upto = Math.floor(t * (pts.length - 1));
+        pts.slice(0, upto + 1).forEach(function (x, n) { var p = cellCenterPx(L, x); if (n) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); });
+        g.lineTo(head[0], head[1]);
+        g.stroke();
+        g.restore();
+        self.drawShot(L, e.land, e.item, col, 0, 1, head);
+      } else if (e.type === 'item') {
         c = cellCenterPx(L, e.cell); w = cellW(L, e.cell);
-        emojiAt(g, c[0], c[1] - w * 0.9 * (1 - t), w * 0.6, ITEM_ICON[e.item], 1 - t * 0.6);
-      } else if (e.type === 'defuse') {
-        c = cellCenterPx(L, e.cell); w = cellW(L, e.cell);
-        self.drawItem(L, e.cell, IT.TNT, 0, 1 - t);
-        emojiAt(g, c[0], c[1], w * (0.6 + 0.4 * t), '✂️', 1 - t);
-      } else if (e.type === 'shot') {
-        var a = cellCenterPx(L, e.from), b = cellCenterPx(L, e.to), k = clamp(t / 0.4, 0, 1);
-        if (t < 0.5) {
-          g.save();
-          g.strokeStyle = 'rgba(60,40,20,' + (0.9 * (1 - t * 2)).toFixed(3) + ')';
-          g.lineWidth = Math.max(1.5, L.inr * 0.14);
-          g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k); g.stroke();
-          g.restore();
+        if (e.item === IT.TURRET) {
+          g.save(); g.translate(0, -w * 0.9 * (1 - t)); self.drawTurret(L, e.cell, 0, t); g.restore();
+        } else {
+          g.save(); g.translate(0, -w * 0.9 * (1 - t)); self.drawObsidian(L, e.cell, 3, t); g.restore();
         }
-        gone(e.to, e.owner, e.item, clamp((t - 0.35) / 0.65, 0, 1));
-      } else if (e.type === 'missile') {
-        var m0 = cellCenterPx(L, e.from), m1 = cellCenterPx(L, e.to), f = clamp(t / 0.5, 0, 1);
-        var dist = Math.hypot(m1[0] - m0[0], m1[1] - m0[1]);
-        if (t < 0.5) emojiAt(g, m0[0] + (m1[0] - m0[0]) * f, m0[1] + (m1[1] - m0[1]) * f - Math.sin(f * Math.PI) * dist * 0.25, L.k * 0.8, '🚀', 1);
-        var bt = clamp((t - 0.45) / 0.55, 0, 1);
-        gone(e.to, e.owner, e.item, bt);
-        if (t >= 0.45) fireAt(g, m1[0], m1[1], L.k * (0.4 + 1.1 * Math.sqrt(bt)), 1 - bt);
-      } else if (e.type === 'tnt') {
+      } else if (e.type === 'paint') {
         c = cellCenterPx(L, e.cell);
+        g.save();
+        g.globalAlpha = 0.8 * (1 - t);
+        g.strokeStyle = colorOf(e.player);
+        g.lineWidth = Math.max(2, L.inr * 0.3);
+        g.beginPath(); g.arc(c[0], c[1], L.k * (0.4 + 1.4 * t), 0, Math.PI * 2); g.stroke();
+        g.restore();
+        if (t < 0.3) self.drawShot(L, e.cell, IT.PAINT, colorOf(e.player), 0, 1 - t / 0.3);
+      } else if (e.type === 'boom') {
+        c = cellCenterPx(L, e.cell);
+        if (t <= 0) {
+          if (e.how === 'tnt') self.drawShot(L, e.cell, IT.TNT, colorOf(e.player), 1, 1);
+          e.hits.forEach(function (h) {
+            if (h.tnt) self.drawShot(L, h.cell, IT.TNT, colorOf(h.owner), 1, 1);
+            else if (h.obs == null) gone(h.cell, h.owner, 0, h.item, h.wasObs);
+          });
+          return;
+        }
         self.tint(L, e.blast, '#ff7a2a', 0.35 * (1 - t));
         e.hits.forEach(function (h) {
-          if (h.fort) { var hc = cellCenterPx(L, h.cell); emojiAt(g, hc[0], hc[1], cellW(L, h.cell) * 0.56, ITEM_ICON[IT.FORT], 1 - t); }
-          else gone(h.cell, h.owner, h.item, t);
+          if (h.tnt) self.drawShot(L, h.cell, IT.TNT, colorOf(h.owner), 0, 1 - t);
+          else if (h.obs != null) { var hc = cellCenterPx(L, h.cell); emojiAt(g, hc[0], hc[1], cellW(L, h.cell) * 0.5, '🛡️', 1 - t); }
+          else gone(h.cell, h.owner, t, h.item, h.wasObs);
         });
-        if (t < 0.25) self.drawItem(L, e.cell, IT.TNT, 0, 1 - t / 0.25);
+        if (t < 0.25) self.drawShot(L, e.cell, e.how === 'elastic' ? IT.ELASTIC : IT.TNT, colorOf(e.player), 0, 1 - t / 0.25);
         fireAt(g, c[0], c[1], L.k * (0.6 + 1.6 * Math.sqrt(t)), 1 - t);
+      } else if (e.type === 'shot') {
+        var a = cellCenterPx(L, e.from), b = cellCenterPx(L, e.to);
+        if (e.ammo <= 0) self.drawTurret(L, e.from, 0, 1 - t, e.to);
+        if (t <= 0) {
+          if (e.tnt) self.drawShot(L, e.to, IT.TNT, colorOf(e.owner), 1, 1);
+          else gone(e.to, e.owner, 0, e.item);
+          return;
+        }
+        var k = clamp(t / 0.35, 0, 1);
+        if (t < 0.45) {
+          var bx = a[0] + (b[0] - a[0]) * k, by = a[1] + (b[1] - a[1]) * k;
+          g.save();
+          g.fillStyle = '#2b2e35';
+          g.beginPath(); g.arc(bx, by, Math.max(2, L.inr * 0.22), 0, Math.PI * 2); g.fill();
+          g.restore();
+        }
+        var ht = clamp((t - 0.3) / 0.7, 0, 1);
+        if (e.tnt) self.drawShot(L, e.to, IT.TNT, colorOf(e.owner), 0, 1 - ht);
+        else gone(e.to, e.owner, ht, e.item);
+        if (t >= 0.3) fireAt(g, b[0], b[1], L.k * (0.3 + 0.6 * Math.sqrt(ht)), 1 - ht);
       } else if (e.type === 'fall') {
         e.drops.forEach(function (d) {
-          gone(d.cell, d.owner, d.item, t);
+          gone(d.cell, d.owner, t, d.item, d.obs);
           var dc = cellCenterPx(L, d.cell);
-          emojiAt(g, dc[0], dc[1] + L.k * 0.5 * t, L.k * 0.6, '⬇️', 1 - t);
+          if (t > 0) emojiAt(g, dc[0], dc[1] + L.k * 0.5 * t, L.k * 0.6, '⬇️', 1 - t);
         });
       } else if (e.type === 'bedhit' || e.type === 'bed') {
         var vic = state.players[e.victim], bc = cellsCenter(L, vic.bedCells);
@@ -1009,44 +1306,43 @@
           g.translate(Math.sin(t * Math.PI * 8) * L.inr * 0.25 * (1 - t), 0);
           self.drawBed(L, vic.bedCells, colorOf(e.victim), null, 1 - t);
           g.restore();
-          emojiAt(g, bc[0], bc[1], L.k * (0.9 + 0.8 * t), '💥', 1 - t);
-        } else {
+          if (t > 0) emojiAt(g, bc[0], bc[1], L.k * (0.9 + 0.8 * t), '💥', 1 - t);
+        } else if (t > 0) {
           emojiAt(g, bc[0], bc[1] - L.k * 0.6 * t, L.k * (0.8 + 0.4 * t), '💔', 1 - t);
         }
       }
     });
 
-    // 悬停在一件东西上：它够得着哪里
-    if (ov.inspect) this.drawReach(L, ov.inspect, colorOf(board[ov.inspect.at]));
-    // 先挑了东西：能放的格子
+    // 悬停在一样东西上：它够得着哪里
+    if (ov.inspect) this.drawReach(L, ov.inspect, ov.inspect.color);
+    // 先挑了黑曜石 / 炮塔：能放的格子
     if (ov.skyTargets) {
       ov.skyTargets.forEach(function (i) {
-        var tc = cellCenterPx(L, i), w = cellW(L, i);
+        if (!vis[i]) return;
+        var tc = cellCenterPx(L, i), tw = cellW(L, i);
         g.save();
         g.globalAlpha = 0.9;
         g.strokeStyle = '#fff';
-        g.lineWidth = Math.max(1.5, w * 0.08);
-        g.beginPath(); g.arc(tc[0], tc[1], w * 0.3, 0, Math.PI * 2); g.stroke();
+        g.lineWidth = Math.max(1.5, tw * 0.08);
+        g.beginPath(); g.arc(tc[0], tc[1], tw * 0.3, 0, Math.PI * 2); g.stroke();
         g.strokeStyle = ov.skyColor;
-        g.lineWidth = Math.max(1, w * 0.05);
+        g.lineWidth = Math.max(1, tw * 0.05);
         g.stroke();
         g.restore();
       });
     }
-    // 试放：会拆掉的敌方 TNT、会进敌方箭塔射程的格子、放上去的东西和它够得着的地方
-    var pv = ov.sky;
-    if (pv) {
-      pv.defused.forEach(function (d) {
-        var dc = cellCenterPx(L, d.cell), w = cellW(L, d.cell);
-        self.outlineA(L, [d.cell], '#2fae63', Math.max(2, L.inr * 0.22), null, 1);
-        emojiAt(g, dc[0] + w * 0.3, dc[1] - w * 0.3, w * 0.5, '✂️', 1);
-      });
-      if (pv.dangerCells.length) this.outlineA(L, pv.dangerCells, palette.danger, Math.max(1.8, L.inr * 0.18), [L.k * 0.12, L.k * 0.1], 0.95);
+    // 试放：会进敌方炮塔射程的格子
+    if (ov.danger && ov.danger.length) this.outlineA(L, ov.danger, palette.danger, Math.max(1.8, L.inr * 0.18), [L.k * 0.12, L.k * 0.1], 0.95);
+    // 发射：方向箭头、路线和落点
+    if (ov.launch) {
+      if (ov.launch.flight) this.drawFlight(L, ov.launch.flight, ov.skyColor);
+      this.drawLaunchArrows(L, ov.launch.opts, ov.launch.sel, ov.skyColor);
     }
     if (ov.itemAt) {
       var ia = ov.itemAt;
       if (ia.reach) this.drawReach(L, ia.reach, ov.skyColor);
-      this.drawItem(L, ia.at, ia.k, ia.k === IT.TURRET ? Engine.SKY.TURRET_AMMO : 0, ia.hover ? 0.6 : 0.9);
+      if (ia.k === IT.TURRET) this.drawTurret(L, ia.at, Engine.SKY.TURRET_AMMO, ia.hover ? 0.6 : 0.9, ia.reach ? ia.reach.target : -1);
+      else this.drawObsidian(L, ia.at, Engine.SKY.OBSIDIAN_LIFE, ia.hover ? 0.6 : 0.9);
     }
   };
 
@@ -1235,26 +1531,37 @@
       '<text x="19.2" y="16.5" font-size="5.4" font-weight="800" text-anchor="middle" fill="#fff" font-family="Rubik,system-ui,sans-serif">3</text>'
   };
 
-  /* ---------- 空岛床战：资源格和方块上的东西 ---------- */
+  /* ---------- 空岛床战：资源格和上层的东西 ---------- */
 
   var SKY_TILE = {};
   SKY_TILE[Engine.LAND.DIA] = ['#4cc3dc', '💎'];
   SKY_TILE[Engine.LAND.EM] = ['#3fbf73', '💚'];
-  var SHOP = [Engine.ITEM.FORT, Engine.ITEM.MINER, Engine.ITEM.TURRET, Engine.ITEM.TNT, Engine.ITEM.MISSILE];
+  var SHOP = [Engine.ITEM.TNT, Engine.ITEM.OBSIDIAN, Engine.ITEM.TURRET, Engine.ITEM.ELASTIC, Engine.ITEM.PAINT];
   var ITEM_ICON = {}, ITEM_KEY = {};
-  ITEM_ICON[Engine.ITEM.FORT] = '🛡️';
-  ITEM_ICON[Engine.ITEM.MINER] = '⛏️';
-  ITEM_ICON[Engine.ITEM.TURRET] = '🏹';
   ITEM_ICON[Engine.ITEM.TNT] = '🧨';
-  ITEM_ICON[Engine.ITEM.MISSILE] = '🚀';
-  ITEM_KEY[Engine.ITEM.FORT] = 'fort';
-  ITEM_KEY[Engine.ITEM.MINER] = 'miner';
-  ITEM_KEY[Engine.ITEM.TURRET] = 'turret';
+  ITEM_ICON[Engine.ITEM.OBSIDIAN] = '⬛';
+  ITEM_ICON[Engine.ITEM.TURRET] = '🗼';
+  ITEM_ICON[Engine.ITEM.ELASTIC] = '🌀';
+  ITEM_ICON[Engine.ITEM.PAINT] = '🎨';
   ITEM_KEY[Engine.ITEM.TNT] = 'tnt';
-  ITEM_KEY[Engine.ITEM.MISSILE] = 'missile';
-  // 光标移过的格子上有没有东西（有就要重画射程）；先挑了东西时，光标在哪都要重画
+  ITEM_KEY[Engine.ITEM.OBSIDIAN] = 'obsidian';
+  ITEM_KEY[Engine.ITEM.TURRET] = 'turret';
+  ITEM_KEY[Engine.ITEM.ELASTIC] = 'elastic';
+  ITEM_KEY[Engine.ITEM.PAINT] = 'paint';
+  // 价钱写成 🪙3 / 💎2 / 💚2
+  function costText(cost) {
+    var s = '';
+    if (cost.c) s += '🪙' + cost.c;
+    if (cost.d) s += '💎' + cost.d;
+    if (cost.e) s += '💚' + cost.e;
+    return s;
+  }
+  // 光标移过的格子上有没有炮塔 / TNT（有就要重画射程、爆炸圈）；挑了东西时，光标在哪都要重画
   function skyHoverMatters(a, b) {
-    var st = game.state, has = function (c) { var i = cellIdxOf(st, c); return i >= 0 && st.sky.item[i] && st.board[i] >= 0; };
+    var st = game.state, has = function (c) {
+      var i = cellIdxOf(st, c);
+      return i >= 0 && ((st.sky.item[i] && st.board[i] >= 0) || st.sky.fuse[i] > 0);
+    };
     return !!game.item || has(a) || has(b);
   }
 
@@ -2038,6 +2345,7 @@
     if (resetXray) game.view.xray = false;
     applyModeControls();
     game.view.resize();
+    camReset();
     syncTableMode(true);
   }
 
@@ -2071,7 +2379,7 @@
     $('rot-ccw').title = t(cube ? 'ctl.turnLeft' : 'ctl.rotLeft');
     $('rot-cw').title = t(cube ? 'ctl.turnRight' : 'ctl.rotRight');
     $('flip-btn').title = t(isCube() ? 'ctl.tipForward' : cube ? 'ctl.flipOver' : 'ctl.flip');
-    $('keys-help').textContent = t(cube ? (isCube() ? 'keys.cube' : 'keys.prism') : 'keys.flat');
+    $('keys-help').textContent = t(cube ? (isCube() ? 'keys.cube' : 'keys.prism') : game.state.sky ? 'keys.sky' : 'keys.flat');
   }
 
   function resetSelection() {
@@ -2117,6 +2425,11 @@
     var pl = cur();
     if (canAct()) {
       game.viewPlayer = null;
+      // 空岛床战：换了一位真人（同屏轮流）就把视口移到他那边
+      if (st.sky && game.camFor !== st.current) {
+        if (!first) camCenterOn(camFocusCells(st.current), true);
+        game.camFor = st.current;
+      }
       computeAnchors();
       game.anchorsT0 = performance.now();
       if (ANCHOR_MS) animate();
@@ -2225,31 +2538,46 @@
     });
     return order.map(function (q) { return t('bomb.victim', { name: nameOf(st.players[q]), n: by[q] }); }).join(t('list.sep'));
   }
-  // 机关阵：炸弹爆炸，例如「💥 蓝方的炸弹炸飞了红方 5 格，棋子回到手上」
+  // 机关阵：机关生效，例如「💥 蓝方的炸弹爆炸，炸回手上：红方 −5」「🎨 蓝方的颜料染走：红方 −4」「⭐ 蓝方 +5 分」
+  function boomParts(st, b, who) {
+    var parts = [], sunk = b.changes.filter(function (c) { return c.cause !== 'paint'; }), paint = b.changes.filter(function (c) { return c.cause === 'paint'; });
+    if (sunk.length) parts.push(t('bomb.boom', { name: who, s: victimsText(st, sunk) }));
+    if (paint.length) parts.push(t('bomb.paint', { name: who, s: victimsText(st, paint) }));
+    if (b.stars) parts.push(t('bomb.star', { name: who, n: b.stars }));
+    if (b.shields && b.shields.length) parts.push(t('bomb.shield', { name: who, n: b.shields.length }));
+    return parts;
+  }
   function bombNote(st, ev) {
     return ev.booms.map(function (b) {
       var who = b.owner >= 0 ? nameOf(st.players[b.owner]) : '';
-      return b.changes.length ? t('bomb.boom', { name: who, s: victimsText(st, b.changes) }) : t('bomb.dud', { name: who });
+      var parts = boomParts(st, b, who);
+      return parts.length ? parts.join(t('list.sep')) : t('bomb.dud', { name: who });
     }).join(t('list.sep'));
   }
 
-  // 空岛床战：放东西、拆 TNT、开火、爆炸、拆床、坠落、出局
+  // 空岛床战：发射、放东西、爆炸、染色、炮击、拆床、坠落、出局
   function skyNote(st, ev, notes) {
     var who = function (q) { return nameOf(st.players[q]); };
-    if (ev.type === 'item') {
+    if (ev.type === 'launch') {
+      notes.push(t(ev.item === Engine.ITEM.TNT ? 'sky.launchTnt' : 'sky.launch', { name: who(ev.player), item: itemLabel(ev.item), n: Engine.SKY.FUSE }));
+      sound('select');
+    } else if (ev.type === 'item') {
       notes.push(t('sky.item', { name: who(ev.player), item: itemLabel(ev.item) }));
-    } else if (ev.type === 'defuse') {
-      notes.push(t('sky.defuse', { name: who(ev.player), owner: who(ev.owner) }));
-    } else if (ev.type === 'shot') {
-      notes.push(t('sky.shot', { name: who(ev.player), victim: who(ev.owner) }));
+    } else if (ev.type === 'boom') {
+      var n = 0, cracked = 0, tnts = 0;
+      ev.hits.forEach(function (h) { if (h.tnt) tnts++; else if (h.obs != null) cracked++; else n++; });
+      var parts = [n ? t('sky.boom', { name: who(ev.player), item: itemLabel(ev.how === 'elastic' ? Engine.ITEM.ELASTIC : Engine.ITEM.TNT), n: n }) :
+        t('sky.boomMiss', { name: who(ev.player), item: itemLabel(ev.how === 'elastic' ? Engine.ITEM.ELASTIC : Engine.ITEM.TNT) })];
+      if (cracked) parts.push(t('sky.boomObs', { n: cracked }));
+      if (tnts) parts.push(t('sky.boomTnt', { n: tnts }));
+      notes.push(parts.join(t('list.sep')));
+      sound('boom');
+    } else if (ev.type === 'paint') {
+      notes.push(t('sky.paint', { name: who(ev.player), n: ev.cells.length }));
       sound('hit');
-    } else if (ev.type === 'missile') {
-      notes.push(t('sky.missile', { name: who(ev.player), victim: who(ev.owner), item: itemLabel(ev.item) }));
-      sound('boom');
-    } else if (ev.type === 'tnt') {
-      var n = ev.hits.filter(function (h) { return !h.fort; }).length;
-      notes.push(n ? t('sky.tnt', { name: who(ev.player), n: n }) : t('sky.tntMiss', { name: who(ev.player) }));
-      sound('boom');
+    } else if (ev.type === 'shot') {
+      notes.push(t(ev.tnt ? 'sky.shotTnt' : 'sky.shot', { name: who(ev.player), victim: who(ev.owner) }));
+      sound('hit');
     } else if (ev.type === 'bedhit') {
       notes.push(t('sky.bedhit', { name: who(ev.player), victim: who(ev.victim), n: ev.hp }));
       sound('hit');
@@ -2264,7 +2592,6 @@
       notes.push(t('sky.pass', { name: who(ev.player) }));
     }
   }
-
   // 没在试放时，提示栏说明这种玩法：机关阵的炸弹（场上几颗、点着几颗、还能补几颗）、空岛床战的回合
   function modeStatus() {
     var st = game.state;
@@ -2564,10 +2891,10 @@
         valid: Engine.checkPlacement(st, st.current, rp.piece, rp.orient, rp.x, rp.y, rp.z) === null
       };
     }
-    // 空岛床战：悬停在一件东西上，看它够得着哪里（谁的回合都行）
+    // 空岛床战：悬停在炮塔 / TNT 上，看它够得着哪里（谁的回合都行）
     if (st.sky) {
-      var hi = cellIdxOf(st, game.hover);
-      if (hi >= 0 && st.sky.item[hi] && st.board[hi] >= 0) ov.inspect = itemReach(st, st.board[hi], st.sky.item[hi], hi);
+      var hr = itemReach(st, cellIdxOf(st, game.hover));
+      if (hr) { hr.color = palette.colors[st.players[hr.owner].color] || palette.ink; ov.inspect = hr; }
     }
     if (!canAct()) return ov;
     var pl = cur();
@@ -2582,11 +2909,18 @@
     }
     if (st.sky) {
       ov.skyColor = color;
-      if (game.pending) return skyPendingOverlay(ov, st);
-      skyItemOverlay(ov, st, null);
+      if (game.pending) {
+        var pc = Engine.placementIndices(st, game.pending.piece, game.pending.orient, game.pending.x, game.pending.y);
+        ov.ghost = { cells: pc, color: color, valid: true };
+        skyOverlay(ov, st, pc);
+        return ov;
+      }
     }
     var m = ghostMove();
-    if (!m) return ov;
+    if (!m) {
+      if (st.sky) skyOverlay(ov, st, null);
+      return ov;
+    }
     var valid = placeCheck(st, m) === null;
     if (cube) {
       var hm = Engine.heightMap(st.board, topo);
@@ -2601,7 +2935,7 @@
     }
     var cells = Engine.placementCells(st, m.piece, m.orient, m.x, m.y).filter(function (c) { return Engine.inBounds(topo, c); });
     ov.ghost = { cells: cellsToIdx(st, cells), color: color, valid: valid };
-    if (valid && st.sky) skyItemOverlay(ov, st, ov.ghost.cells);
+    if (st.sky) skyOverlay(ov, st, valid ? ov.ghost.cells : null);
     if (valid && st.blockMode === 'bombs') ov.bombs = bombPreview(st, m);
     return ov;
   }
@@ -2705,8 +3039,8 @@
   function tryPlace() {
     if (!canAct()) return false;
     var st = game.state;
-    // 空岛床战：棋子已经落好、正在挑放东西的格子（回车 / 放置按钮 = 放在默认的那一格）
-    if (game.pending) { placeItemAt(defaultItemCell(st)); return true; }
+    // 空岛床战：棋子已经落好、正在挑放东西的格子 / 发射方向（回车 / 放置按钮 = 默认的那个）
+    if (game.pending) { pendingDefault(st); return true; }
     var m = ghostMove();
     if (!m) {
       toast(t(game.sel.piece < 0 ? 'toast.pickPiece' : 'toast.pickSpot'));
@@ -2718,12 +3052,12 @@
       sound('bad');
       return false;
     }
-    // 挑了东西还没定位置：光标那格正好能放就一起放下；否则先把棋子定住，再点一格放东西
+    // 挑了东西还没定位置：黑曜石 / 炮塔在光标那格正好能放就一起放下；否则先把棋子定住，再点一格放东西（发射的东西点一个方向）
     if (st.sky && game.item && game.item.at == null) {
-      var it = skyItemAt(st, Engine.placementIndices(st, m.piece, m.orient, m.x, m.y));
+      var it = isLaunch(game.item.k) ? null : skyItemAt(st, Engine.placementIndices(st, m.piece, m.orient, m.x, m.y));
       if (!it) {
         game.pending = m;
-        toast(t('item.pickCell', { item: itemLabel(game.item.k) }));
+        toast(t(isLaunch(game.item.k) ? 'item.aim' : 'item.pickCell', { item: itemLabel(game.item.k) }));
         sound('select');
         renderDock();
         drawBoard();
@@ -2737,7 +3071,7 @@
 
   function submitMove(m) {
     var st = game.state;
-    if (st.sky && game.item && game.item.at != null) m.item = { k: game.item.k, at: game.item.at };
+    if (st.sky && game.item && game.item.at != null) m.item = Engine.cleanItem(game.item);
     resetSelection();
     game.pending = null;
     if (isOnlineGame()) {
@@ -2748,9 +3082,9 @@
     } else commitMove(m, false);
   }
 
-  /* ---------- 空岛床战：方块上放的东西 ---------- */
+  /* ---------- 空岛床战：上层的东西 ---------- */
 
-  // 这一步的落子合不合规则（已经定了放东西的格子时，连那一格一起检查）
+  // 这一步的落子合不合规则（已经定了放东西的格子 / 发射方向时，连它一起检查）
   function placeCheck(st, m) {
     syncHintItem();
     var r = Engine.checkPlacement(st, st.current, m.piece, m.orient, m.x, m.y, m.z);
@@ -2769,12 +3103,19 @@
 
   function itemName(k) { return t('item.' + ITEM_KEY[k]); }
   function itemLabel(k) { return ITEM_ICON[k] + ' ' + itemName(k); }
+  function isLaunch(k) { return !!Engine.LAUNCH[k]; }
   function chebDist(cols, a, b) {
     var ax = a % cols, ay = (a - ax) / cols, bx = b % cols, by = (b - bx) / cols;
     return Math.max(Math.abs(ax - bx), Math.abs(ay - by));
   }
+  // 把新棋子的格子临时算成 p 的方块，算完放回去
+  function withPiece(st, p, cells, fn) {
+    var board = st.board, put = (cells || []).filter(function (c) { return board[c] === EMPTY; });
+    put.forEach(function (c) { board[c] = p; });
+    try { return fn(); } finally { put.forEach(function (c) { board[c] = EMPTY; }); }
+  }
 
-  // 这件东西现在能放的格子：自己的方块（上面还没有东西；矿机只能放在资源格上）；extra 是还没落下的那块棋子
+  // 黑曜石 / 炮塔现在能放的格子：自己的方块（还没有同样的东西）；extra 是还没落下的那块棋子
   function itemTargets(st, k, extra) {
     var out = [], ex = extra || [], p = st.current;
     st.topo.cells.forEach(function (i) {
@@ -2792,10 +3133,10 @@
     game.item = { k: it.k, at: null };
   }
 
-  // 挑好的东西要放在哪一格：定了的位置；还没定时看光标（拿着棋子时是棋子对准的那格）能不能放
+  // 黑曜石 / 炮塔要放在哪一格：定了的位置；还没定时看光标（拿着棋子时是棋子对准的那格）能不能放
   function skyItemAt(st, cells) {
     syncHintItem();
-    if (!st.sky || !game.item) return null;
+    if (!st.sky || !game.item || isLaunch(game.item.k)) return null;
     if (game.item.at != null) return game.item;
     var ref = !game.pending && game.sel.piece >= 0 ? game.ghost : game.hover;
     var h = cellIdxOf(st, ref), ex = cells || [];
@@ -2803,26 +3144,97 @@
     return Engine.skyItemCheck(st, st.current, { k: game.item.k, at: h }, ex) ? null : { k: game.item.k, at: h, hover: true };
   }
 
-  // 棋子落好以后按回车：放在新棋子上第一个能放的格子，没有就放在别的方块上
-  function defaultItemCell(st) {
-    var m = game.pending, cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y);
-    var all = itemTargets(st, game.item.k, cells), own = all.filter(function (i) { return cells.indexOf(i) >= 0; });
-    return own.length ? own[0] : all.length ? all[0] : -1;
+  // 床边的发射方向：[{ at: 床格, dir, cell: 箭头所在的格子 }]
+  function launchOpts(st) {
+    return Engine.skyLaunches(st, st.current).map(function (o) { return { at: o.at, dir: o.dir, cell: Engine.skyStep(st.topo, o.at, o.dir) }; });
+  }
+  // 点的那一格对应哪个发射方向：箭头那一格，或者从床格往那个方向的直线上
+  function launchAtCell(st, ci) {
+    if (ci < 0) return null;
+    var opts = launchOpts(st), cols = st.topo.cols, hit = null, x = ci % cols, y = (ci - x) / cols;
+    opts.forEach(function (o) { if (o.cell === ci) hit = o; });
+    if (hit) return hit;
+    opts.forEach(function (o) {
+      var bx = o.at % cols, by = (o.at - bx) / cols, d = Engine.DIRS[o.dir];
+      var along = d[0] ? (x - bx) * d[0] : (y - by) * d[1], off = d[0] ? y - by : x - bx;
+      if (off === 0 && along > 0 && (!hit || along < hit.along)) hit = { at: o.at, dir: o.dir, cell: o.cell, along: along };
+    });
+    return hit;
+  }
+  // 现在要预览的发射方向：定了的，或者光标指着的
+  function aimNow(st) {
+    var it = game.item;
+    if (!it || !isLaunch(it.k)) return null;
+    if (it.at != null) return { at: it.at, dir: it.dir };
+    var o = launchAtCell(st, cellIdxOf(st, game.hover));
+    return o ? { at: o.at, dir: o.dir } : null;
+  }
+  // 发射预览（cells：还没落下的新棋子，算作已经放下）：路线、落点的 3×3、会炸到 / 染到的敌方方块、会炸掉的敌方 TNT、床
+  var flightPrev = { key: '', val: null };
+  function flightPreview(st, item, cells) {
+    var key = st.actions.length + ':' + st.current + ':' + item.k + '@' + item.at + '>' + item.dir + ':' + (cells || []).join(',');
+    if (flightPrev.key === key && flightPrev.st === st) return flightPrev.val;
+    var p = st.current, sky = st.sky, IT = Engine.ITEM;
+    var val = withPiece(st, p, cells, function () {
+      var f = Engine.skyFlight(st, p, item.k, item.at, item.dir);
+      if (!f) return null;
+      var r = { f: f, area: Engine.skyArea(st, f.land, 1), hits: [], tnts: [], paint: [], beds: [], bedVictims: [] };
+      r.area.forEach(function (x) {
+        var v = st.board[x];
+        if (item.k === IT.PAINT) { if (v >= 0 && v !== p && !sky.obs[x]) r.paint.push(x); return; }
+        if (sky.fuse[x] > 0 && sky.owner[x] !== p) r.tnts.push(x);
+        if (v >= 0 && v !== p) r.hits.push({ cell: x, obs: sky.obs[x] > 1 });
+      });
+      if (item.k !== IT.PAINT) st.players.forEach(function (q, qi) {
+        if (qi === p || !q.bed || !q.bedCells.some(function (b) { return r.area.indexOf(b) >= 0; })) return;
+        r.beds.push(q.bedCells);
+        r.bedVictims.push(qi);
+      });
+      return r;
+    });
+    flightPrev = { key: key, st: st, val: val };
+    return val;
+  }
+  // 一个发射方向有多好（回车时挑默认方向用）：炸到床最好，再看炸到 / 染到几格
+  function flightScore(pv) {
+    return pv ? 100 * pv.bedVictims.length + pv.hits.length + pv.paint.length + 2 * pv.tnts.length + 0.01 * pv.f.path.length : -1;
+  }
+
+  // 棋子落好以后按回车：发射的东西挑光标指着的 / 效果最好的方向；黑曜石 / 炮塔放在新棋子上第一个能放的格子，没有就放在别的方块上
+  function pendingDefault(st) {
+    var m = game.pending, cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y), k = game.item.k;
+    if (isLaunch(k)) {
+      var best = launchAtCell(st, cellIdxOf(st, game.hover)), bv = -1;
+      if (!best) launchOpts(st).forEach(function (o) {
+        var v = flightScore(flightPreview(st, { k: k, at: o.at, dir: o.dir }, cells));
+        if (v > bv) { bv = v; best = o; }
+      });
+      chooseLaunch(best);
+      return;
+    }
+    var all = itemTargets(st, k, cells), own = all.filter(function (i) { return cells.indexOf(i) >= 0; });
+    placeItemAt(own.length ? own[0] : all.length ? all[0] : -1);
   }
 
   // 点商店里的东西：挑中（再点一次取消）
   function pickItem(k) {
-    var st = game.state;
+    var st = game.state, pl = cur();
     if (!canAct() || !st.sky || !ITEM_KEY[k]) return;
     if (game.item && game.item.k === k) { clearItem(true); return; }
     var cost = Engine.ITEM_COST[k];
-    if (cur().coins < cost) {
-      toast(t('item.poor', { n: cost }), 'warn');
+    if (!Engine.canPay(pl, cost)) {
+      toast(t('item.poor', { s: costText(cost) }), 'warn');
+      sound('bad');
+      return;
+    }
+    if (isLaunch(k) && !pl.bed) {
+      toast(t('reason.launchBed'), 'warn');
       sound('bad');
       return;
     }
     game.item = { k: k, at: null };
-    toast(t(game.pending ? 'item.pickCell' : 'item.where', { item: itemLabel(k) }));
+    toast(t(isLaunch(k) ? 'item.aim' : game.pending ? 'item.pickCell' : 'item.where', { item: itemLabel(k) }));
+    if (isLaunch(k)) camEnsure(pl.bedCells, 3);
     sound('select');
     renderDock();
     drawBoard();
@@ -2837,7 +3249,7 @@
     drawBoard();
   }
 
-  // 点了一格放东西：棋子已经落好就一起提交，否则先记下位置，等落子时一起放
+  // 黑曜石 / 炮塔：点了一格。棋子已经落好就一起提交，否则先记下位置，等落子时一起放
   function placeItemAt(ci) {
     var st = game.state, k = game.item.k, extra = game.pending ? Engine.placementIndices(st, game.pending.piece, game.pending.orient, game.pending.x, game.pending.y) : [];
     var bad = ci < 0 ? 'itemCell' : Engine.skyItemCheck(st, st.current, { k: k, at: ci }, extra);
@@ -2859,71 +3271,122 @@
     drawBoard();
   }
 
+  // 发射的东西：点了一个方向。棋子已经落好就一起提交，否则先记下方向（还能改），等落子时一起发射
+  function chooseLaunch(o) {
+    var st = game.state, k = game.item.k, extra = game.pending ? Engine.placementIndices(st, game.pending.piece, game.pending.orient, game.pending.x, game.pending.y) : [];
+    var item = o ? { k: k, at: o.at, dir: o.dir } : null;
+    var bad = item ? Engine.skyItemCheck(st, st.current, item, extra) : 'launch';
+    if (bad) {
+      toast(reasonText(bad), 'warn');
+      sound('bad');
+      return;
+    }
+    game.item = item;
+    if (game.pending) {
+      var m = game.pending;
+      game.pending = null;
+      submitMove(m);
+      return;
+    }
+    toast(t('item.aimed', { item: itemLabel(k) }));
+    sound('select');
+    renderDock();
+    drawBoard();
+  }
+
+  // 空岛床战里点了棋盘上的一格：挑了发射的东西时点方向，挑了黑曜石 / 炮塔时点自己的方块；用掉了这次点击就返回 true
+  function skyItemClick(cell) {
+    var st = game.state, it = game.item;
+    if (!st.sky || !it) return false;
+    var ci = cellIdxOf(st, cell);
+    game.hover = cell;
+    if (isLaunch(it.k)) {
+      if (!game.pending && game.sel.piece >= 0) return false;
+      var o = launchAtCell(st, ci);
+      if (o) { chooseLaunch(o); return true; }
+      if (game.pending) { toast(t('item.aim', { item: itemLabel(it.k) })); return true; }
+      return false;
+    }
+    if (it.at != null) return false;
+    if (game.pending || (ci >= 0 && st.board[ci] === st.current)) { placeItemAt(ci); return true; }
+    return false;
+  }
+
   function cellIdxOf(st, cell) {
     if (!cell || st.topo.dims === 3) return -1;
     var i = cell.y * st.topo.cols + cell.x;
     return cell.x >= 0 && cell.y >= 0 && cell.x < st.topo.cols && cell.y < st.topo.rows && st.topo.valid[i] ? i : -1;
   }
 
-  // 一件东西够得着哪里（p 是它的主人）：TNT 圈里的敌方方块和床、箭塔的射程和现在会打的那格、导弹现在的目标、矿机每回合多挣几个币
-  function itemReach(st, p, k, at) {
-    var IT = Engine.ITEM, r = { k: k, at: at, area: null, target: -1, hits: [], beds: [], bedVictims: [], gain: 0 };
-    if (k === IT.TNT) {
-      r.area = Engine.skyArea(st, at, 1);
+  // 炮塔会打的那格是谁的（TNT 算 TNT 的主人）
+  function targetOwner(st, p, x) { return st.sky.fuse[x] > 0 && st.sky.owner[x] !== p ? st.sky.owner[x] : st.board[x]; }
+  // 棋盘上一样东西够得着哪里：TNT 的爆炸圈（圈里主人的敌方方块、床），炮塔的射程和现在会打的那格
+  function itemReach(st, i) {
+    if (i < 0) return null;
+    var sky = st.sky, IT = Engine.ITEM, r = { k: 0, at: i, owner: -1, area: [], target: -1, hits: [], beds: [] };
+    if (sky.fuse[i] > 0) {
+      var p = r.owner = sky.owner[i];
+      r.k = IT.TNT;
+      r.area = Engine.skyArea(st, i, 1);
       r.area.forEach(function (x) { var v = st.board[x]; if (v >= 0 && v !== p) r.hits.push(x); });
       st.players.forEach(function (q, qi) {
-        if (qi === p || !q.bed || !q.bedCells.some(function (b) { return r.area.indexOf(b) >= 0; })) return;
-        r.beds.push(q.bedCells);
-        r.bedVictims.push(qi);
+        if (qi !== p && q.bed && q.bedCells.some(function (b) { return r.area.indexOf(b) >= 0; })) r.beds.push(q.bedCells);
       });
-    } else if (k === IT.TURRET) {
-      r.area = Engine.skyArea(st, at, Engine.SKY.TURRET_RANGE);
-      r.target = Engine.turretTarget(st, p, at);
-    } else if (k === IT.MISSILE) {
-      r.target = Engine.missileTarget(st, p, at);
-    } else if (k === IT.MINER) {
-      r.gain = st.sky.land[at] === Engine.LAND.EM ? Engine.SKY.MINER_EM : Engine.SKY.MINER_DIA;
+      return r;
     }
-    return r;
+    if (sky.item[i] === IT.TURRET && st.board[i] >= 0) {
+      r.k = IT.TURRET;
+      r.owner = st.board[i];
+      r.area = Engine.skyArea(st, i, Engine.SKY.TURRET_RANGE);
+      r.target = Engine.turretTarget(st, r.owner, i);
+      return r;
+    }
+    return null;
   }
-
-  // 试放（cells 是新棋子的格子）：会拆掉的敌方 TNT、会进敌方箭塔射程的格子、放上去的东西够得着哪里（同一个落点只算一次）
-  var skyPrev = { key: '', val: null };
-  function skyPreview(st, cells, item) {
-    var key = st.actions.length + ':' + st.current + ':' + cells.join(',') + ':' + (item ? item.k + '@' + item.at : '');
-    if (skyPrev.key === key && skyPrev.st === st) return skyPrev.val;
-    var p = st.current, sky = st.sky, topo = st.topo, IT = Engine.ITEM, R = Engine.SKY.TURRET_RANGE;
-    var val = { defused: [], danger: [], dangerCells: [], item: item ? itemReach(st, p, item.k, item.at) : null };
-    cells.forEach(function (c) {
-      topo.edges[c].forEach(function (e) {
-        if (sky.item[e] !== IT.TNT || st.board[e] < 0 || st.board[e] === p) return;
-        if (!val.defused.some(function (d) { return d.cell === e; })) val.defused.push({ cell: e, owner: st.board[e] });
-      });
+  // 放上去以后的炮塔（cells：还没落下的新棋子）
+  function turretReach(st, at, cells) {
+    var p = st.current;
+    return withPiece(st, p, cells, function () {
+      return { k: Engine.ITEM.TURRET, at: at, owner: p, area: Engine.skyArea(st, at, Engine.SKY.TURRET_RANGE), target: Engine.turretTarget(st, p, at), hits: [], beds: [] };
     });
-    if (cells.length) for (var i = 0; i < topo.n; i++) {
-      if (sky.item[i] !== IT.TURRET || st.board[i] < 0 || st.board[i] === p) continue;
-      var hit = cells.filter(function (c) { return chebDist(topo.cols, i, c) <= R; });
+  }
+  // 新棋子哪些格子在敌方炮塔的射程里、是谁的炮塔（同一个落点只算一次）
+  var dangerPrev = { key: '', val: null };
+  function turretDanger(st, cells) {
+    var key = st.actions.length + ':' + st.current + ':' + cells.join(',');
+    if (dangerPrev.key === key && dangerPrev.st === st) return dangerPrev.val;
+    var p = st.current, cols = st.topo.cols, R = Engine.SKY.TURRET_RANGE, val = { cells: [], owners: [] };
+    for (var i = 0; i < st.topo.n; i++) {
+      if (st.sky.item[i] !== Engine.ITEM.TURRET || st.board[i] < 0 || st.board[i] === p) continue;
+      var hit = cells.filter(function (c) { return chebDist(cols, i, c) <= R; });
       if (!hit.length) continue;
-      val.danger.push({ cell: i, owner: st.board[i] });
-      hit.forEach(function (c) { if (val.dangerCells.indexOf(c) < 0) val.dangerCells.push(c); });
+      if (val.owners.indexOf(st.board[i]) < 0) val.owners.push(st.board[i]);
+      hit.forEach(function (c) { if (val.cells.indexOf(c) < 0) val.cells.push(c); });
     }
-    skyPrev = { key: key, st: st, val: val };
+    dangerPrev = { key: key, st: st, val: val };
     return val;
   }
-
-  // 棋盘上的预览：先挑了东西时能放的格子、放上去的样子和它够得着的地方；cells 是试放棋子的格子（合法时）
-  function skyItemOverlay(ov, st, cells) {
-    var it = skyItemAt(st, cells);
-    if (cells) ov.sky = skyPreview(st, cells, it);
-    else if (game.item && game.item.at == null && game.sel.piece < 0) ov.skyTargets = itemTargets(st, game.item.k, null);
-    ov.itemAt = it ? { k: it.k, at: it.at, hover: !!it.hover, reach: cells ? ov.sky.item : itemReach(st, st.current, it.k, it.at) } : null;
+  // 新棋子的格子：已经落好的，或者合法的试放；都没有就是 null
+  function pieceCells(st) {
+    var m = game.pending;
+    if (!m && game.sel.piece >= 0) { m = ghostMove(); if (m && Engine.checkPlacement(st, st.current, m.piece, m.orient, m.x, m.y) !== null) m = null; }
+    return m ? Engine.placementIndices(st, m.piece, m.orient, m.x, m.y) : null;
   }
-  function skyPendingOverlay(ov, st) {
-    var m = game.pending, cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y);
-    ov.ghost = { cells: cells, color: ov.skyColor, valid: true };
-    ov.skyTargets = itemTargets(st, game.item.k, cells);
-    skyItemOverlay(ov, st, cells);
-    return ov;
+  // 棋盘上的空岛预览：会挨炮的格子；发射的方向箭头、路线和落点；黑曜石 / 炮塔能放的格子和放上去的样子
+  function skyOverlay(ov, st, cells) {
+    var it = game.item;
+    if (cells) ov.danger = turretDanger(st, cells).cells;
+    if (!it) return;
+    if (isLaunch(it.k)) {
+      var aim = aimNow(st);
+      var opts = launchOpts(st);
+      opts.forEach(function (o) { o.ok = !!withPiece(st, st.current, cells, function () { return Engine.skyFlight(st, st.current, it.k, o.at, o.dir); }); });
+      ov.launch = { opts: opts, sel: aim, flight: aim ? flightPreview(st, { k: it.k, at: aim.at, dir: aim.dir }, cells) : null };
+      return;
+    }
+    var at = skyItemAt(st, cells);
+    if (!at && it.at == null && (game.pending || game.sel.piece < 0)) ov.skyTargets = itemTargets(st, it.k, cells);
+    if (at) ov.itemAt = { k: at.k, at: at.at, hover: !!at.hover, reach: at.k === Engine.ITEM.TURRET ? turretReach(st, at.at, cells) : null };
   }
 
   // 机关阵：试放一块棋子会推开哪些炸弹、点着 / 抢到哪几颗、这一手会不会有炸弹爆炸、炸掉谁（同一个落点只算一次）
@@ -2934,18 +3397,18 @@
     var cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y), pre = st.fuse.slice();
     var val = { pushes: [], lit: [], booms: [], hits: [], changes: [], color: palette.colors[st.players[st.current].color] };
     var changes = Engine.previewSpread(st, st.current, cells, function (s1, ps, r) {
-      val.pushes = ps.map(function (q) { return { from: q.from, to: q.to, owner: q.owner, fuse: q.fuse }; });
+      val.pushes = ps.map(function (q) { return { from: q.from, to: q.to, owner: q.owner, fuse: q.fuse, kind: s1.wordKind[q.to] }; });
       r.lit.forEach(function (c) {
-        if (s1.wordKind[c] !== Engine.WORD.BOMB) return;
+        if (!s1.wordKind[c]) return;
         var from = c;
         ps.forEach(function (q) { if (q.to === c) from = q.from; });
-        val.lit.push({ cell: c, fuse: s1.fuse[c], stolen: pre[from] > 0 });
+        val.lit.push({ cell: c, fuse: s1.fuse[c], stolen: pre[from] > 0, kind: s1.wordKind[c] });
       });
-      val.booms = r.booms.map(function (b) { return { blast: b.blast.slice(), cells: b.cells.slice(), owner: b.owner }; });
+      val.booms = r.booms.map(function (b) { return { blast: b.blast.slice(), cells: b.cells.slice(), owner: b.owner, kinds: b.kinds.slice(), stars: b.stars, shields: b.shields.slice(), changes: [] }; });
     });
     var n = st.pieces.length;
     val.changes = changes;
-    val.hits = changes.map(function (c) { return { cells: c.piece < n ? st.pieces[c.piece].cells : cells }; });
+    val.hits = changes.map(function (c) { return { cells: c.piece < n ? st.pieces[c.piece].cells : cells, paint: c.cause === 'paint' }; });
     bombPrev = { key: key, st: st, val: val };
     return val;
   }
@@ -2960,41 +3423,48 @@
     if (!m || Engine.checkPlacement(st, st.current, m.piece, m.orient, m.x, m.y) !== null) return '';
     var pv = bombPreview(st, m), parts = [];
     var fresh = pv.lit.filter(function (l) { return !l.stolen; }), stolen = pv.lit.filter(function (l) { return l.stolen; });
-    if (fresh.length) parts.push(t('bomb.pvLight', { n: fresh.length, f: fresh[0].fuse }));
-    if (stolen.length) parts.push(t('bomb.pvSteal', { n: stolen.length }));
-    if (pv.changes.length) parts.push(t('bomb.pvBoom', { s: victimsText(st, pv.changes) }));
-    else if (pv.booms.length) parts.push(t('bomb.pvDud'));
+    var icons = function (list) { return list.map(function (l) { return kindEmoji(l.kind); }).join(''); };
+    if (fresh.length) parts.push(t('bomb.pvLight', { s: icons(fresh), f: fresh[0].fuse }));
+    if (stolen.length) parts.push(t('bomb.pvSteal', { s: icons(stolen) }));
+    var sunk = pv.changes.filter(function (c) { return c.cause !== 'paint'; }), paint = pv.changes.filter(function (c) { return c.cause === 'paint'; });
+    var stars = 0, shields = 0;
+    pv.booms.forEach(function (b) { stars += b.stars; shields += b.shields.length; });
+    if (sunk.length) parts.push(t('bomb.pvBoom', { s: victimsText(st, sunk) }));
+    if (paint.length) parts.push(t('bomb.pvPaint', { s: victimsText(st, paint) }));
+    if (stars) parts.push(t('bomb.pvStar', { n: stars }));
+    if (shields) parts.push(t('bomb.pvShield', { n: shields }));
+    if (pv.booms.length && !sunk.length && !paint.length && !stars && !shields) parts.push(t('bomb.pvDud'));
     return parts.length ? t('preview.here', { s: parts.join(t('list.sep')) }) : '';
   }
   function skyPreviewText(st) {
-    var IT = Engine.ITEM, cells = null, m = game.pending;
-    if (!m && game.sel.piece >= 0) { m = ghostMove(); if (m && placeCheck(st, m) !== null) m = null; }
-    if (m) cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y);
-    var it = skyItemAt(st, cells);
-    if (!cells && !it) return '';
-    var pv = skyPreview(st, cells || [], it), parts = [], seen = {};
+    var IT = Engine.ITEM, cells = pieceCells(st), it = game.item, parts = [], p = st.current;
     var who = function (q) { return nameOf(st.players[q]); };
-    pv.defused.forEach(function (d) { parts.push(t('sky.pvDefuse', { owner: who(d.owner) })); });
-    var r = pv.item;
-    if (r) {
-      if (r.k === IT.TNT) parts.push(r.bedVictims.length ? t('sky.pvTntBed', { victim: joinNames(r.bedVictims.map(who)), n: r.hits.length }) : t('sky.pvTnt', { n: r.hits.length }));
-      else if (r.k === IT.TURRET) parts.push(r.target >= 0 ? t('sky.pvTurret', { victim: who(st.board[r.target]) }) : t('sky.pvTurretIdle'));
-      else if (r.k === IT.MISSILE) parts.push(r.target >= 0 ? t('sky.pvMissile', { victim: who(st.board[r.target]), item: itemLabel(st.sky.item[r.target]) }) : t('sky.pvMissileIdle'));
-      else if (r.k === IT.MINER) parts.push(t('sky.pvMiner', { n: r.gain }));
-      else parts.push(t('sky.pvFort'));
+    if (it && isLaunch(it.k)) {
+      var aim = aimNow(st), pv = aim ? flightPreview(st, { k: it.k, at: aim.at, dir: aim.dir }, cells) : null;
+      if (pv && it.k === IT.PAINT) parts.push(t('sky.pvPaint', { n: pv.paint.length }));
+      else if (pv) {
+        var key = it.k === IT.TNT ? 'sky.pvTnt' : 'sky.pvElastic';
+        parts.push(pv.bedVictims.length ? t(key + 'Bed', { victim: joinNames(pv.bedVictims.map(who)), n: pv.hits.length, f: Engine.SKY.FUSE }) : t(key, { n: pv.hits.length, f: Engine.SKY.FUSE }));
+        if (pv.tnts.length) parts.push(t('sky.pvTntHit', { n: pv.tnts.length }));
+      } else if (aim) parts.push(t('reason.launch'));
+    } else if (it) {
+      var at = skyItemAt(st, cells);
+      if (at && at.k === IT.TURRET) {
+        var r = turretReach(st, at.at, cells);
+        parts.push(r.target >= 0 ? t('sky.pvTurret', { victim: who(targetOwner(st, p, r.target)) }) : t('sky.pvTurretIdle'));
+      } else if (at) parts.push(t('sky.pvObsidian', { n: Engine.SKY.OBSIDIAN_LIFE - 1 }));
     }
-    pv.danger.forEach(function (d) {
-      if (seen[d.owner]) return;
-      seen[d.owner] = 1;
-      parts.push(t('sky.pvDanger', { owner: who(d.owner) }));
-    });
-    return parts.length ? t('preview.here', { s: parts.join(t('list.sep')) }) : '';
+    if (cells) turretDanger(st, cells).owners.forEach(function (q) { parts.push(t('sky.pvDanger', { owner: who(q) })); });
+    if (!parts.length) return '';
+    return cells ? t('preview.here', { s: parts.join(t('list.sep')) }) : parts.join(t('list.sep'));
   }
 
-  // 商店：床和耐久、金币（下回合进账）、回合；五件东西
+  // 商店：小地图、床和耐久、回合、三种资源（下回合进账）；五样东西
   function itemDescDefault() {
-    if (game.pending && game.item) return t('item.pickCell', { item: itemLabel(game.item.k) });
-    if (game.item) return game.item.at == null ? t('item.where', { item: itemLabel(game.item.k) }) : t('item.ready', { item: itemLabel(game.item.k) });
+    var it = game.item;
+    if (it && isLaunch(it.k)) return t(it.at == null ? 'item.aim' : 'item.aimed', { item: itemLabel(it.k) });
+    if (game.pending && it) return t('item.pickCell', { item: itemLabel(it.k) });
+    if (it) return it.at == null ? t('item.where', { item: itemLabel(it.k) }) : t('item.ready', { item: itemLabel(it.k) });
     return t('item.idle');
   }
   function setItemDesc(k) {
@@ -3011,22 +3481,236 @@
     var box = $('items'), st = game.state;
     box.hidden = !st.sky;
     if (box.hidden) return;
-    var coins = owner.coins || 0;
-    var bar = '<div class="items-bar">' +
-      '<span class="items-hp" title="' + escapeHtml(t(owner.bed ? 'item.bedTitle' : 'item.noBedTitle')) + '">' + bedText(owner) + '</span>' +
-      '<span class="items-res">' +
-        '<span class="res-pill gold" title="' + escapeHtml(t('item.coinsTitle')) + '">🪙' + coins + '<small>+' + Engine.skyIncome(st, owner.index) + '</small></span>' +
-        '<span class="res-pill">' + escapeHtml(t('sky.round', { n: st.sky.round, m: st.sky.rounds })) + '</span>' +
-      '</span></div>';
+    var inc = Engine.skyIncome(st, owner.index);
+    var pill = function (cls, title, icon, n, plus) {
+      return '<span class="res-pill ' + cls + '" title="' + escapeHtml(t(title)) + '">' + icon + n + '<small>+' + plus + '</small></span>';
+    };
+    var top = '<div class="items-top"><span class="mini-slot" title="' + escapeHtml(t('sky.minimap')) + '"></span><div class="items-info">' +
+      '<div class="items-bar"><span class="items-hp" title="' + escapeHtml(t(owner.bed ? 'item.bedTitle' : 'item.noBedTitle')) + '">' + bedText(owner) + '</span>' +
+      '<span class="res-pill">' + escapeHtml(t('sky.round', { n: st.sky.round, m: st.sky.rounds })) + '</span></div>' +
+      '<div class="items-res">' + pill('gold', 'item.coinsTitle', '🪙', owner.coins || 0, inc.c) + pill('dia', 'item.diaTitle', '💎', owner.dia || 0, inc.d) +
+      pill('em', 'item.emTitle', '💚', owner.em || 0, inc.e) + '</div></div></div>';
     var btns = SHOP.map(function (k) {
-      var on = !!game.item && game.item.k === k, cost = Engine.ITEM_COST[k], poor = coins < cost;
+      var on = !!game.item && game.item.k === k, cost = Engine.ITEM_COST[k], poor = !Engine.canPay(owner, cost) || (isLaunch(k) && !owner.bed);
       return '<button type="button" class="item-btn' + (on ? ' on' : '') + (poor ? ' poor' : '') + '" data-k="' + k + '"' +
         (active && (!poor || on) ? '' : ' disabled') +
         ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[k])) + '" aria-pressed="' + on + '">' +
-        '<i aria-hidden="true">' + ITEM_ICON[k] + '</i><span>' + escapeHtml(itemName(k)) + '</span><b>🪙' + cost + '</b></button>';
+        '<i aria-hidden="true">' + ITEM_ICON[k] + '</i><span>' + escapeHtml(itemName(k)) + '</span><b>' + costText(cost) + '</b></button>';
     }).join('');
-    var html = bar + '<div class="items-grp">' + btns + '</div><div class="items-desc">' + escapeHtml(itemDescDefault()) + '</div>';
+    var html = top + '<div class="items-grp">' + btns + '</div><div class="items-desc">' + escapeHtml(itemDescDefault()) + '</div>';
     if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+    var slot = box.querySelector('.mini-slot');
+    if (slot && miniCanvas().parentNode !== slot) {
+      slot.appendChild(mini.canvas);
+      mini.key = '';
+    }
+    drawMinimap();
+  }
+
+  /* ---------- 空岛床战：大地图的视口（只看一块；光标移到边上、拖动、滚轮、方向键、小地图都能换地方） ---------- */
+
+  var EDGE_DWELL = 140;     // 光标在边上停多久开始滚（毫秒）
+  var EDGE_SPEED = 16;      // 每秒最多滚几格
+  function skyCam() { return game.view && game.state && game.state.sky && game.state.topo.dims !== 3 ? game.view.camera : null; }
+  // 换了一局：空岛床战建一个视口，先对准自己（联机的座位 / 轮到的真人 / 第一个真人）的床；别的玩法去掉视口
+  function camReset() {
+    var v = game.view, st = game.state;
+    if (!v) return;
+    game.camTo = null;
+    game.edge = null;
+    game.pan = null;
+    if (!st || !st.sky) { v.camera = null; return; }
+    v.camera = { x: 0, y: 0, n: camCells(v.css || 600, st.topo.cols), css: v.css };
+    var own = ownPlayers(), p = own.length ? own[0] : st.current;
+    game.camFor = canAct() ? st.current : -1;
+    camCenterOn(camFocusCells(p), false);
+  }
+  // 看一家时对准哪里：床还在就是床，没了就是他的方块
+  function camFocusCells(p) {
+    var st = game.state, pl = st.players[p], out = [];
+    if (pl.bed) return pl.bedCells;
+    for (var i = 0; i < st.board.length; i++) if (st.board[i] === p) out.push(i);
+    return out.length ? out : pl.bedCells;
+  }
+  function camCenterOn(cells, smooth) {
+    var cam = skyCam(), st = game.state;
+    if (!cam || !cells.length) return;
+    var cols = st.topo.cols, x = 0, y = 0;
+    cells.forEach(function (i) { x += (i % cols + 0.5) / cells.length; y += (Math.floor(i / cols) + 0.5) / cells.length; });
+    camGo({ x: x - cam.n / 2, y: y - cam.n / 2 }, smooth);
+  }
+  // 移到 to（smooth：慢慢滑过去）
+  function camGo(to, smooth) {
+    var cam = skyCam();
+    if (!cam) return;
+    to = { x: to.x, y: to.y, n: cam.n };
+    camClamp(to, game.state.topo.cols);
+    if (smooth && !REDUCED_MOTION) {
+      game.camTo = to;
+      camLoop();
+    } else {
+      cam.x = to.x;
+      cam.y = to.y;
+      game.camTo = null;
+      camPointer();
+    }
+  }
+  // 让这些格子留在视口里（离边至少 margin 格）
+  function camEnsure(cells, margin) {
+    var cam = skyCam(), st = game.state;
+    if (!cam || !cells || !cells.length) return;
+    var cols = st.topo.cols, m = Math.min(margin, (cam.n - 1) / 2), x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    cells.forEach(function (i) {
+      var x = i % cols, y = Math.floor(i / cols);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    });
+    var base = game.camTo || cam, nx = base.x, ny = base.y;
+    if (x0 - m < nx) nx = x0 - m; else if (x1 + 1 + m > nx + cam.n) nx = x1 + 1 + m - cam.n;
+    if (y0 - m < ny) ny = y0 - m; else if (y1 + 1 + m > ny + cam.n) ny = y1 + 1 + m - cam.n;
+    if (nx !== base.x || ny !== base.y) camGo({ x: nx, y: ny }, true);
+  }
+  function camMoveBy(dx, dy) {
+    var cam = skyCam();
+    if (!cam) return false;
+    var ox = cam.x, oy = cam.y;
+    cam.x += dx;
+    cam.y += dy;
+    camClamp(cam, game.state.topo.cols);
+    game.camTo = null;
+    if (cam.x === ox && cam.y === oy) return false;
+    camPointer();
+    return true;
+  }
+  // 视口动了：光标下面换了一格，跟着更新悬停的格子和试放棋子的位置
+  function camPointer() {
+    var e = game.lastPtr;
+    if (!e || !game.view || !game.state) return;
+    var cell = game.view.cellAt(e.x, e.y, game.state);
+    if (!cell) return;
+    game.hover = cell;
+    if (canAct() && game.sel.piece >= 0 && !game.pending && !game.hintLockCell) {
+      game.ghost = copyCell(cell);
+      clampGhost();
+    }
+  }
+  // 光标在棋盘边上：往那边滚（越靠边越快）；touch 只在拖着棋子时滚
+  function edgeUpdate(e, canvas) {
+    var cam = skyCam();
+    if (!cam || game.pan || (e.pointerType !== 'mouse' && !game.touch)) { game.edge = null; return; }
+    var r = canvas.getBoundingClientRect(), band = Math.max(18, r.width * 0.06);
+    var px = e.clientX - r.left, py = e.clientY - r.top;
+    var axis = function (v, size) {
+      if (v < band) return -Math.max(0.25, 1 - Math.max(0, v) / band);
+      if (v > size - band) return Math.max(0.25, Math.min(1, (v - size + band) / band));
+      return 0;
+    };
+    var dx = axis(px, r.width), dy = axis(py, r.height);
+    if (!dx && !dy) { game.edge = null; return; }
+    if (!game.edge) game.edge = { t0: performance.now() };
+    game.edge.dx = dx;
+    game.edge.dy = dy;
+    camLoop();
+  }
+  var camRaf = 0, camLast = 0;
+  function camLoop() {
+    if (camRaf) return;
+    camLast = 0;
+    camRaf = requestAnimationFrame(camTick);
+  }
+  function camTick(now) {
+    camRaf = 0;
+    var cam = skyCam();
+    if (!cam || $('game').hidden) { game.edge = null; game.camTo = null; return; }
+    var dt = camLast ? Math.min(0.05, (now - camLast) / 1000) : 1 / 60, more = false, moved = false;
+    camLast = now;
+    var ed = game.edge;
+    if (ed) {
+      more = true;
+      if (now - ed.t0 >= EDGE_DWELL) moved = camMoveBy(ed.dx * EDGE_SPEED * dt, ed.dy * EDGE_SPEED * dt);
+    }
+    if (game.camTo) {
+      var to = game.camTo;
+      cam.x += (to.x - cam.x) * 0.2;
+      cam.y += (to.y - cam.y) * 0.2;
+      if (Math.abs(to.x - cam.x) < 0.02 && Math.abs(to.y - cam.y) < 0.02) { cam.x = to.x; cam.y = to.y; game.camTo = null; } else more = true;
+      camPointer();
+      moved = true;
+    }
+    if (moved) drawBoard();
+    if (more) camRaf = requestAnimationFrame(camTick);
+  }
+
+  // 小地图：整张地图（陆地、资源、各家的方块、床、TNT），白框是现在看到的那一块；点 / 拖动换地方
+  var mini = { canvas: null, key: '', st: null, drag: false };
+  function miniCanvas() {
+    if (mini.canvas) return mini.canvas;
+    var c = mini.canvas = document.createElement('canvas');
+    c.className = 'minimap';
+    var jump = function (e) {
+      var cam = skyCam(), st = game.state;
+      if (!cam) return;
+      var r = c.getBoundingClientRect(), size = st.topo.cols;
+      camGo({ x: (e.clientX - r.left) / r.width * size - cam.n / 2, y: (e.clientY - r.top) / r.height * size - cam.n / 2 }, false);
+      drawBoard();
+    };
+    c.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      mini.drag = true;
+      try { c.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+      jump(e);
+    });
+    c.addEventListener('pointermove', function (e) { if (mini.drag) jump(e); });
+    c.addEventListener('pointerup', function () { mini.drag = false; });
+    c.addEventListener('pointercancel', function () { mini.drag = false; });
+    return c;
+  }
+  function drawMinimap() {
+    var c = mini.canvas, st = game.state, cam = skyCam();
+    if (!c || !c.isConnected || !cam) return;
+    var css = c.clientWidth || 88, dpr = Math.min(3, window.devicePixelRatio || 1), W = Math.max(48, Math.round(css * dpr));
+    var key = [st.actions.length, st.over, cam.x.toFixed(2), cam.y.toFixed(2), cam.n, W, themeVersion].join('|');
+    if (mini.key === key && mini.st === st) return;
+    mini.key = key;
+    mini.st = st;
+    if (c.width !== W) c.width = c.height = W;
+    var g = c.getContext('2d'), size = st.topo.cols, s = W / size, sky = st.sky, LAND = Engine.LAND, i, x, y;
+    var colorOf = function (p) { return palette.colors[st.players[p].color] || palette.ink; };
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, W, W);
+    g.fillStyle = 'rgba(115,176,230,0.25)';
+    g.fillRect(0, 0, W, W);
+    for (i = 0; i < st.topo.n; i++) {
+      var v = st.board[i], col = null;
+      if (v >= 0) col = colorOf(v);
+      else if (sky.land[i] === LAND.DIA || sky.land[i] === LAND.EM) col = SKY_TILE[sky.land[i]][0];
+      else if (sky.land[i]) col = '#9fcd80';
+      if (!col) continue;
+      x = i % size; y = (i - x) / size;
+      g.fillStyle = col;
+      g.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
+    }
+    st.players.forEach(function (pl, p) {
+      if (!pl.bed) return;
+      pl.bedCells.forEach(function (b) {
+        var bx = b % size, by = (b - bx) / size;
+        g.fillStyle = '#fff';
+        g.fillRect(bx * s - s * 0.3, by * s - s * 0.3, s * 1.6, s * 1.6);
+        g.fillStyle = colorOf(p);
+        g.fillRect(bx * s, by * s, s, s);
+      });
+    });
+    g.fillStyle = '#e0452b';
+    for (i = 0; i < st.topo.n; i++) {
+      if (!(sky.fuse[i] > 0)) continue;
+      x = i % size; y = (i - x) / size;
+      g.beginPath(); g.arc((x + 0.5) * s, (y + 0.5) * s, Math.max(1.5, s * 0.9), 0, Math.PI * 2); g.fill();
+    }
+    g.lineWidth = Math.max(1.5, dpr * 1.5);
+    g.strokeStyle = 'rgba(20,24,36,0.85)';
+    g.strokeRect(cam.x * s, cam.y * s, cam.n * s, cam.n * s);
+    g.lineWidth = Math.max(1, dpr);
+    g.strokeStyle = '#fff';
+    g.strokeRect(cam.x * s, cam.y * s, cam.n * s, cam.n * s);
   }
 
   function giveHint() {
@@ -3043,10 +3727,12 @@
       game.ghost = { x: move.x + o.pivot[0], y: move.y + o.pivot[1] };
     }
     game.hint = move;
+    if (skyCam()) camEnsure(Engine.placementIndices(game.state, move.piece, move.orient, move.x, move.y), 2);
     var extra = '';
     if (game.state.sky) {
       game.pending = null;
-      game.item = move.item ? { k: move.item.k, at: move.item.at, hint: game.state.board[move.item.at] !== game.state.current } : null;
+      game.item = move.item ? Engine.cleanItem(move.item) : null;
+      if (game.item && !isLaunch(game.item.k) && game.state.board[game.item.at] !== game.state.current) game.item.hint = true;
       if (move.item) extra = t('list.sep') + t('item.ready', { item: itemLabel(move.item.k) });
     }
     game.ghostByTap = false;
@@ -3131,6 +3817,7 @@
           } else more = true;
         }
         game.view.draw(now);
+        drawMinimap();
         syncPreview();
         if (game.anim || (game.hint && !REDUCED_MOTION && canAct())) more = true;
         if (game.anchorsT0 && now - game.anchorsT0 < ANCHOR_MS) more = true;
@@ -3154,6 +3841,7 @@
     if (tableActive()) table.update();
     else if (game.hint && !REDUCED_MOTION) animate();
     else if (game.view) game.view.draw();
+    drawMinimap();
     updatePlaceButton();
     updateWordHint();
     syncPreview();
@@ -3338,12 +4026,13 @@
       if (st.pieceAt) {
         var tagsI = [th('card.territory', { n: Engine.territory(st, p) })], mine = 0;
         for (var bi = 0; bi < st.wordKind.length; bi++) if (st.wordKind[bi] && st.fuse[bi] > 0 && st.wordOwner[bi] === p) mine++;
-        if (mine) tagsI.push('💣' + mine);
+        if (pl.starPts) tagsI.push('⭐' + pl.starPts);
+        if (mine) tagsI.push('⏱️' + mine);
         stateText += '<span class="pcard-tags">' + tagsI.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
       }
-      // 空岛床战：床和耐久、金币、方块格数、拆床数
+      // 空岛床战：床和耐久、三种资源、方块格数、拆床数
       if (st.sky) {
-        var tagsS = [bedText(pl), '🪙' + (pl.coins || 0), '🧱' + Engine.blocksOf(st, p)];
+        var tagsS = [bedText(pl), '🪙' + (pl.coins || 0), '💎' + (pl.dia || 0), '💚' + (pl.em || 0), '🧱' + Engine.blocksOf(st, p)];
         if (pl.kills) tagsS.push('⚔️' + pl.kills);
         stateText += '<span class="pcard-tags">' + tagsS.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
       }
@@ -3549,7 +4238,7 @@
         '<td><span class="who" style="--c:' + colorVar(r.player) + '"><i></i><span>' + escapeHtml(nameOf(r.player)) +
         (tag ? '<span class="bonus">' + th(tag) + '</span>' : '') + '</span></span></td>' +
         '<td class="num left">' + (st.sky ? th('end.blocks', { n: r.territory }) + (r.kills ? ' ⚔️' + r.kills : '') + '<small>' + th('end.score', { n: r.score }) + '</small>' :
-          r.territory != null ? th('end.territory', { n: r.territory }) + '<small>' + th('end.pieces', { n: r.piecesLeft }) + '</small>' :
+          r.territory != null ? th('end.territory', { n: r.territory }) + (r.stars ? ' ⭐' + r.stars : '') + '<small>' + (r.stars ? th('end.score', { n: r.score }) + ' · ' : '') + th('end.pieces', { n: r.piecesLeft }) + '</small>' :
           th('end.pieces', { n: r.piecesLeft }) + '<small>' + th('end.cells', { n: r.remainingSquares }) + '</small>') + '</td>' +
         '</tr>';
     }).join('');
@@ -4938,9 +5627,35 @@
 
   /* ================= 事件绑定 ================= */
 
+  // 空岛床战：拖动棋盘换地方（鼠标左键没拿棋子时、单指没拿棋子时、双指随时）
+  function startPan(e, canvas) {
+    var cam = skyCam();
+    game.pan = { id: e.pointerId, x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false, tap: canAct() && game.sel.piece < 0 };
+    game.edge = null;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+  }
+  function panMove(e) {
+    var pan = game.pan, cam = skyCam();
+    if (!cam) { game.pan = null; return; }
+    if (!pan.moved && Math.abs(e.clientX - pan.x) + Math.abs(e.clientY - pan.y) > 5) pan.moved = true;
+    if (!pan.moved) return;
+    var k = game.view.layout(game.state.topo).k;
+    cam.x = pan.cx - (e.clientX - pan.x) / k;
+    cam.y = pan.cy - (e.clientY - pan.y) / k;
+    camClamp(cam, game.state.topo.cols);
+    game.camTo = null;
+    drawBoard();
+  }
+  function touchMid(ptrs) {
+    var ids = Object.keys(ptrs), x = 0, y = 0;
+    ids.forEach(function (id) { x += ptrs[id].x / ids.length; y += ptrs[id].y / ids.length; });
+    return { x: x, y: y };
+  }
+
   function bindBoard() {
     var canvas = $('board');
     var orbit = null;
+    var ptrs = {};    // 按在棋盘上的手指
 
     canvas.addEventListener('pointermove', function (e) {
       if (!game.state) return;
@@ -4954,8 +5669,25 @@
         drawBoard();
         return;
       }
+      if (e.pointerType !== 'mouse' && ptrs[e.pointerId]) {
+        ptrs[e.pointerId] = { x: e.clientX, y: e.clientY };
+        if (game.pan2) {
+          var mid = touchMid(ptrs), cam2 = skyCam(), k2 = game.view.layout(game.state.topo).k;
+          if (cam2) {
+            cam2.x = game.pan2.cx - (mid.x - game.pan2.x) / k2;
+            cam2.y = game.pan2.cy - (mid.y - game.pan2.y) / k2;
+            camClamp(cam2, game.state.topo.cols);
+            game.camTo = null;
+            drawBoard();
+          }
+          return;
+        }
+      }
+      if (game.pan && game.pan.id === e.pointerId) { panMove(e); return; }
+      if (e.pointerType === 'mouse' || game.touch) game.lastPtr = { x: e.clientX, y: e.clientY };
+      edgeUpdate(e, canvas);
       var cell = game.view.cellAt(e.clientX, e.clientY, game.state);
-      // 空岛床战：棋子已经落好、正在挑放东西的格子时，只跟着光标预览
+      // 空岛床战：棋子已经落好、正在挑放东西的格子 / 发射方向时，只跟着光标预览
       if (game.pending && canAct()) {
         if (!sameCell(cell, game.hover)) { game.hover = cell; drawBoard(); }
         return;
@@ -4983,6 +5715,8 @@
 
     canvas.addEventListener('pointerleave', function (e) {
       if (e.pointerType !== 'mouse') return;
+      game.lastPtr = null;
+      game.edge = null;
       var had = game.hover;
       game.hover = null;
       if (game.state && game.state.sky && had) drawBoard();
@@ -4998,17 +5732,30 @@
         try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
         return;
       }
+      // 空岛床战：第二根手指按下 = 双指拖动棋盘
+      if (e.pointerType !== 'mouse') {
+        ptrs[e.pointerId] = { x: e.clientX, y: e.clientY };
+        if (skyCam() && Object.keys(ptrs).length >= 2) {
+          e.preventDefault();
+          var m2 = touchMid(ptrs), c2 = skyCam();
+          game.touch = null;
+          game.pan = null;
+          game.edge = null;
+          game.pan2 = { x: m2.x, y: m2.y, cx: c2.x, cy: c2.y };
+          try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+          return;
+        }
+      }
       if (e.button === 2) { e.preventDefault(); rotate(1); return; }
       if (e.button === 1) { e.preventDefault(); flip(); return; }
       if (e.button !== 0) return;
-      if (!canAct()) return;
       var cell = game.view.cellAt(e.clientX, e.clientY, game.state);
-      // 空岛床战：挑了东西还没定位置时，点自己的方块 = 放在这一格；棋子已经落好时，点一格放东西
-      if (game.state.sky && game.item && game.item.at == null) {
-        var ci = cellIdxOf(game.state, cell);
-        game.hover = cell;
-        if (game.pending || (ci >= 0 && game.state.board[ci] === game.state.current)) { placeItemAt(ci); return; }
+      // 空岛床战：挑了东西时点方向 / 自己的方块；没拿棋子（或者不是自己的回合）时拖动棋盘
+      if (skyCam()) {
+        if (canAct() && skyItemClick(cell)) return;
+        if (!canAct() || (game.sel.piece < 0 && !game.pending)) { e.preventDefault(); startPan(e, canvas); return; }
       }
+      if (!canAct()) return;
       if (game.sel.piece < 0) {
         toast(t(game.state.sky ? 'item.pickTray' : 'toast.pickTray'));
         return;
@@ -5031,6 +5778,21 @@
     });
 
     canvas.addEventListener('pointerup', function (e) {
+      if (e.pointerType !== 'mouse') {
+        delete ptrs[e.pointerId];
+        if (game.pan2) {
+          if (!Object.keys(ptrs).length) game.pan2 = null;
+          return;
+        }
+        game.lastPtr = null;
+        game.edge = null;
+      }
+      if (game.pan && game.pan.id === e.pointerId) {
+        var pan = game.pan;
+        game.pan = null;
+        if (!pan.moved && pan.tap) toast(t('item.pickTray'));
+        return;
+      }
       if (orbit) {
         var o = orbit;
         orbit = null;
@@ -5042,10 +5804,10 @@
         return;
       }
       if (e.pointerType === 'mouse' || !game.touch) return;
-      var t = game.touch;
+      var tc = game.touch;     // 别叫 t：会把翻译函数 t() 遮住
       game.touch = null;
       // 在同一位置再点一次即放置
-      if (!t.moved && sameCell(t.prev, game.ghost)) {
+      if (!tc.moved && sameCell(tc.prev, game.ghost)) {
         tryPlace();
         return;
       }
@@ -5053,9 +5815,25 @@
       drawBoard();
     });
 
-    canvas.addEventListener('pointercancel', function () { game.touch = null; orbit = null; });
+    canvas.addEventListener('pointercancel', function (e) {
+      delete ptrs[e.pointerId];
+      game.touch = null;
+      orbit = null;
+      game.pan = null;
+      game.pan2 = null;
+      game.edge = null;
+    });
     canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     canvas.addEventListener('wheel', function (e) {
+      // 空岛床战：滚轮 / 触控板拖动棋盘（Shift + 滚轮左右拖）
+      if (skyCam()) {
+        e.preventDefault();
+        var L = game.view.layout(game.state.topo), unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? L.css : 1;
+        var dx = e.deltaX * unit, dy = e.deltaY * unit;
+        if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+        if (camMoveBy(dx / L.k, dy / L.k)) drawBoard();
+        return;
+      }
       if (!canAct() || game.sel.piece < 0) return;
       e.preventDefault();
       var now = performance.now();
@@ -5083,6 +5861,7 @@
     }
     game.hintLockCell = null;
     clampGhost();
+    if (skyCam() && game.ghost) camEnsure([game.ghost.y * topo.cols + game.ghost.x], 3);
     drawBoard();
   }
 
@@ -5134,6 +5913,13 @@
         return;
       }
       var dirs = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+      // 空岛床战：没拿棋子时方向键拖动棋盘
+      if (dirs[key] && skyCam() && !(canAct() && game.sel.piece >= 0) && (document.activeElement === document.body || document.activeElement === $('board'))) {
+        e.preventDefault();
+        var dd = { left: [-4, 0], right: [4, 0], up: [0, -4], down: [0, 4] }[dirs[key]], base = game.camTo || skyCam();
+        camGo({ x: base.x + dd[0], y: base.y + dd[1] }, true);
+        return;
+      }
       if (dirs[key] && canAct() && game.sel.piece >= 0) {
         e.preventDefault();
         moveGhostBy(dirs[key]);

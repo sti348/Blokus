@@ -447,10 +447,15 @@ export function createTableView(host, api) {
     return new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.75 });
   }
 
-  // 机关阵：炸弹砖顶面的图（贴图按引信和颜色缓存）：💣，点着的右下角是点火人颜色的圆牌，写着还有几手爆炸
+  // 机关阵：机关砖顶面的图（贴图按种类、引信和颜色缓存）：💣 / 🎨 / ⭐ / 🛡️，点着的右下角是点火人颜色的圆牌，写着还有几手生效。
+  // kind 为 0 时是挂在棋子上的护盾标记（只有 🛡️）
   const bombTex = new Map();
-  function bombTexture(fuse, color) {
-    const key = fuse + ':' + (color || '');
+  function kindEmoji(k) {
+    const W = Engine.WORD;
+    return k === W.PAINT ? '🎨' : k === W.STAR ? '⭐' : k === W.SHIELD || !k ? '🛡️' : '💣';
+  }
+  function bombTexture(kind, fuse, color) {
+    const key = kind + ':' + fuse + ':' + (color || '');
     if (bombTex.has(key)) return bombTex.get(key);
     const c = document.createElement('canvas');
     c.width = c.height = 128;
@@ -458,7 +463,7 @@ export function createTableView(host, api) {
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.font = '66px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
-    g.fillText('💣', 60, 62);
+    g.fillText(kindEmoji(kind), kind ? 60 : 64, kind ? 62 : 66);
     if (fuse > 0) {
       g.beginPath(); g.arc(94, 94, 27, 0, Math.PI * 2);
       g.fillStyle = color || '#444'; g.fill();
@@ -661,7 +666,8 @@ export function createTableView(host, api) {
     if (!st.wordKind || V.board.dims === 3) { if (wordGroup.children.length) { disposeGroup(wordGroup); V.wordSig = ''; } return; }
     const cells = [];
     st.wordKind.forEach((k, i) => { if (k) cells.push(i); });
-    const sig = cells.map((i) => i + ':' + st.wordOwner[i] + ':' + st.fuse[i]).join(',');
+    const shielded = st.pieces.filter((pc) => pc.shield && pc.owner >= 0 && !pc.sunk);
+    const sig = cells.map((i) => i + ':' + st.wordKind[i] + ':' + st.wordOwner[i] + ':' + st.fuse[i]).join(',') + '|' + shielded.map((pc) => pc.cells[0]).join(',');
     if (sig === V.wordSig) return;
     V.wordSig = sig;
     V.wordAnims = [];
@@ -677,7 +683,7 @@ export function createTableView(host, api) {
       block.castShadow = true; block.receiveShadow = true;
       const c = B.cellCenter(i);
       block.position.set(0, top, 0);
-      const label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: bombTexture(lit ? f : 0, lit ? COLORS[st.players[o].color] : null), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      const label = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: bombTexture(st.wordKind[i], lit ? f : 0, lit ? COLORS[st.players[o].color] : null), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
       label.userData.sharedGeo = true;
       label.raycast = () => {}; block.raycast = () => {};
       label.position.set(c[0], top + B.pieceH + 0.006, c[2]);
@@ -691,6 +697,20 @@ export function createTableView(host, api) {
         // 先等棋子落下，再滑过去；滑得越远越久
         V.wordAnims.push({ g: g, p0: d, t: -0.55, dur: Math.min(0.75, 0.18 + d.length() * 0.035) });
       }
+    });
+    // 挂了护盾的棋子：顶上贴一枚 🛡️（贴在离棋子中心最近的那格）
+    shielded.forEach((pc) => {
+      let sx = 0, sz = 0;
+      pc.cells.forEach((x) => { const c = B.cellCenter(x); sx += c[0]; sz += c[2]; });
+      sx /= pc.cells.length; sz /= pc.cells.length;
+      let best = pc.cells[0], bd = Infinity;
+      pc.cells.forEach((x) => { const c = B.cellCenter(x), d = (c[0] - sx) ** 2 + (c[2] - sz) ** 2; if (d < bd) { bd = d; best = x; } });
+      const c = B.cellCenter(best);
+      const mark = new THREE.Mesh(labelGeo, new THREE.MeshBasicMaterial({ map: bombTexture(0, 0, null), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      mark.userData.sharedGeo = true;
+      mark.raycast = () => {};
+      mark.position.set(c[0], top + B.pieceH + 0.012, c[2]);
+      wordGroup.add(mark);
     });
   }
 

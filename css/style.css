@@ -1569,7 +1569,15 @@ dialog.tour[open] { animation: fade-in .25s ease-out; }
   background: var(--surface-2, rgba(0, 0, 0, .035)); border: 1px solid var(--line);
 }
 .items-hp { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
-.items-res { display: inline-flex; align-items: center; gap: 4px; }
+.items-res { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+/* 小地图（左）+ 床、回合、三种资源（右） */
+.items-top { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 8px; align-items: center; }
+.items-info { display: grid; gap: 5px; min-width: 0; }
+.mini-slot {
+  display: block; width: 88px; aspect-ratio: 1; overflow: hidden;
+  border-radius: 8px; border: 1px solid var(--line); background: rgba(115, 176, 230, .12);
+}
+.minimap { display: block; width: 100%; height: 100%; cursor: pointer; touch-action: none; }
 .res-pill {
   display: inline-flex; align-items: center; gap: 2px;
   padding: 1px 6px; border-radius: 999px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
@@ -1577,6 +1585,8 @@ dialog.tour[open] { animation: fade-in .25s ease-out; }
 }
 .res-pill small { font-size: 10.5px; font-weight: 600; color: #228f4f; margin-left: 2px; }
 .res-pill.gold { border-color: rgba(217, 165, 43, .45); background: rgba(217, 165, 43, .12); }
+.res-pill.dia { border-color: rgba(76, 195, 220, .5); background: rgba(76, 195, 220, .12); }
+.res-pill.em { border-color: rgba(63, 191, 115, .5); background: rgba(63, 191, 115, .12); }
 .items-grp { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
 .item-btn {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
