@@ -2646,6 +2646,8 @@
       renderGame();
       return;
     }
+    // 已确认的这一步到了房间里：不用再等
+    if (online.pending && online.pending.acked) { online.pending = null; clearTimeout(online.ackTimer); }
     var prefix = local.length <= remote.length;
     for (var i = 0; prefix && i < local.length; i++) if (!sameAction(local[i], remote[i])) prefix = false;
     if (prefix && remote.length > local.length) {
@@ -2697,8 +2699,21 @@
     var session = online;
     sendOp({ type: 'act', at: at, action: action }, true).then(function () {
       if (online !== session) return;
+      var room = online.room;
+      // 回执可能比房间更新先到：手上的房间里还没有这一步。这时同步会先退回到落子前
+      // （又弹一次「轮到你了」），等房间更新到了再前进。所以先等房间更新，过一会儿还没来再同步
+      if (room && room.game && room.game.id === game.gameId && room.game.actions.length <= at) {
+        online.pending = { at: at, acked: true };
+        clearTimeout(online.ackTimer);
+        online.ackTimer = setTimeout(function () {
+          if (online !== session || !online.pending || !online.pending.acked) return;
+          online.pending = null;
+          if (online.room && online.room.game) syncOnlineGame(online.room);
+        }, 5000);
+        return;
+      }
       online.pending = null;
-      if (online.room && online.room.game) syncOnlineGame(online.room);
+      if (room && room.game) syncOnlineGame(room);
     }, function (err) {
       if (online !== session) return;
       online.pending = null;
@@ -5489,6 +5504,7 @@
     online = null;
     clearInterval(o.tick);
     clearTimeout(o.aiTimer);
+    clearTimeout(o.ackTimer);
     if (o.aiAbort) o.aiAbort.abort();
     clearTimeout(o.pvTimer);
     o.net.disconnect();
