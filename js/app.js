@@ -1095,6 +1095,25 @@
   };
 
   // 床边的发射方向：每个方向一个箭头（选中 / 光标指着的那个实心放大）
+  // 发射点：现在的发射点描一圈实线；光标指着的另一格能当发射点就描一圈虚线
+  BoardView.prototype.drawLaunchOrigins = function (L, lc, color) {
+    var g = this.ctx;
+    var ring = function (i, dash) {
+      var c = cellCenterPx(L, i), w = cellW(L, i);
+      g.save();
+      g.lineWidth = Math.max(2, w * 0.1);
+      if (dash) g.setLineDash([w * 0.18, w * 0.12]);
+      g.strokeStyle = '#fff';
+      g.globalAlpha = 0.9;
+      g.strokeRect(c[0] - w * 0.46, c[1] - w * 0.46, w * 0.92, w * 0.92);
+      g.strokeStyle = color;
+      g.lineWidth = Math.max(1.2, w * 0.05);
+      g.strokeRect(c[0] - w * 0.46, c[1] - w * 0.46, w * 0.92, w * 0.92);
+      g.restore();
+    };
+    if (lc.origins && lc.origins.length === 1) ring(lc.origins[0], false);
+    if (lc.hoverOrigin >= 0) ring(lc.hoverOrigin, true);
+  };
   BoardView.prototype.drawLaunchArrows = function (L, opts, sel, color) {
     var g = this.ctx;
     opts.forEach(function (o) {
@@ -1278,7 +1297,7 @@
         if (e.ammo <= 0) self.drawTurret(L, e.from, 0, 1 - t, e.to);
         if (t <= 0) {
           if (e.tnt) self.drawShot(L, e.to, IT.TNT, colorOf(e.owner), 1, 1);
-          else gone(e.to, e.owner, 0, e.item);
+          else if (e.obs == null) gone(e.to, e.owner, 0, e.item);
           return;
         }
         var k = clamp(t / 0.35, 0, 1);
@@ -1291,6 +1310,7 @@
         }
         var ht = clamp((t - 0.3) / 0.7, 0, 1);
         if (e.tnt) self.drawShot(L, e.to, IT.TNT, colorOf(e.owner), 0, 1 - ht);
+        else if (e.obs != null) { if (t >= 0.3) emojiAt(g, b[0], b[1], cellW(L, e.to) * 0.5, '🛡️', 1 - ht); }
         else gone(e.to, e.owner, ht, e.item);
         if (t >= 0.3) fireAt(g, b[0], b[1], L.k * (0.3 + 0.6 * Math.sqrt(ht)), 1 - ht);
       } else if (e.type === 'fall') {
@@ -1336,6 +1356,7 @@
     // 发射：方向箭头、路线和落点
     if (ov.launch) {
       if (ov.launch.flight) this.drawFlight(L, ov.launch.flight, ov.skyColor);
+      this.drawLaunchOrigins(L, ov.launch, ov.skyColor);
       this.drawLaunchArrows(L, ov.launch.opts, ov.launch.sel, ov.skyColor);
     }
     if (ov.itemAt) {
@@ -2576,7 +2597,7 @@
       notes.push(t('sky.paint', { name: who(ev.player), n: ev.cells.length }));
       sound('hit');
     } else if (ev.type === 'shot') {
-      notes.push(t(ev.tnt ? 'sky.shotTnt' : 'sky.shot', { name: who(ev.player), victim: who(ev.owner) }));
+      notes.push(t(ev.tnt ? 'sky.shotTnt' : ev.obs != null ? 'sky.shotObs' : 'sky.shot', { name: who(ev.player), victim: who(ev.owner) }));
       sound('hit');
     } else if (ev.type === 'bedhit') {
       notes.push(t('sky.bedhit', { name: who(ev.player), victim: who(ev.victim), n: ev.hp }));
@@ -2646,6 +2667,8 @@
       renderGame();
       return;
     }
+    // 已确认的这一步到了房间里：不用再等
+    if (online.pending && online.pending.acked) { online.pending = null; clearTimeout(online.ackTimer); }
     var prefix = local.length <= remote.length;
     for (var i = 0; prefix && i < local.length; i++) if (!sameAction(local[i], remote[i])) prefix = false;
     if (prefix && remote.length > local.length) {
@@ -2697,8 +2720,21 @@
     var session = online;
     sendOp({ type: 'act', at: at, action: action }, true).then(function () {
       if (online !== session) return;
+      var room = online.room;
+      // 回执可能比房间更新先到：手上的房间里还没有这一步。这时同步会先退回到落子前
+      // （又弹一次「轮到你了」），等房间更新到了再前进。所以先等房间更新，过一会儿还没来再同步
+      if (room && room.game && room.game.id === game.gameId && room.game.actions.length <= at) {
+        online.pending = { at: at, acked: true };
+        clearTimeout(online.ackTimer);
+        online.ackTimer = setTimeout(function () {
+          if (online !== session || !online.pending || !online.pending.acked) return;
+          online.pending = null;
+          if (online.room && online.room.game) syncOnlineGame(online.room);
+        }, 5000);
+        return;
+      }
       online.pending = null;
-      if (online.room && online.room.game) syncOnlineGame(online.room);
+      if (room && room.game) syncOnlineGame(room);
     }, function (err) {
       if (online !== session) return;
       online.pending = null;
@@ -3098,7 +3134,8 @@
     var forb = Engine.forbiddenMask(st.board, st.topo, st.current);
     game.anchors = Engine.anchorMask(st.board, st.topo, st.current, st.players[st.current], forb, st);
     game.perPiece = Engine.movesPerPiece(st, st.current);
-    game.anchorDots = game.anchors.list;
+    // 空岛床战：绿色岛面上几乎处处能下，点太密反而看不清，只在虚空里标点
+    game.anchorDots = st.sky ? game.anchors.list.filter(function (i) { return !st.sky.land[i]; }) : game.anchors.list;
   }
 
   function itemName(k) { return t('item.' + ITEM_KEY[k]); }
@@ -3144,16 +3181,40 @@
     return Engine.skyItemCheck(st, st.current, { k: game.item.k, at: h }, ex) ? null : { k: game.item.k, at: h, hover: true };
   }
 
-  // 床边的发射方向：[{ at: 床格, dir, cell: 箭头所在的格子 }]
-  function launchOpts(st) {
-    return Engine.skyLaunches(st, st.current).map(function (o) { return { at: o.at, dir: o.dir, cell: Engine.skyStep(st.topo, o.at, o.dir) }; });
+  // 现在的发射点：挑过的（自己基地岛上的一格方块），没挑就是床的两格
+  function launchOrigins(st) {
+    var it = game.item;
+    return it && it.from != null ? [it.from] : st.players[st.current].bedCells;
   }
-  // 点的那一格对应哪个发射方向：箭头那一格，或者从床格往那个方向的直线上
-  function launchAtCell(st, ci) {
+  // 还没落下的新棋子（棋子已经落好、正在挑方向时）
+  function pendingCells(st) {
+    var m = game.pending;
+    return m ? Engine.placementIndices(st, m.piece, m.orient, m.x, m.y) : [];
+  }
+  // 这一格能不能当发射点（新棋子算作已经放下）
+  function isOriginCell(st, ci, cells) {
+    if (ci < 0) return false;
+    return !!withPiece(st, st.current, cells, function () { return Engine.skyOrigin(st, st.current, ci); });
+  }
+  // 发射点四周的方向：[{ at: 发射点, dir, cell: 箭头所在的格子 }]
+  function launchOpts(st) {
+    var from = launchOrigins(st), bed = st.players[st.current].bedCells, out = [];
+    if (!st.players[st.current].bed) return out;
+    from.forEach(function (at) {
+      for (var d = 0; d < 4; d++) {
+        var nx = Engine.skyStep(st.topo, at, d);
+        if (nx >= 0 && bed.indexOf(nx) < 0) out.push({ at: at, dir: d, cell: nx });
+      }
+    });
+    return out;
+  }
+  // 点的那一格对应哪个发射方向：箭头那一格，或者从发射点往那个方向的直线上（点的是别的发射点就不算方向，换发射点）
+  function launchAtCell(st, ci, cells) {
     if (ci < 0) return null;
     var opts = launchOpts(st), cols = st.topo.cols, hit = null, x = ci % cols, y = (ci - x) / cols;
     opts.forEach(function (o) { if (o.cell === ci) hit = o; });
     if (hit) return hit;
+    if (launchOrigins(st).indexOf(ci) < 0 && isOriginCell(st, ci, cells)) return null;
     opts.forEach(function (o) {
       var bx = o.at % cols, by = (o.at - bx) / cols, d = Engine.DIRS[o.dir];
       var along = d[0] ? (x - bx) * d[0] : (y - by) * d[1], off = d[0] ? y - by : x - bx;
@@ -3166,7 +3227,7 @@
     var it = game.item;
     if (!it || !isLaunch(it.k)) return null;
     if (it.at != null) return { at: it.at, dir: it.dir };
-    var o = launchAtCell(st, cellIdxOf(st, game.hover));
+    var o = launchAtCell(st, cellIdxOf(st, game.hover), pendingCells(st));
     return o ? { at: o.at, dir: o.dir } : null;
   }
   // 发射预览（cells：还没落下的新棋子，算作已经放下）：路线、落点的 3×3、会炸到 / 染到的敌方方块、会炸掉的敌方 TNT、床
@@ -3204,7 +3265,7 @@
   function pendingDefault(st) {
     var m = game.pending, cells = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y), k = game.item.k;
     if (isLaunch(k)) {
-      var best = launchAtCell(st, cellIdxOf(st, game.hover)), bv = -1;
+      var best = launchAtCell(st, cellIdxOf(st, game.hover), cells), bv = -1;
       if (!best) launchOpts(st).forEach(function (o) {
         var v = flightScore(flightPreview(st, { k: k, at: o.at, dir: o.dir }, cells));
         if (v > bv) { bv = v; best = o; }
@@ -3232,7 +3293,7 @@
       sound('bad');
       return;
     }
-    game.item = { k: k, at: null };
+    game.item = { k: k, at: null, from: null };
     toast(t(isLaunch(k) ? 'item.aim' : game.pending ? 'item.pickCell' : 'item.where', { item: itemLabel(k) }));
     if (isLaunch(k)) camEnsure(pl.bedCells, 3);
     sound('select');
@@ -3281,6 +3342,7 @@
       sound('bad');
       return;
     }
+    item.from = game.item.from != null ? game.item.from : null;
     game.item = item;
     if (game.pending) {
       var m = game.pending;
@@ -3302,8 +3364,17 @@
     game.hover = cell;
     if (isLaunch(it.k)) {
       if (!game.pending && game.sel.piece >= 0) return false;
-      var o = launchAtCell(st, ci);
+      var pc = pendingCells(st), o = launchAtCell(st, ci, pc);
       if (o) { chooseLaunch(o); return true; }
+      // 点了自己基地岛上的另一格方块：换成从这格发射
+      if (launchOrigins(st).indexOf(ci) < 0 && isOriginCell(st, ci, pc)) {
+        game.item = { k: it.k, at: null, from: st.players[st.current].bedCells.indexOf(ci) >= 0 ? null : ci };
+        toast(t('item.from', { item: itemLabel(it.k) }));
+        sound('select');
+        renderDock();
+        drawBoard();
+        return true;
+      }
       if (game.pending) { toast(t('item.aim', { item: itemLabel(it.k) })); return true; }
       return false;
     }
@@ -3381,7 +3452,9 @@
       var aim = aimNow(st);
       var opts = launchOpts(st);
       opts.forEach(function (o) { o.ok = !!withPiece(st, st.current, cells, function () { return Engine.skyFlight(st, st.current, it.k, o.at, o.dir); }); });
-      ov.launch = { opts: opts, sel: aim, flight: aim ? flightPreview(st, { k: it.k, at: aim.at, dir: aim.dir }, cells) : null };
+      var hc = cellIdxOf(st, game.hover);
+      ov.launch = { opts: opts, sel: aim, flight: aim ? flightPreview(st, { k: it.k, at: aim.at, dir: aim.dir }, cells) : null,
+        origins: launchOrigins(st), hoverOrigin: !aim && it.at == null && launchOrigins(st).indexOf(hc) < 0 && isOriginCell(st, hc, cells) ? hc : -1 };
       return;
     }
     var at = skyItemAt(st, cells);
@@ -3447,6 +3520,7 @@
         parts.push(pv.bedVictims.length ? t(key + 'Bed', { victim: joinNames(pv.bedVictims.map(who)), n: pv.hits.length, f: Engine.SKY.FUSE }) : t(key, { n: pv.hits.length, f: Engine.SKY.FUSE }));
         if (pv.tnts.length) parts.push(t('sky.pvTntHit', { n: pv.tnts.length }));
       } else if (aim) parts.push(t('reason.launch'));
+      else if (it.at == null && isOriginCell(st, cellIdxOf(st, game.hover), cells || pendingCells(st)) && launchOrigins(st).indexOf(cellIdxOf(st, game.hover)) < 0) parts.push(t('sky.pvFrom'));
     } else if (it) {
       var at = skyItemAt(st, cells);
       if (at && at.k === IT.TURRET) {
@@ -5489,6 +5563,7 @@
     online = null;
     clearInterval(o.tick);
     clearTimeout(o.aiTimer);
+    clearTimeout(o.ackTimer);
     if (o.aiAbort) o.aiAbort.abort();
     clearTimeout(o.pvTimer);
     o.net.disconnect();

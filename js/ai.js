@@ -625,7 +625,7 @@
     var bedD = pl.bed ? skyField(state, pl.bedCells) : null, threat = 0.35 + 0.65 * ctx.phase;
     for (i = 0; i < n; i++) {
       if (board[i] !== p) continue;
-      if (canObs && !sky.obs[i]) {
+      if (canObs && !sky.obs[i] && sky.home[i] === p) {
         var v = 0;
         if (ctx.guard[i]) v += 9;
         else if (ctx.lane[i] && bedD && bedD[i] <= 1) v += 3.5;
@@ -637,7 +637,7 @@
       }
       if (canTur && !sky.item[i]) {
         var cnt = 0;
-        Engine.skyArea(state, i, SKY.TURRET_RANGE).forEach(function (x) { if (board[x] >= 0 && board[x] !== p && !sky.obs[x]) cnt++; });
+        Engine.skyArea(state, i, SKY.TURRET_RANGE).forEach(function (x) { if (board[x] >= 0 && board[x] !== p) cnt++; });
         if (cnt < 2 && !ctx.lands.length) continue;
         var cover = ctx.lands.some(function (l) { return Engine.skyArea(state, l, SKY.TURRET_RANGE).indexOf(i) >= 0; });
         var tv = Math.min(cnt, SKY.TURRET_AMMO) * 0.95 + (bedD && bedD[i] <= 6 ? 1 : 0) + (cover ? 8 : 0) - 1.4 * ctx.danger[i] - costOf(IT.TURRET);
