@@ -1046,15 +1046,16 @@
   //   虚空上也能放；和陆地断开（八个方向都连不上）的方块掉进虚空。床还在时，下过的棋子过 3 回合回到手上。
   // 资源：床在每回合 +2🪙（床没了 +1）；自己的方块盖住的 💎 / 💚 格，每格每回合 +1。
   // 上层：每次落子可以顺手用一件东西（落子之后生效）：
-  //   🧨 TNT（3🪙）：从床往一个方向发射，沿着方块铺成的直路滑出去（任何颜色的方块都算路，只有边贴边才连得上），
+  //   🧨 TNT（3🪙）：从床或者自己基地岛上的任意一块自己的方块往一个方向发射，沿着方块铺成的直路滑出去（任何颜色的方块都算路，只有边贴边才连得上），
   //       到路的尽头再飞最多 5 格（前面有东西就停），落在空格上，2 回合后（你的回合开始时）爆炸：
   //       周围 3×3 的敌方方块炸掉（黑曜石掉一层），敌方的 TNT 一起炸掉，圈里的床掉 1❤️
-  //   🌀 弹性 TNT（2💚）：从床发射，穿过自己的方块、空格和虚空，碰到敌方方块、床、TNT 或棋盘边就向右转，
+  //   🌀 弹性 TNT（2💚）：和 TNT 一样从床或基地岛上的方块发射，穿过自己的方块、空格和虚空，碰到敌方方块、床、TNT 或棋盘边就向右转，
   //       再碰到再向右转，第三次停下就当场爆炸（3×3，和 TNT 一样）
   //   🎨 染色炸弹（2💚）：和 TNT 一样滑出去、飞最多 5 格，落地当场把周围 3×3 的敌方方块（黑曜石除外）染成你的颜色
-  //   ⬛ 黑曜石（2💎）：把自己的一格方块换成黑曜石，扛得住 2 次爆炸（第 3 次才炸掉），炮塔打不动，也染不了色，
-  //       别人的 TNT / 染色炸弹滑不过去（床边放一格，敌人的 TNT 就落不到床边）
-  //   🗼 炮塔（5💎）：放在自己的一格方块上，你每回合开始时开一炮：先打 3 格内敌方的 TNT，没有就打最近的一格敌方方块（黑曜石除外），共 5 发
+  //   ⬛ 黑曜石（2💎）：把自己基地岛上的一格自己的方块换成黑曜石，扛得住 2 次爆炸 / 炮击（第 3 次才碎），染不了色，
+  //       别人的 TNT / 染色炸弹滑不过去，停在它前面
+  //   🗼 炮塔（5💎）：放在自己的一格方块上，你每回合开始时开一炮：先打 3 格内敌方的 TNT，没有就打最近的一格敌方方块（黑曜石掉一层），共 5 发
+  // 开局：床自带两圈自己的方块，外圈朝地图中间的一格上有一座炮塔
   // 床 ❤️❤️：被 TNT / 弹性 TNT 炸到就掉 1❤️，两次就没了。床没了：每回合 +1🪙、棋子不再回手、不能从基地岛起步、
   //   不能再发射东西，场上一格方块都没有就出局。
   // 结束：只剩一家、床只剩一张，或者打满回合数。名次：床还在 > 床没了但还活着 > 出局（越晚出局越靠前），同档按方块格数 + 拆床数 × 15。
@@ -1079,7 +1080,7 @@
     COIN_START: 3, DIA_START: 0, COIN_CAP: 20, GEM_CAP: 12,
     FLY: 5, FUSE: 2, OBSIDIAN_LIFE: 3,
     TURRET_RANGE: 3, TURRET_AMMO: 5,
-    KILL_POINTS: 15, BED_HP: 2
+    KILL_POINTS: 15, BED_HP: 2, BED_RINGS: 2
   };
   var DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];   // 上、右、下、左（向右转 = 下一个）
 
@@ -1091,7 +1092,7 @@
   //   4 人（48×48，转 90° 对称）：四角基地，床和左右两家的床在同一行 / 同一列上（中间铺满路，TNT 就能一路滑过去）。
   //   2 人（40×40，左右对称）：左右两边的基地面对面，两张床在同两行上（发射线在上半边），资源大多在下半边。
   function skyMap(size, n) {
-    var land = new Uint8Array(size * size), homes = [], beds = [], c = size / 2;
+    var land = new Uint8Array(size * size), homes = [], beds = [], turrets = [], c = size / 2;
     var tf = n === 2 ? function (x, y, r) { return r ? [size - 1 - x, y] : [x, y]; } : function (x, y, r) { return rot90(size, x, y, r); };
     var at = function (x, y, r) { var q = tf(x, y, r); return q[1] * size + q[0]; };
     var fill = function (x0, x1, y0, y1, r, cut) {
@@ -1109,6 +1110,7 @@
       for (r = 0; r < 2; r++) {
         homes.push(fill(1, 8, 4, 11, r, 1));                       // 基地岛 8×8
         beds.push([at(4, 7, r), at(4, 8, r)]);
+        turrets.push(at(6, 8, r));                                 // 自带的炮塔：床外第二圈、朝地图中间的那一格
         fill(3, 5, 15, 17, r, 0); land[at(4, 16, r)] = LAND.DIA;   // 基地下面、右边的 💎 小岛
         fill(11, 13, 13, 15, r, 0); land[at(12, 14, r)] = LAND.DIA;
         fill(11, 13, 27, 29, r, 0); land[at(12, 28, r)] = LAND.EM; // 下面的 💚 小岛
@@ -1122,12 +1124,13 @@
       land[(size - 4) * size + c] = LAND.DIA;
       fill(c - 4, c + 3, c - 1, c + 6, 0, 2);                      // 中央岛（偏下）
       [[c - 1, c + 2], [c, c + 2], [c - 1, c + 3], [c, c + 3]].forEach(function (k) { land[k[1] * size + k[0]] = LAND.EM; });
-      return { land: land, homes: homes, beds: beds };
+      return { land: land, homes: homes, beds: beds, turrets: turrets };
     } else {
       var q = 16;
       for (r = 0; r < 4; r++) {
         homes.push(fill(1, 8, 1, 8, r, 1));                        // 基地岛 8×8（切掉四个角）
         beds.push([at(4, 4, r), at(5, 4, r)]);
+        turrets.push(at(7, 6, r));
         fill(11, 13, 2, 4, r, 0); land[at(12, 3, r)] = LAND.DIA;   // 基地旁边的两个 💎 小岛
         fill(2, 4, 11, 13, r, 0); land[at(3, 12, r)] = LAND.DIA;
         fill(c - 3, c + 2, 1, 5, r, 1);                            // 边上的 💎 岛
@@ -1139,7 +1142,7 @@
     }
     fill(c - 4, c + 3, c - 4, c + 3, 0, 2);                        // 中央岛
     [[c - 1, c - 1], [c, c - 1], [c - 1, c], [c, c]].forEach(function (k) { land[k[1] * size + k[0]] = LAND.EM; });
-    return { land: land, homes: homes, beds: beds };
+    return { land: land, homes: homes, beds: beds, turrets: turrets };
   }
 
   function skySetup(state) {
@@ -1161,6 +1164,12 @@
       pl.homeCells = map.homes[r].slice();
       pl.bedCells = map.beds[r].slice();
       pl.bedCells.forEach(function (i) { state.board[i] = BLOCKED; });
+      // 床自带两圈自己的方块，外圈朝地图中间的一格上有一座炮塔
+      pl.bedCells.forEach(function (b) {
+        skyArea(state, b, SKY.BED_RINGS).forEach(function (i) { if (state.board[i] === EMPTY) state.board[i] = p; });
+      });
+      sky.item[map.turrets[r]] = ITEM.TURRET;
+      sky.ammo[map.turrets[r]] = SKY.TURRET_AMMO;
       pl.bed = true;
       pl.bedHp = SKY.BED_HP;
       pl.coins = SKY.COIN_START;
@@ -1196,12 +1205,12 @@
     var cols = topo.cols, x = i % cols + DIRS[d][0], y = (i - i % cols) / cols + DIRS[d][1];
     return x < 0 || y < 0 || x >= cols || y >= topo.rows ? -1 : y * cols + x;
   }
-  // 炮塔的目标：射程内敌方的 TNT 优先，再是最近的一格敌方方块（黑曜石不算）；一样近时挑曼哈顿距离近的、上面有东西的、下标小的
+  // 炮塔的目标：射程内敌方的 TNT 优先，再是最近的一格敌方方块（黑曜石也打，打一次掉一层）；一样近时挑曼哈顿距离近的、上面有东西的、下标小的
   function turretTarget(state, p, at) {
     var board = state.board, sky = state.sky, cols = state.topo.cols, best = -1, bk = null;
     skyArea(state, at, SKY.TURRET_RANGE).forEach(function (i) {
       var tnt = sky.fuse[i] > 0 && sky.owner[i] !== p, v = board[i];
-      if (!tnt && (v < 0 || v === p || sky.obs[i])) return;
+      if (!tnt && (v < 0 || v === p)) return;
       var key = [tnt ? 0 : 1, cheb(cols, at, i), manh(cols, at, i), sky.item[i] ? 0 : 1, i];
       for (var k = 0; k < key.length; k++) if (!bk || key[k] !== bk[k]) break;
       if (!bk || (k < key.length && key[k] < bk[k])) { bk = key; best = i; }
@@ -1212,9 +1221,15 @@
   //   TNT / 染色炸弹：沿着方块（任何颜色）铺成的直路滑；路断了（前面是空格）就飞，最多飞 5 格，
   //     飞的途中碰到方块就接着在路上滑；飞满 5 格、或者前面是床 / TNT / 别人的黑曜石 / 棋盘边就停下（停在空格上或方块上）。
   //   弹性 TNT：穿过空格和自己的方块，碰到敌方方块、床、TNT 或棋盘边就向右转，第三次停下的地方爆炸。
+  // 能从哪里发射：床，或者自己基地岛上自己的方块（床还在时）
+  function skyOrigin(state, p, at) {
+    var pl = state.players[p];
+    if (!pl || !pl.bed) return false;
+    return pl.bedCells.indexOf(at) >= 0 || (state.board[at] === p && state.sky.home[at] === p);
+  }
   function skyFlight(state, p, k, at, dir) {
     var pl = state.players[p], topo = state.topo, board = state.board;
-    if (!LAUNCH[k] || !pl || !pl.bed || pl.bedCells.indexOf(at) < 0 || !(dir >= 0 && dir < 4)) return null;
+    if (!LAUNCH[k] || !skyOrigin(state, p, at) || !(dir >= 0 && dir < 4)) return null;
     var first = skyStep(topo, at, dir);
     if (first < 0 || pl.bedCells.indexOf(first) >= 0) return null;
     var path = [], cur = at, nx;
@@ -1241,11 +1256,17 @@
     if (!path.length) return null;
     return { k: k, at: at, dir: dir, path: path, turns: [], slide: slide, land: cur };
   }
-  // p 现在能从床发射的所有方向：[{ at, dir }]
+  // p 现在能发射的所有起点和方向：[{ at, dir }]（床的两格在前，再是基地岛上自己的方块）
+  function skyOrigins(state, p) {
+    var pl = state.players[p], home = state.sky.home, board = state.board, out = [];
+    if (!pl.bed) return out;
+    out = pl.bedCells.slice();
+    for (var i = 0; i < board.length; i++) if (home[i] === p && board[i] === p) out.push(i);
+    return out;
+  }
   function skyLaunches(state, p) {
     var pl = state.players[p], out = [];
-    if (!pl.bed) return out;
-    pl.bedCells.forEach(function (at) {
+    skyOrigins(state, p).forEach(function (at) {
       for (var d = 0; d < 4; d++) {
         var nx = skyStep(state.topo, at, d);
         if (nx >= 0 && pl.bedCells.indexOf(nx) < 0) out.push({ at: at, dir: d });
@@ -1381,8 +1402,11 @@
       if (sky.fuse[t] > 0 && sky.owner[t] !== p) {
         ev.push({ type: 'shot', player: p, from: c, to: t, owner: sky.owner[t], tnt: true, ammo: sky.ammo[c] - 1 });
         clearTnt(state, t);
+      } else if (sky.obs[t] > 1) {
+        sky.obs[t]--;
+        ev.push({ type: 'shot', player: p, from: c, to: t, owner: board[t], obs: sky.obs[t], ammo: sky.ammo[c] - 1 });
       } else {
-        ev.push({ type: 'shot', player: p, from: c, to: t, owner: board[t], item: sky.item[t], ammo: sky.ammo[c] - 1 });
+        ev.push({ type: 'shot', player: p, from: c, to: t, owner: board[t], item: sky.item[t], wasObs: sky.obs[t] > 0, ammo: sky.ammo[c] - 1 });
         skyDestroy(state, t);
       }
       if (--sky.ammo[c] <= 0) { sky.item[c] = 0; sky.ammo[c] = 0; }
@@ -1403,9 +1427,10 @@
     put.forEach(function (c) { board[c] = p; });
     var bad = null;
     if (LAUNCH[item.k]) {
-      if (pl.bedCells.indexOf(at) < 0 || !Number.isInteger(item.dir)) bad = 'item';
+      if (!skyOrigin(state, p, at) || !Number.isInteger(item.dir)) bad = 'item';
       else if (!skyFlight(state, p, item.k, at, item.dir)) bad = 'launch';
     } else if (board[at] !== p) bad = 'itemCell';
+    else if (item.k === ITEM.OBSIDIAN && state.sky.home[at] !== p) bad = 'obsIsland';
     else if (item.k === ITEM.OBSIDIAN && state.sky.obs[at]) bad = 'itemCell';
     else if (item.k === ITEM.TURRET && state.sky.item[at]) bad = 'itemCell';
     put.forEach(function (c) { board[c] = EMPTY; });
@@ -2059,6 +2084,8 @@
     turretTarget: turretTarget,
     skyFlight: skyFlight,
     skyLaunches: skyLaunches,
+    skyOrigin: skyOrigin,
+    skyOrigins: skyOrigins,
     skyStep: skyStep,
     canPay: canPay,
     LAUNCH: LAUNCH,
