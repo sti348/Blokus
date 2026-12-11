@@ -85,6 +85,22 @@
       bonus: false,
       seats: SIX
     },
+    // 空岛床战：很大的浮空群岛（2 人 40×40、4 人 48×48）。下层是棋子铺成的路和桥（原版的角接规则），上层是从床发射的东西和方块上的东西
+    siege: {
+      name: '空岛床战',
+      shape: 'square',
+      board: 'sky',
+      sizeFor: { 2: 40, 4: 48 },
+      counts: [2, 4],
+      bonus: false,
+      siege: true,
+      seats: [
+        { color: 'blue', label: '蓝' },
+        { color: 'yellow', label: '黄' },
+        { color: 'red', label: '红' },
+        { color: 'green', label: '绿' }
+      ]
+    },
     // 机关阵：棋盘上摆着定时炸弹。方格（infect）、三角（infect3）、宝石阵（infect6）三种棋盘，
     // 界面上是同一个模式里选棋盘。按棋盘上占的格子数排名
     infect: {

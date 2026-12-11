@@ -20,7 +20,7 @@
   var t = I18n.t;
   var EMPTY = Engine.EMPTY;
 
-  var MODE_LIST = ['classic', 'duo', 'trigon', 'gemblo', 'cube', 'prism', 'infect'];
+  var MODE_LIST = ['classic', 'duo', 'trigon', 'gemblo', 'cube', 'prism', 'infect', 'siege'];
   // 机关阵一张卡片、三种棋盘：方格（infect）、三角块（infect3）、宝石阵（infect6）
   var INFECT_BOARDS = ['infect', 'infect3', 'infect6'];
   var BOARD_NAME = { infect: 'classic', infect3: 'trigon', infect6: 'gemblo' };

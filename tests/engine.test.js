@@ -743,3 +743,470 @@ test('机关阵：炸弹圈里的颜料、星星跟着一起生效，都算炸�
   assert.deepEqual(pv.map((c) => [c.piece, c.to, c.cause]), [[foe, 1, 'paint']]);
   assert.equal(stars, 5);
 });
+
+/* ================= 空岛床战：下层是棋子铺成的路，上层是从床发射的东西和放在方块上的东西 ================= */
+
+const I = Engine.ITEM, SKY = Engine.SKY, LAND = Engine.LAND;
+function skyGame(n, seed) {
+  const cfg = Engine.buildConfig('siege', Engine.MODES.siege.seats.slice(0, n).map((s, i) => ({ seat: i })), { seed: seed || 5 });
+  return { cfg, st: Engine.createGame(cfg) };
+}
+const sq = (st, x, y) => y * st.topo.cols + x;
+// 测试用：在 (x, y) 摆一格 p 的方块；opt.turret 放炮塔，opt.obs 换成黑曜石
+function blk(st, p, x, y, opt) {
+  const i = sq(st, x, y);
+  st.board[i] = p;
+  st.sky.item[i] = opt && opt.turret ? I.TURRET : 0;
+  st.sky.ammo[i] = opt && opt.turret ? SKY.TURRET_AMMO : 0;
+  st.sky.obs[i] = (opt && opt.obs) || 0;
+  return i;
+}
+// 测试用：在 (x, y) 放一颗 p 的 TNT
+function tntAt(st, p, x, y, fuse) {
+  const i = sq(st, x, y);
+  if (st.board[i] === Engine.EMPTY) st.board[i] = Engine.BLOCKED;
+  st.sky.fuse[i] = fuse || SKY.FUSE;
+  st.sky.owner[i] = p;
+  return i;
+}
+// 让 p 下一步满足 pred 的合法棋（extra：带上的东西）
+function skyMove(st, p, pred, extra) {
+  assert.equal(st.current, p);
+  const m = findMove(st, p, pred);
+  assert.ok(m, '应当有这样的合法棋步');
+  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m, extra || {})), null);
+  return m;
+}
+const xyOf = (st, c) => [c % st.topo.cols, Math.floor(c / st.topo.cols)];
+const inBox = (st, x0, y0, x1, y1) => (cells) => cells.every((c) => { const [x, y] = xyOf(st, c); return x >= x0 && x <= x1 && y >= y0 && y <= y1; });
+const avoid = (st, x0, y0, x1, y1) => (cells) => !cells.some((c) => { const [x, y] = xyOf(st, c); return x >= x0 && x <= x1 && y >= y0 && y <= y1; });
+const both = (a, b) => (cells, m) => a(cells, m) && b(cells, m);
+const startEvents = (st, type) => (st.lastMove.sky || []).filter((e) => e.phase === 'start' && e.type === type);
+const placeEvents = (st, type) => (st.lastMove.sky || []).filter((e) => e.phase === 'place' && e.type === type);
+// 2 人图：蓝方基地岛在左（x 1..8、y 4..11，床在 (4,7)(4,8)），黄方在右（x 31..38，床在 (35,7)(35,8)）
+const HOME0 = (st) => inBox(st, 0, 3, 9, 12);
+const HOME1 = (st) => inBox(st, 30, 3, 39, 12);
+const RIGHT = 1, UP = 0;
+
+test('空岛床战：大地图（2 人 40×40 左右对称、4 人 48×48 转 90° 对称）；床占两格、2❤️，相邻两家的床在同一行 / 列；开局 3🪙，先手已收第一回合的钱', () => {
+  assert.equal(Engine.MODES.siege.name, '空岛床战');
+  for (const n of [2, 4]) {
+    const { st } = skyGame(n);
+    const size = n === 2 ? 40 : 48;
+    assert.equal(st.topo.cols, size);
+    assert.equal(st.topo.rows, size);
+    assert.equal(st.sky.rounds, SKY.ROUNDS[n]);
+    assert.equal(st.sky.round, 1);
+    const land = st.sky.land;
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      if (n === 2) assert.equal(land[y * size + x], land[y * size + (size - 1 - x)], '左右对称');
+      else assert.equal(land[y * size + x], land[x * size + (size - 1 - y)], '转 90° 对称');
+    }
+    const count = (v) => [...land].filter((x) => x === v).length;
+    assert.ok(count(LAND.DIA) >= 8, '有不少 💎 格');
+    assert.ok(count(LAND.EM) >= 4, '有 💚 格');
+    assert.ok(count(LAND.VOID) > size * size / 2, '大半是虚空');
+    st.players.forEach((pl, p) => {
+      assert.equal(pl.bed, true);
+      assert.equal(pl.bedHp, SKY.BED_HP);
+      assert.equal(pl.bedCells.length, 2);
+      pl.bedCells.forEach((b) => { assert.equal(st.board[b], Engine.BLOCKED); assert.ok(pl.homeCells.includes(b)); });
+      pl.homeCells.forEach((h) => assert.equal(st.sky.home[h], p));
+      assert.equal(pl.coins, SKY.COIN_START + (p === 0 ? SKY.INCOME_BED : 0));
+      assert.equal(pl.dia, 0);
+      assert.equal(pl.em, 0);
+      assert.equal(pl.out, 0);
+    });
+    const rowOf = (c) => xyOf(st, c)[1], colOf = (c) => xyOf(st, c)[0];
+    const b0 = st.players[0].bedCells, b1 = st.players[1].bedCells;
+    assert.ok(b0.some((a) => b1.some((b) => rowOf(a) === rowOf(b))), '蓝、黄的床在同一行上，TNT 可以一路滑过去');
+    if (n === 2) assert.deepEqual(b0.map((c) => xyOf(st, c)), [[4, 7], [4, 8]]);
+    else assert.ok(b0.some((a) => st.players[3].bedCells.some((b) => colOf(a) === colOf(b))), '蓝、绿的床在同一列上');
+  }
+});
+
+test('空岛床战：棋子的规则不变——不能和自己的方块边贴边，要角贴自己的方块；床在时也可以放在自己的基地岛上；床没了就不行', () => {
+  const { st } = skyGame(2);
+  const blue = st.players[0];
+  const moves = Engine.legalMoves(st, 0);
+  assert.ok(moves.length > 0);
+  moves.forEach((m) => assert.ok(Engine.placementIndices(st, m.piece, m.orient, m.x, m.y).some((c) => blue.homeCells.includes(c)), '开局只能下在自己的基地岛'));
+  assert.equal(Engine.checkPlacement(st, 0, 0, 0, 20, 20), 'skyCorner');
+  assert.equal(Engine.checkPlacement(st, 0, 0, 0, 4, 7), 'occupied', '床占着格子');
+  assert.equal(Engine.checkPlacement(st, 0, 0, 0, 2, 5), null, '基地岛上随便放');
+  blk(st, 0, 10, 7);                                                // 虚空里的一格蓝方块
+  blk(st, 1, 12, 8);                                                // 旁边一格黄方块
+  assert.equal(Engine.checkPlacement(st, 0, 0, 0, 11, 7), 'edge', '和自己的方块边贴边不行');
+  assert.equal(Engine.checkPlacement(st, 0, 0, 0, 11, 8), null, '角贴自己的方块可以，边贴别人的方块没关系');
+  assert.equal(Engine.checkPlacement(st, 0, 0, 0, 12, 9), 'skyCorner', '只角贴别人的方块不行');
+  blue.bed = false;
+  assert.equal(Engine.checkPlacement(st, 0, 0, 0, 2, 5), 'corner', '床没了就不能从基地岛起步');
+  assert.equal(Engine.checkPlacement(st, 0, 0, 0, 11, 8), null);
+});
+
+test('空岛床战：下过的棋子床在时过 3 个自己的回合回到手上；每回合 +2🪙（没床 +1），盖住的 💎 / 💚 格每格 +1；🪙 上限 20、宝石上限 12', () => {
+  const { st } = skyGame(2);
+  const blue = st.players[0], yellow = st.players[1];
+  const home0 = HOME0(st), home1 = HOME1(st);
+  const m = skyMove(st, 0, home0);
+  assert.equal(blue.remaining[m.piece], false);
+  assert.equal(blue.cooldown[m.piece], SKY.COOLDOWN);
+  const back = [];
+  for (let r = 0; r < 3; r++) {
+    skyMove(st, 1, home1);
+    back.push(blue.remaining[m.piece]);
+    if (r < 2) skyMove(st, 0, (c, mm) => mm.piece !== m.piece && home0(c));
+  }
+  assert.deepEqual(back, [false, false, true], '第 3 个回合开始时回到手上');
+  // 收入
+  assert.deepEqual(Engine.skyIncome(st, 1), { c: SKY.INCOME_BED, d: 0, e: 0 });
+  const dias = [], ems = [];
+  st.sky.land.forEach((v, i) => { if (v === LAND.DIA) dias.push(i); else if (v === LAND.EM) ems.push(i); });
+  const [dx, dy] = xyOf(st, dias.find((i) => st.board[i] === Engine.EMPTY));
+  const [ex, ey] = xyOf(st, ems.find((i) => st.board[i] === Engine.EMPTY));
+  blk(st, 1, dx, dy);
+  blk(st, 1, ex, ey);
+  assert.deepEqual(Engine.skyIncome(st, 1), { c: SKY.INCOME_BED, d: 1, e: 1 });
+  yellow.bed = false;
+  assert.deepEqual(Engine.skyIncome(st, 1), { c: SKY.INCOME_NOBED, d: 1, e: 1 });
+  yellow.bed = true;
+  yellow.coins = 19; yellow.dia = 3; yellow.em = SKY.GEM_CAP;
+  skyMove(st, 0, home0);
+  assert.equal(yellow.coins, SKY.COIN_CAP, '🪙 封顶');
+  assert.equal(yellow.dia, 4);
+  assert.equal(yellow.em, SKY.GEM_CAP, '宝石封顶');
+  assert.deepEqual([yellow.income, yellow.diaInc, yellow.emInc], [SKY.INCOME_BED, 1, 1]);
+  // 床没了：下过的棋子不再回来（4 人局，床还剩三张，不会结束）
+  const { st: s4 } = skyGame(4);
+  const onHome = (p) => (cells) => cells.every((c) => s4.sky.home[c] === p);
+  const others = () => { for (let p = 1; p < 4; p++) skyMove(s4, p, onHome(p)); };
+  const first = skyMove(s4, 0, onHome(0));
+  s4.players[0].bed = false;
+  others();
+  const m3 = skyMove(s4, 0, () => true);
+  assert.equal(s4.players[0].cooldown[m3.piece], 0);
+  for (let r = 0; r < 4; r++) { others(); skyMove(s4, 0, () => true); }
+  assert.equal(s4.players[0].remaining[m3.piece], false);
+  assert.equal(s4.players[0].remaining[first.piece], false, '床没了，冷却也不再走');
+  assert.equal(s4.players[0].coins, SKY.COIN_START + SKY.INCOME_BED + 5 * SKY.INCOME_NOBED, '没床每回合 +1🪙');
+});
+
+test('空岛床战：落子时可以顺手买一件东西：TNT 3🪙、黑曜石 2💎、炮塔 5💎、弹性 TNT 和染色炸弹 2💚；钱不够、格子不对、方向不对都不行', () => {
+  const { st } = skyGame(2);
+  const blue = st.players[0];
+  assert.deepEqual(Engine.ITEM_COST[I.TNT], { c: 3 });
+  assert.deepEqual(Engine.ITEM_COST[I.OBSIDIAN], { d: 2 });
+  assert.deepEqual(Engine.ITEM_COST[I.TURRET], { d: 5 });
+  assert.deepEqual(Engine.ITEM_COST[I.ELASTIC], { e: 2 });
+  assert.deepEqual(Engine.ITEM_COST[I.PAINT], { e: 2 });
+  const m = findMove(st, 0, both(HOME0(st), avoid(st, 5, 6, 9, 8)));
+  const idxs = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y);
+  const bed = blue.bedCells[0];
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.TNT, at: bed, dir: RIGHT }, idxs), null);
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.TNT, at: idxs[0], dir: RIGHT }, idxs), 'item', '只能从床上发射');
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.TNT, at: bed }, idxs), 'item', '发射要带方向');
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.TNT, at: bed, dir: 2 }, idxs), 'launch', '朝自己的另一格床发不出去');
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.OBSIDIAN, at: idxs[0] }, idxs), 'itemPoor');
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.ELASTIC, at: bed, dir: RIGHT }, idxs), 'itemPoor');
+  assert.equal(Engine.skyItemCheck(st, 0, { k: 9, at: idxs[0] }, idxs), 'item');
+  blue.dia = 5; blue.em = 2;
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.OBSIDIAN, at: idxs[0] }, idxs), null, '黑曜石换掉自己的一格（新放的也行）');
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.OBSIDIAN, at: sq(st, 12, 12) }, idxs), 'itemCell');
+  const theirs = blk(st, 1, 20, 20);
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.OBSIDIAN, at: theirs }, idxs), 'itemCell', '只能换自己的格子');
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.TURRET, at: idxs[0] }, idxs), null);
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.PAINT, at: bed, dir: RIGHT }, idxs), null);
+  blue.coins = 2;
+  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place', item: { k: I.TNT, at: bed, dir: RIGHT } }, m)), 'itemPoor');
+  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place', item: { k: I.TURRET, at: idxs[0] } }, m)), null);
+  assert.equal(st.sky.item[idxs[0]], I.TURRET);
+  assert.equal(st.sky.ammo[idxs[0]], SKY.TURRET_AMMO);
+  assert.equal(blue.dia, 0);
+  assert.deepEqual(st.actions[0].item, { k: I.TURRET, at: idxs[0] });
+  assert.ok(placeEvents(st, 'item').some((e) => e.item === I.TURRET && e.cell === idxs[0]));
+  // 床没了不能发射
+  const yellow = st.players[1];
+  yellow.bed = false; yellow.coins = 9;
+  assert.equal(Engine.skyItemCheck(st, 1, { k: I.TNT, at: yellow.bedCells[0], dir: 3 }, []), 'launchBed');
+  // 记录里的东西：发射的留方向，别的不留；坏的扔掉
+  assert.deepEqual(Engine.cleanItem({ k: I.TNT, at: 5, dir: 3, x: 1 }), { k: I.TNT, at: 5, dir: 3 });
+  assert.deepEqual(Engine.cleanItem({ k: I.OBSIDIAN, at: 5, dir: 3 }), { k: I.OBSIDIAN, at: 5 });
+  assert.equal(Engine.cleanItem({ k: I.PAINT, at: 5 }), null);
+  assert.equal(Engine.cleanItem({ k: I.ELASTIC, at: 5, dir: 4 }), null);
+  // 别的模式不能带东西
+  const { st: other } = bombGame([]);
+  const om = Engine.legalMoves(other, 0)[0];
+  assert.equal(Engine.applyAction(other, Object.assign({ type: 'place', item: { k: 1, at: 0 } }, om)), 'item');
+});
+
+test('空岛床战：TNT 沿着直路滑（任何颜色的方块都算路，斜着连的不算），路断了再飞最多 5 格；前面是床、TNT、别人的黑曜石或棋盘边就停', () => {
+  const { st } = skyGame(2);
+  const bed = sq(st, 4, 7), F = (k, d) => Engine.skyFlight(st, 0, k || I.TNT, bed, d === undefined ? RIGHT : d);
+  // 没有路：飞 5 格
+  let f = F();
+  assert.deepEqual(f.path, [5, 6, 7, 8, 9].map((x) => sq(st, x, 7)));
+  assert.equal(f.slide, 0);
+  assert.equal(f.land, sq(st, 9, 7));
+  // 有路：蓝、黄方块混着铺的路都能滑，滑完再飞 5 格
+  for (let x = 5; x <= 12; x++) blk(st, x % 2, x, 7);
+  f = F();
+  assert.equal(f.slide, 8);
+  assert.equal(f.land, sq(st, 17, 7));
+  // 斜着连的不算路：(13,8) 的方块不在直线上，TNT 照样从 (12,7) 飞出去
+  blk(st, 1, 13, 8);
+  assert.equal(F().land, sq(st, 17, 7));
+  // 飞的途中碰到方块就接着滑
+  blk(st, 1, 15, 7); blk(st, 1, 16, 7);
+  f = F();
+  assert.equal(f.slide, 10);
+  assert.equal(f.land, sq(st, 21, 7), '(13..14) 飞 2 格，(15..16) 滑 2 格，再飞 5 格');
+  // 前面是 TNT 就停
+  tntAt(st, 1, 19, 7);
+  assert.equal(F().land, sq(st, 18, 7));
+  // 别人的黑曜石挡路，自己的黑曜石照样滑
+  blk(st, 1, 14, 7, { obs: 3 });
+  assert.equal(F().land, sq(st, 13, 7));
+  assert.equal(F(I.PAINT).land, sq(st, 13, 7), '染色炸弹也一样');
+  blk(st, 0, 14, 7, { obs: 3 });
+  assert.equal(F().land, sq(st, 18, 7));
+  // 一路铺到对面：停在黄方的床前面
+  for (let x = 13; x <= 34; x++) blk(st, 1, x, 7);
+  st.sky.fuse[sq(st, 19, 7)] = 0;
+  f = F();
+  assert.equal(f.land, sq(st, 34, 7));
+  assert.equal(f.slide, 30);
+  // 棋盘边：往上飞到 y = 0 停下
+  f = F(I.TNT, UP);
+  assert.equal(f.land, sq(st, 4, 2), '往上飞 5 格');
+  for (let y = 2; y <= 6; y++) blk(st, 0, 4, y);
+  assert.equal(F(I.TNT, UP).land, sq(st, 4, 0), '滑到 (4,2) 再飞 2 格就到边了');
+  assert.equal(F(I.TNT, 2), null, '朝自己的另一格床');
+  assert.equal(Engine.skyFlight(st, 0, I.OBSIDIAN, bed, RIGHT), null, '黑曜石不是发射的东西');
+  assert.equal(Engine.skyFlight(st, 0, I.TNT, sq(st, 5, 7), RIGHT), null, '只能从床上发射');
+  assert.equal(Engine.skyLaunches(st, 0).length, 6, '两格床，每格三个方向');
+});
+
+test('空岛床战：TNT 落地 2 回合后（自己的回合开始）爆炸，3×3 里的敌方方块和 TNT 炸掉、黑曜石掉一层、自己的不伤；床掉 1❤️，两次就碎，床只剩一张就结束', () => {
+  const { st } = skyGame(2);
+  const blue = st.players[0], yellow = st.players[1];
+  const home0 = both(HOME0(st), avoid(st, 0, 6, 9, 8)), home1 = inBox(st, 30, 10, 39, 12);
+  for (let x = 5; x <= 34; x++) blk(st, x < 20 ? 0 : 1, x, 7);   // 一条直路通到黄方的床前
+  const a = blk(st, 1, 33, 6), b = blk(st, 1, 34, 8), obs = blk(st, 1, 33, 8, { obs: SKY.OBSIDIAN_LIFE });
+  const mine = blk(st, 0, 35, 6), safe = blk(st, 1, 32, 6);
+  const land = sq(st, 34, 7);
+  skyMove(st, 0, home0, { item: { k: I.TNT, at: blue.bedCells[0], dir: RIGHT } });
+  const launch = placeEvents(st, 'launch')[0];
+  assert.deepEqual([launch.player, launch.item, launch.land, launch.slide], [0, I.TNT, land, 30]);
+  assert.equal(st.sky.fuse[land], SKY.FUSE);
+  assert.equal(st.sky.owner[land], 0);
+  assert.equal(st.board[land], 1, 'TNT 压在路尽头的黄方方块上');
+  assert.equal(blue.coins, SKY.COIN_START + SKY.INCOME_BED - 3);
+  skyMove(st, 1, home1);
+  assert.equal(st.sky.fuse[land], 1, '下一个自己的回合：还剩 1 回合');
+  assert.equal(startEvents(st, 'boom').length, 0);
+  skyMove(st, 0, home0);
+  const enemyTnt = tntAt(st, 1, 35, 9);                            // 黄方的 TNT：一颗在 3×3 外……
+  const inTnt = tntAt(st, 1, 35, 6);                               // ……一颗压在圈里的蓝方方块上
+  skyMove(st, 1, home1);
+  const boom = startEvents(st, 'boom')[0];
+  assert.ok(boom, '第 2 个自己的回合开始时爆炸');
+  assert.deepEqual([boom.player, boom.how, boom.cell], [0, 'tnt', land]);
+  [a, b, land, sq(st, 33, 7)].forEach((x) => assert.equal(st.board[x], Engine.EMPTY, '圈里的敌方方块炸掉'));
+  assert.equal(st.board[obs], 1, '黑曜石还在');
+  assert.equal(st.sky.obs[obs], SKY.OBSIDIAN_LIFE - 1);
+  assert.equal(st.board[mine], 0, '自己的不伤');
+  assert.equal(st.board[safe], 1, '圈外的不炸');
+  assert.equal(st.sky.fuse[inTnt], 0, '圈里敌方的 TNT 一起炸掉');
+  assert.ok(boom.hits.some((h) => h.tnt && h.cell === inTnt));
+  assert.equal(st.sky.fuse[enemyTnt], SKY.FUSE, '圈外的 TNT 还在');
+  assert.equal(st.sky.fuse[land], 0);
+  assert.deepEqual(startEvents(st, 'bedhit').map((e) => [e.player, e.victim, e.hp]), [[0, 1, 1]]);
+  assert.equal(yellow.bedHp, 1);
+  assert.equal(yellow.bed, true);
+  // 第二颗：路断了一截，飞过去停在床前，又炸一次——床碎了，蓝方赢
+  st.sky.fuse[enemyTnt] = 0; st.board[enemyTnt] = Engine.EMPTY;
+  skyMove(st, 0, home0, { item: { k: I.TNT, at: blue.bedCells[0], dir: RIGHT } });
+  assert.equal(placeEvents(st, 'launch')[0].land, land);
+  assert.equal(st.board[land], Engine.BLOCKED, '落在空格上');
+  skyMove(st, 1, home1);
+  skyMove(st, 0, home0);
+  skyMove(st, 1, home1);
+  assert.deepEqual(startEvents(st, 'bed').map((e) => [e.player, e.victim]), [[0, 1]]);
+  assert.equal(yellow.bed, false);
+  assert.equal(yellow.bedHp, 0);
+  assert.equal(blue.kills, 1);
+  yellow.bedCells.forEach((c) => assert.equal(st.board[c], Engine.EMPTY));
+  assert.ok(st.over, '床只剩一张：结束');
+  assert.equal(Engine.standings(st)[0].index, 0);
+});
+
+test('空岛床战：炮塔每个自己的回合开始开一炮：3 格内敌方的 TNT 优先，再打最近的敌方方块（黑曜石打不动），5 发后消失', () => {
+  const { st } = skyGame(2);
+  const home0 = both(HOME0(st), avoid(st, 3, 6, 9, 11)), home1 = HOME1(st);
+  const T = blk(st, 0, 7, 10, { turret: true });
+  blk(st, 1, 8, 10, { obs: 3 });                                    // 最近，但是黑曜石
+  const a = blk(st, 1, 5, 10), b = blk(st, 1, 5, 8), c = blk(st, 1, 7, 7), d = blk(st, 1, 4, 10);
+  const tnt = tntAt(st, 1, 10, 9);
+  assert.equal(Engine.turretTarget(st, 0, T), tnt, 'TNT 优先，哪怕更远');
+  const shots = [];
+  for (let r = 0; r < 5; r++) {
+    skyMove(st, 0, home0);
+    skyMove(st, 1, home1);
+    shots.push(startEvents(st, 'shot').map((e) => [e.to, !!e.tnt, e.ammo]));
+  }
+  assert.deepEqual(shots, [[[tnt, true, 4]], [[a, false, 3]], [[b, false, 2]], [[c, false, 1]], [[d, false, 0]]]);
+  assert.equal(st.sky.fuse[tnt], 0);
+  assert.equal(st.board[tnt], Engine.EMPTY, '射掉的 TNT 不留东西');
+  [a, b, c, d].forEach((x) => assert.equal(st.board[x], Engine.EMPTY));
+  assert.equal(st.board[sq(st, 8, 10)], 1, '黑曜石打不动');
+  assert.equal(st.sky.item[T], 0, '5 发打完就没了');
+  assert.equal(st.board[T], 0, '下面的方块还在');
+  assert.equal(Engine.turretTarget(st, 0, T), -1, '只剩黑曜石：没有目标');
+});
+
+test('空岛床战：弹性 TNT 穿过空格和自己的方块，碰到东西就向右转，第三次停下当场爆炸；黑曜石扛 2 次，第 3 次才碎', () => {
+  const { st } = skyGame(2);
+  const blue = st.players[0], bed = sq(st, 4, 7);
+  // 一路畅通：往上到边、向右到边、向下到边
+  let f = Engine.skyFlight(st, 0, I.ELASTIC, bed, UP);
+  assert.deepEqual(f.turns, [sq(st, 4, 0), sq(st, 39, 0)]);
+  assert.equal(f.land, sq(st, 39, 39));
+  assert.equal(f.path.length, 7 + 35 + 39);
+  // 自己的方块穿过去，敌方的方块挡住
+  blk(st, 0, 4, 3);
+  blk(st, 1, 4, 1);
+  f = Engine.skyFlight(st, 0, I.ELASTIC, bed, UP);
+  assert.equal(f.turns[0], sq(st, 4, 2));
+  blk(st, 1, 3, 7);
+  assert.equal(Engine.skyFlight(st, 0, I.ELASTIC, bed, 3), null, '第一步就挡住：发不出去');
+  // 小口袋：向右一格碰到黑曜石，向下是敌方方块，向左是自己的床——原地爆炸
+  const obs = blk(st, 1, 6, 7, { obs: SKY.OBSIDIAN_LIFE });
+  blk(st, 1, 5, 8);
+  f = Engine.skyFlight(st, 0, I.ELASTIC, bed, RIGHT);
+  assert.deepEqual(f.path, [sq(st, 5, 7)]);
+  assert.deepEqual(f.turns, [sq(st, 5, 7), sq(st, 5, 7)]);
+  assert.equal(f.land, sq(st, 5, 7));
+  const home0 = both(HOME0(st), avoid(st, 3, 5, 7, 9)), home1 = HOME1(st);
+  const lives = [];
+  for (let r = 0; r < 3; r++) {
+    blue.em = 2;
+    blk(st, 1, 5, 8);
+    skyMove(st, 0, home0, { item: { k: I.ELASTIC, at: bed, dir: RIGHT } });
+    const boom = placeEvents(st, 'boom')[0];
+    assert.ok(boom, '当场爆炸');
+    assert.deepEqual([boom.how, boom.cell], ['elastic', sq(st, 5, 7)]);
+    assert.equal(st.board[sq(st, 5, 8)], Engine.EMPTY);
+    assert.equal(blue.bed, true, '自己的床不伤');
+    lives.push([st.board[obs], st.sky.obs[obs]]);
+    if (r === 2) assert.ok(boom.hits.some((h) => h.cell === obs && h.wasObs));
+    skyMove(st, 1, home1);
+  }
+  assert.deepEqual(lives, [[1, 2], [1, 1], [Engine.EMPTY, 0]]);
+});
+
+test('空岛床战：黑曜石把自己的一格换掉；染色炸弹和 TNT 一样飞出去，当场把 3×3 的敌方方块（黑曜石除外，连同炮塔）染成自己的', () => {
+  const { st } = skyGame(2);
+  const blue = st.players[0], bed = sq(st, 4, 7);
+  // 黄方先在自己一格上换黑曜石
+  const yellow = st.players[1];
+  skyMove(st, 0, both(HOME0(st), avoid(st, 5, 5, 9, 9)));
+  yellow.dia = 2;
+  const m = findMove(st, 1, HOME1(st));
+  const at = Engine.placementIndices(st, m.piece, m.orient, m.x, m.y)[0];
+  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place', item: { k: I.OBSIDIAN, at } }, m)), null);
+  assert.equal(st.sky.obs[at], SKY.OBSIDIAN_LIFE);
+  assert.equal(st.board[at], 1);
+  assert.equal(yellow.dia, 0);
+  // 蓝方的染色炸弹：被 (8,7) 的黑曜石挡住，停在 (7,7)
+  const p1 = blk(st, 1, 8, 6), tur = blk(st, 1, 8, 8, { turret: true }), obs = blk(st, 1, 8, 7, { obs: 3 }), far = blk(st, 1, 2, 10);
+  blue.em = 2;
+  skyMove(st, 0, both(HOME0(st), avoid(st, 5, 5, 9, 9)), { item: { k: I.PAINT, at: bed, dir: RIGHT } });
+  const launch = placeEvents(st, 'launch')[0];
+  assert.equal(launch.land, sq(st, 7, 7));
+  const paint = placeEvents(st, 'paint')[0];
+  assert.ok(paint, '当场染色');
+  assert.deepEqual(paint.cells.map((c) => [c.cell, c.from]).sort((x, y) => x[0] - y[0]), [[p1, 1], [tur, 1]]);
+  assert.equal(st.board[p1], 0);
+  assert.equal(st.board[tur], 0);
+  assert.equal(st.sky.item[tur], I.TURRET, '炮塔也归蓝方');
+  assert.equal(st.board[obs], 1, '黑曜石染不了');
+  assert.equal(st.board[far], 1);
+  assert.equal(st.sky.fuse[sq(st, 7, 7)], 0, '染色炸弹不留在地上');
+  assert.equal(blue.em, 0);
+});
+
+test('空岛床战：连不到陆地的方块掉进虚空（方块之间不分颜色、八个方向都算连着）', () => {
+  const { st } = skyGame(2);
+  const loose = [blk(st, 0, 9, 20), blk(st, 0, 10, 20, { obs: 3 })];   // 悬在虚空里
+  const isle = blk(st, 0, 13, 14);                                       // 小岛上
+  const bridge = blk(st, 1, 14, 14);                                     // 虚空上，边贴着别人在岛上的方块
+  const tail = blk(st, 0, 15, 15);                                       // 虚空上，斜贴着桥
+  [loose[0], bridge, tail].forEach((x) => assert.equal(st.sky.land[x], LAND.VOID));
+  assert.notEqual(st.sky.land[isle], LAND.VOID);
+  skyMove(st, 0, HOME0(st));
+  const fall = placeEvents(st, 'fall')[0];
+  assert.ok(fall);
+  assert.deepEqual(fall.drops.map((d) => d.cell).sort((a, b) => a - b), loose);
+  assert.ok(fall.drops.some((d) => d.obs));
+  loose.forEach((x) => { assert.equal(st.board[x], Engine.EMPTY); assert.equal(st.sky.obs[x], 0); });
+  [isle, tail].forEach((x) => assert.equal(st.board[x], 0));
+  assert.equal(st.board[bridge], 1);
+});
+
+test('空岛床战：床没了、场上一格方块都没有就出局；只剩一家时结束；名次：床在 > 活着 > 出局', () => {
+  const { st } = skyGame(4);
+  const home0 = inBox(st, 0, 0, 9, 9);
+  // 黄方：床没了，也没有方块
+  const y = st.players[1];
+  y.bed = false; y.bedHp = 0; y.bedCells.forEach((b) => { st.board[b] = Engine.EMPTY; });
+  // 红方：床没了，但还有一格方块
+  const r = st.players[2];
+  r.bed = false; r.bedHp = 0; r.bedCells.forEach((b) => { st.board[b] = Engine.EMPTY; });
+  blk(st, 2, 24, 24);
+  skyMove(st, 0, home0);
+  assert.ok(st.players[1].out > 0, '黄方出局');
+  assert.ok(st.lastMove.sky.some((e) => e.type === 'out' && e.player === 1));
+  assert.equal(st.players[2].out, 0);
+  assert.equal(st.current, 2, '跳过出局的玩家');
+  assert.equal(st.over, false, '还有两张床');
+  const rows = Engine.standings(st);
+  assert.deepEqual(rows.map((x) => x.index), [0, 3, 2, 1]);
+  assert.deepEqual(rows.map((x) => x.tier), [2, 2, 1, 0]);
+  rows.forEach((x) => assert.equal(x.score, Engine.blocksOf(st, x.index) + SKY.KILL_POINTS * x.kills));
+  assert.equal(Engine.applyAction(st, { type: 'resign' }), null);       // 红方认输
+  assert.equal(Engine.applyAction(st, { type: 'resign' }), null);       // 绿方认输
+  assert.ok(st.over);
+  assert.equal(Engine.standings(st)[0].index, 0);
+});
+
+test('空岛床战：电脑完整对局（2、4 人）会发射 TNT、买黑曜石和炮塔、开炮；重放和记录完全一致', () => {
+  const Record = require('../js/record.js');
+  const seen = {};
+  for (const n of [2, 4]) {
+    const { cfg, st } = skyGame(n, 7 + n);
+    let seed = n * 13 + 7;
+    const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x80000000; };
+    let guard = 0;
+    while (!st.over && guard++ < 400) {
+      const m = AI.chooseMove(st, 'normal', { rng: rnd });
+      if (m && m.item) assert.equal(Engine.skyItemCheck(st, st.current, m.item, Engine.placementIndices(st, m.piece, m.orient, m.x, m.y)), null);
+      assert.equal(Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' }), null);
+    }
+    assert.ok(st.over);
+    st.events.forEach((e) => { seen[e.type === 'item' ? 'item' + e.item : e.type === 'launch' ? 'launch' + e.item : e.type] = true; });
+    assert.ok(st.actions.some((a) => a.item), '记录里有买东西的动作');
+    const fields = (s) => ({
+      board: [...s.board], item: [...s.sky.item], fuse: [...s.sky.fuse], obs: [...s.sky.obs], owner: [...s.sky.owner],
+      players: s.players.map((p) => [p.bed, p.bedHp, p.coins, p.dia, p.em, p.kills, p.out])
+    });
+    const again = Engine.replay(cfg, st.actions);
+    assert.ok(again.over);
+    assert.deepEqual(fields(again), fields(st));
+    const rec = Record.fromGame(cfg, st.actions);
+    assert.ok(rec);
+    assert.deepEqual(fields(Record.stateAt(rec)), fields(st));
+    const rows = Engine.standings(st);
+    for (let i = 1; i < rows.length; i++) assert.ok(rows[i - 1].tier >= rows[i].tier, '床在 > 活着 > 出局');
+  }
+  ['launch' + I.TNT, 'item' + I.OBSIDIAN, 'item' + I.TURRET, 'boom', 'shot'].forEach((k) => assert.ok(seen[k], '对局里出现过 ' + k));
+});
