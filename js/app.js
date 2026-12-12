@@ -967,6 +967,7 @@
       g.fill();
     });
     g.restore();
+    this.drawSkyDepth(L, state);
     this.outlineA(L, land, '#4e7f34', Math.max(1.2, L.inr * 0.14), null, 0.55);
     L.topo.cells.forEach(function (i) {
       var tile = SKY_TILE[sky.land[i]];
@@ -979,6 +980,76 @@
       self.tint(L, pl.homeCells, colorOf(p), pl.bed ? 0.16 : 0.06);
       self.outlineA(L, pl.homeCells, colorOf(p), Math.max(1.5, L.inr * 0.16), pl.bed ? null : [L.k * 0.18, L.k * 0.14], pl.bed ? 0.85 : 0.45);
     });
+  };
+
+  // 空岛的立体感：虚空里飘几朵淡云，岛的下沿垂一截土崖，上沿一道亮草边。
+  // 云和崖的样子按格子号算，固定不动，不用为它们一直重画
+  function cellHash(i) {
+    var h = (i + 1) * 2654435761 >>> 0;
+    h ^= h >>> 15; h = Math.imul(h, 2246822519) >>> 0; h ^= h >>> 13;
+    return h >>> 0;
+  }
+  var CLOUD_BLOBS = [[0, 0, 1], [0.95, 0.18, 0.72], [-0.9, 0.22, 0.68], [0.38, -0.48, 0.62], [-0.4, -0.38, 0.55]];
+  BoardView.prototype.drawSkyDepth = function (L, state) {
+    var g = this.ctx, sky = state.sky, topo = L.topo, cols = topo.cols, rows = topo.rows, vis = L.vis, box = L.box;
+    var dark = prefs.theme === 'dark';
+    g.save();
+    g.beginPath();
+    var any = false;
+    topo.cells.forEach(function (i) {
+      if (!vis[i] || sky.land[i]) return;
+      g.rect(box[i * 4], box[i * 4 + 1], box[i * 4 + 2], box[i * 4 + 3]);
+      any = true;
+    });
+    if (any) {
+      g.clip();
+      g.fillStyle = dark ? '#c9d8f0' : '#ffffff';
+      topo.cells.forEach(function (i) {
+        var h = cellHash(i);
+        if (!vis[i] || sky.land[i] || h % 31) return;
+        var c = cellCenterPx(L, i), w = cellW(L, i), size = 0.85 + (h >>> 8) % 6 / 10;
+        g.globalAlpha = (dark ? 0.07 : 0.2) + (h >>> 12) % 6 / 100;
+        g.beginPath();
+        CLOUD_BLOBS.forEach(function (b) {
+          var x = c[0] + b[0] * w * size, y = c[1] + b[1] * w * size;
+          g.moveTo(x + b[2] * w * size, y);
+          g.arc(x, y, b[2] * w * size, 0, Math.PI * 2);
+        });
+        g.fill();
+      });
+    }
+    g.restore();
+    g.save();
+    topo.cells.forEach(function (i) {
+      if (!vis[i] || !sky.land[i]) return;
+      var x0 = box[i * 4], y0 = box[i * 4 + 1], bw = box[i * 4 + 2], bh = box[i * 4 + 3], y = Math.floor(i / cols), h = cellHash(i);
+      // 下面是虚空：垂一截土崖，底边参差
+      if (y + 1 < rows && !sky.land[i + cols]) {
+        var top = y0 + bh, d = bh * (0.34 + (h % 5) / 40);
+        var grad = g.createLinearGradient(0, top, 0, top + d);
+        grad.addColorStop(0, dark ? 'rgba(96, 66, 44, 0.85)' : 'rgba(122, 84, 54, 0.78)');
+        grad.addColorStop(1, 'rgba(122, 84, 54, 0)');
+        g.fillStyle = grad;
+        g.beginPath();
+        g.moveTo(x0, top);
+        g.lineTo(x0 + bw, top);
+        g.lineTo(x0 + bw * (0.88 - (h >>> 4) % 4 / 50), top + d * 0.62);
+        g.lineTo(x0 + bw * (0.62 + (h >>> 6) % 5 / 50), top + d * 0.82);
+        g.lineTo(x0 + bw * 0.45, top + d);
+        g.lineTo(x0 + bw * (0.24 - (h >>> 9) % 4 / 50), top + d * 0.7);
+        g.lineTo(x0 + bw * 0.1, top + d * 0.5);
+        g.closePath();
+        g.fill();
+      }
+      // 上面是虚空：亮一道草边
+      if (y > 0 && !sky.land[i - cols]) {
+        g.globalAlpha = dark ? 0.45 : 0.7;
+        g.fillStyle = '#c4ec93';
+        g.fillRect(x0 + bw * 0.04, y0, bw * 0.92, Math.max(1, bh * 0.1));
+        g.globalAlpha = 1;
+      }
+    });
+    g.restore();
   };
 
   // 床：两格，主人颜色的床框 + 暖白床单 + 🛏️，上方是耐久（❤️）
