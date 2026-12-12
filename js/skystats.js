@@ -17,10 +17,10 @@
     var n = state.players.length, out = [];
     for (var i = 0; i < n; i++) {
       var pl = state.players[i];
-      out.push({ player: i, beds: 0, hits: 0, blocks: 0, stops: 0, painted: 0, items: 0, used: {}, taken: 0, lost: 0,
+      out.push({ player: i, crates: 0, beds: 0, hits: 0, blocks: 0, stops: 0, painted: 0, items: 0, used: {}, taken: 0, lost: 0,
         bed: !!pl.bed, hp: pl.bed ? pl.bedHp || 0 : 0, alive: !pl.out });
     }
-    var sum = { booms: 0, beds: 0, rounds: Math.min(state.sky.round, state.sky.rounds) };
+    var sum = { booms: 0, beds: 0, crates: 0, rounds: Math.min(state.sky.round, state.sky.rounds) };
     var enemy = function (by, q) { return by >= 0 && by < n && q >= 0 && q < n && q !== by; };
     // 炸掉/打掉一格别人的方块（还剩几层的黑曜石不算）
     function knock(by, h) {
@@ -39,6 +39,9 @@
         knock(p, { owner: ev.owner, tnt: ev.tnt, obs: ev.obs });
       } else if (ev.type === 'fire') {
         if (ev.cell >= 0) knock(p, { owner: ev.owner, tnt: ev.tnt, obs: ev.obs });
+      } else if (ev.type === 'loot') {
+        sum.crates++;
+        if (p >= 0 && p < n) out[p].crates++;
       } else if (ev.type === 'paint') {
         if (p >= 0 && p < n) out[p].painted += (ev.cells || []).length;
       } else if (ev.type === 'bedhit') {

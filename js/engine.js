@@ -1095,6 +1095,12 @@
   };
   SKY.FIRE_RANGE = 8;
   SKY.EGG_LEN = 4;
+  // 空投补给 📦：从第 DROP_EVERY 回合起，每 DROP_EVERY 回合开始时掉一个（场上同时只有一个），拿到给 DROP_COINS🪙；
+  // 掉在离每家的方块都至少 DROP_MIN 格、而且几家远近差不多的空陆地上；放 DROP_EVERY 回合没人拿就换地方
+  SKY.DROP_EVERY = 5;
+  SKY.DROP_COINS = 5;
+  SKY.DROP_MIN = 7;
+  SKY.DROP_GAP = 1;   // 最近的两家远近最多差几格
   var DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];   // 上、右、下、左（向右转 = 下一个）
 
   function rot90(size, x, y, r) {
@@ -1658,9 +1664,79 @@
         ev.push({ type: 'item', player: p, item: item.k, cell: item.at });
       }
     }
+    skyLoot(state, p, idxs, ev);
     pl.cooldown[piece] = pl.bed ? SKY.COOLDOWN : 0;
     skyCollapse(state, ev);
     skyCheckOut(state, ev);
+  }
+  // 空投补给：挑一格空陆地（不是资源格、不在谁的基地岛上），离每家最近的方块都 ≥ DROP_MIN 格（谁都没法下一步就拿到），
+  // 最近的两家远近最多差 DROP_GAP 格；还一样就按种子和回合数定，联机和回放都掉在同一格。找不到这样的格子这次就不掉。
+  // 箱子放了 DROP_EVERY 回合还没人拿，就收走换个地方再掉
+  function skyDrop(state, ev) {
+    var sky = state.sky, board = state.board, topo = state.topo, cols = topo.cols, rows = topo.rows, N = topo.n;
+    if (sky.round % SKY.DROP_EVERY || sky.round >= sky.rounds) return;
+    if (sky.crate >= 0) {
+      if (sky.round - sky.crateAt < SKY.DROP_EVERY) return;
+      ev.push({ type: 'crateGone', cell: sky.crate, phase: 'start' });
+      sky.crate = -1;
+    }
+    // 每家（还在场上、有方块的）到最近一块自己方块的切比雪夫距离：两遍扫描的距离变换
+    var dists = [];
+    state.players.forEach(function (pl, q) {
+      if (pl.out) return;
+      var d = new Int16Array(N), any = false, i, x, y;
+      for (i = 0; i < N; i++) { d[i] = board[i] === q ? 0 : 9999; if (board[i] === q) any = true; }
+      if (!any) return;
+      for (y = 0; y < rows; y++) for (x = 0; x < cols; x++) {
+        i = y * cols + x;
+        if (x > 0) d[i] = Math.min(d[i], d[i - 1] + 1);
+        if (y > 0) {
+          d[i] = Math.min(d[i], d[i - cols] + 1);
+          if (x > 0) d[i] = Math.min(d[i], d[i - cols - 1] + 1);
+          if (x < cols - 1) d[i] = Math.min(d[i], d[i - cols + 1] + 1);
+        }
+      }
+      for (y = rows - 1; y >= 0; y--) for (x = cols - 1; x >= 0; x--) {
+        i = y * cols + x;
+        if (x < cols - 1) d[i] = Math.min(d[i], d[i + 1] + 1);
+        if (y < rows - 1) {
+          d[i] = Math.min(d[i], d[i + cols] + 1);
+          if (x < cols - 1) d[i] = Math.min(d[i], d[i + cols + 1] + 1);
+          if (x > 0) d[i] = Math.min(d[i], d[i + cols - 1] + 1);
+        }
+      }
+      dists.push(d);
+    });
+    if (dists.length < 2) return;
+    var salt = ((state.seed || 0) * 31 + sky.round * 7919) >>> 0;
+    // 最近的两家离箱子一样远最好（别的家更远无所谓，箱子就掉在两家中间）；再挑这两家都近一点的
+    var best = -1, bestKey = null;
+    for (var c = 0; c < N; c++) {
+      if (sky.land[c] !== LAND.LAND || board[c] !== EMPTY || sky.fuse[c] > 0 || sky.home[c] >= 0) continue;
+      var a = Infinity, b = Infinity;
+      for (var k = 0; k < dists.length; k++) {
+        var v = dists[k][c];
+        if (v < a) { b = a; a = v; } else if (v < b) b = v;
+      }
+      if (a < SKY.DROP_MIN || b - a > SKY.DROP_GAP) continue;
+      var key = [b - a, a + b, Math.imul((c + 1) ^ salt, 2654435761) >>> 0];
+      if (!bestKey || key[0] < bestKey[0] || (key[0] === bestKey[0] && (key[1] < bestKey[1] || (key[1] === bestKey[1] && key[2] < bestKey[2])))) { best = c; bestKey = key; }
+    }
+    if (best < 0) return;
+    sky.crate = best;
+    sky.crateAt = sky.round;
+    ev.push({ type: 'crate', cell: best, coins: SKY.DROP_COINS, phase: 'start' });
+  }
+  // 这一步的方块盖住箱子或贴着它的边：箱子归这家
+  function skyLoot(state, p, idxs, ev) {
+    var sky = state.sky, c = sky.crate;
+    if (!(c >= 0)) return;
+    var e = state.topo.edges[c];
+    if (!idxs.some(function (x) { return x === c || e.indexOf(x) >= 0; })) return;
+    var pl = state.players[p], got = Math.min(SKY.DROP_COINS, Math.max(0, SKY.COIN_CAP - pl.coins));
+    pl.coins += got;
+    sky.crate = -1;
+    ev.push({ type: 'loot', player: p, cell: c, coins: got });
   }
   function skyAlive(state) { return state.players.filter(function (pl) { return !pl.out; }).length; }
   // 结束了吗：只剩一家，或者床只剩一张（剩下那张床的主人赢定了）
@@ -1679,6 +1755,7 @@
       if (next <= state.current) {
         sky.round++;
         if (sky.round > sky.rounds) return skyOver(state);
+        skyDrop(state, ev);
       }
       state.current = next;
       var pl = state.players[next];

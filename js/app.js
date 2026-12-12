@@ -587,6 +587,7 @@
     // 机关阵：炸弹；空岛床战：床和方块上的东西
     if (state.wordKind) this.drawBombs(L, state, ov, anim, now, colorOf);
     if (state.sky) this.drawSky(L, state, ov, anim, now, colorOf);
+    if (state.sky) this.drawCrate(L, state);
     // 上一步高亮
     // 上一步：用落子方自己的颜色发一圈柔光，再描一道细亮边（不再用黑框）。
     // 新棋子还在空中时，柔光留在上一块已经落定的棋子上；新棋子一落到棋盘上，柔光才移过去
@@ -1050,6 +1051,31 @@
       }
     });
     g.restore();
+  };
+
+  // 📦 空投补给：金色光圈 + 箱子 + 一个降落伞，角上写能拿几🪙
+  BoardView.prototype.drawCrate = function (L, state) {
+    var c = state.sky.crate, g = this.ctx;
+    if (!(c >= 0) || !L.vis[c]) return;
+    var p = cellCenterPx(L, c), w = cellW(L, c);
+    g.save();
+    var halo = g.createRadialGradient(p[0], p[1], w * 0.2, p[0], p[1], w * 1.25);
+    halo.addColorStop(0, 'rgba(255, 206, 64, 0.55)');
+    halo.addColorStop(1, 'rgba(255, 206, 64, 0)');
+    g.fillStyle = halo;
+    g.beginPath();
+    g.arc(p[0], p[1], w * 1.25, 0, Math.PI * 2);
+    g.fill();
+    g.setLineDash([w * 0.16, w * 0.12]);
+    g.lineWidth = Math.max(1.5, w * 0.07);
+    g.strokeStyle = 'rgba(214, 150, 20, 0.9)';
+    g.beginPath();
+    g.arc(p[0], p[1], w * 0.62, 0, Math.PI * 2);
+    g.stroke();
+    g.restore();
+    emojiAt(g, p[0], p[1] - w * 0.42, w * 0.42, '🪂', 0.9);
+    emojiAt(g, p[0], p[1] + w * 0.06, w * 0.62, '📦', 1);
+    badgeAt(g, p[0] + w * 0.34, p[1] + w * 0.34, Math.max(5, w * 0.2), '#d69614', '+' + Engine.SKY.DROP_COINS, 1);
   };
 
   // 床：两格，主人颜色的床框 + 暖白床单 + 🛏️，上方是耐久（❤️）
@@ -1577,6 +1603,7 @@
     else if (kind === 'win') { [523, 659, 784, 1047].forEach(function (f, i) { tone(f, i * 0.11, 0.3, 'triangle', 0.07); }); }
     // 空岛床战：拆床（往下掉的三声 + 一团闷响）、自己的床挨打（短促的警报）
     else if (kind === 'bedbreak') { tone(196, 0, 0.16, 'square', 0.045); tone(147, 0.12, 0.2, 'square', 0.045); tone(98, 0.26, 0.5, 'sawtooth', 0.06); tone(55, 0.3, 0.6, 'triangle', 0.09); }
+    else if (kind === 'coin') { tone(988, 0, 0.07, 'square', 0.035); tone(1319, 0.07, 0.22, 'square', 0.035); }
     else if (kind === 'alarm') { [0, 0.18, 0.36].forEach(function (s) { tone(880, s, 0.08, 'square', 0.03); tone(660, s + 0.09, 0.08, 'square', 0.03); }); }
     if (kind === 'boom' || kind === 'bedbreak') noise(kind === 'boom' ? 0 : 0.26, kind === 'boom' ? 0.45 : 0.7, kind === 'boom' ? 0.12 : 0.16, kind === 'boom' ? 900 : 600);
     // 一团往下沉的噪声：爆炸的「轰」
@@ -2762,6 +2789,14 @@
       notes.push(t('sky.out', { name: who(ev.player) }));
     } else if (ev.type === 'pass') {
       notes.push(t('sky.pass', { name: who(ev.player) }));
+    } else if (ev.type === 'crate') {
+      notes.push(t('sky.crate', { n: ev.coins }));
+      sound('select');
+    } else if (ev.type === 'crateGone') {
+      notes.push(t('sky.crateGone'));
+    } else if (ev.type === 'loot') {
+      notes.push(t('sky.loot', { name: who(ev.player), n: ev.coins }));
+      sound('coin');
     }
   }
   /* ---------- 空岛床战的大事：横幅、震屏 ---------- */
@@ -2787,6 +2822,11 @@
       var lost = isMine(ev.victim), won = !lost && isMine(ev.player);
       skyBanner(lost ? '💔' : '🛏️💥', t(lost && solo ? 'sky.bnBedLost' : won && solo ? 'sky.bnBedWin' : 'sky.bnBed', { name: who(ev.player), victim: who(ev.victim) }), lost ? 'danger' : won ? 'good' : 'info');
       skyShake(true);
+    } else if (ev.type === 'crate') {
+      skyBanner('📦', t('sky.bnCrate', { n: ev.coins }), 'warn');
+    } else if (ev.type === 'loot') {
+      var mineLoot = isMine(ev.player);
+      skyBanner('📦', t(mineLoot && solo ? 'sky.bnLootMe' : 'sky.bnLoot', { name: who(ev.player), n: ev.coins }), mineLoot ? 'good' : 'info');
     } else if (ev.type === 'out') {
       var me = isMine(ev.player);
       skyBanner('☠️', t(me && solo ? 'sky.bnOutMe' : 'sky.bnOut', { name: who(ev.player) }), me ? 'danger' : 'info');
@@ -3911,6 +3951,7 @@
     });
     var pl = st.players[me];
     if (pl.bed) out.push({ cells: pl.bedCells, icon: '🛏️', color: palette.colors[pl.color] || palette.ink });
+    if (st.sky.crate >= 0) out.push({ cells: [st.sky.crate], icon: '📦', color: '#d69614' });
     return out;
   }   // 离床这么近（格）的 TNT 算紧急
   function skyMe() {
@@ -4103,6 +4144,14 @@
       if (!(sky.fuse[i] > 0)) continue;
       x = i % size; y = (i - x) / size;
       g.beginPath(); g.arc((x + 0.5) * s, (y + 0.5) * s, Math.max(1.5, s * 0.9), 0, Math.PI * 2); g.fill();
+    }
+    if (sky.crate >= 0) {
+      x = sky.crate % size; y = (sky.crate - x) / size;
+      g.fillStyle = '#ffce40';
+      g.strokeStyle = '#8a5a00';
+      g.lineWidth = Math.max(1, dpr);
+      g.fillRect((x - 0.6) * s, (y - 0.6) * s, s * 2.2, s * 2.2);
+      g.strokeRect((x - 0.6) * s, (y - 0.6) * s, s * 2.2, s * 2.2);
     }
     g.lineWidth = Math.max(1.5, dpr * 1.5);
     g.strokeStyle = 'rgba(20,24,36,0.85)';
@@ -4715,7 +4764,7 @@
   // 空岛床战的结算：MVP、几个奖项、一行全局数字，展开能看每个人的数据
   var SKY_AWARD = { beds: ['🛏️', 'end.aBeds', 'end.sBeds'], blocks: ['💣', 'end.aBlocks', 'end.sBlocks'], stops: ['🛡️', 'end.aStops', 'end.sStops'],
     items: ['🎒', 'end.aItems', 'end.sItems'], iron: ['🏰', 'end.aIron', 'end.sHp'] };
-  var SKY_COLS = [['beds', '🛏️', 'end.sBeds'], ['hits', '💥', 'end.sHits'], ['blocks', '💣', 'end.sBlocks'], ['stops', '🛡️', 'end.sStops'], ['items', '🎒', 'end.sItems']];
+  var SKY_COLS = [['beds', '🛏️', 'end.sBeds'], ['hits', '💥', 'end.sHits'], ['blocks', '💣', 'end.sBlocks'], ['stops', '🛡️', 'end.sStops'], ['items', '🎒', 'end.sItems'], ['crates', '📦', 'end.sCrates']];
   function renderSkyStats(st) {
     var box = $('end-sky');
     if (!box) return;

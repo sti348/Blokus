@@ -559,7 +559,21 @@
     if (minR < 9999) v -= 0.35 * Math.min(minR, 30);
     if (minE < 9999) v -= EM_PULL * Math.min(minE, 30);
     if (minF < 9999) v -= (0.06 + 0.16 * ctx.phase) * Math.min(minF, 40);
+    v += crateValue(state, cells);
     return v + 0.22 * Math.min(mob, 14);
+  }
+  // 📦 空投补给：碰到就拿钱；没碰到就往那边靠一点（自对弈调的）
+  var CRATE_W = { take: 4.5, pull: 0.3, far: 22, util: 0.3 };
+  function crateValue(state, cells) {
+    var c = state.sky.crate;
+    if (!(c >= 0)) return 0;
+    var e = state.topo.edges[c], cols = state.topo.cols, d = 9999;
+    for (var i = 0; i < cells.length; i++) {
+      if (cells[i] === c || e.indexOf(cells[i]) >= 0) return CRATE_W.take;
+      var x = cells[i] % cols, y = (cells[i] - x) / cols, cx = c % cols, cy = (c - cx) / cols;
+      d = Math.min(d, Math.max(Math.abs(x - cx), Math.abs(y - cy)));
+    }
+    return d <= CRATE_W.far ? -CRATE_W.pull * d : 0;
   }
 
   // 往 💚 格那边走的力度（自对弈调的：再大就都去抢绿宝石、不修通往敌床的路了）
@@ -695,7 +709,20 @@
       Engine.skyArea(state, i, 1).forEach(function (x) { if (board[x] === q && sky.obs[x] <= 1) u -= 0.6; });
       if (pl.bed && Engine.skyBedVictims(state, sky.owner[i], i).indexOf(q) >= 0) u -= 12;
     }
+    u -= CRATE_W.util * crateDist(state, q);
     return u;
+  }
+  // 这家离 📦 最近的方块有几格（没箱子、太远都按 CRATE_W.far 算，免得往天边拽）
+  function crateDist(state, q) {
+    var c = state.sky.crate, board = state.board, cols = state.topo.cols;
+    if (!(c >= 0)) return 0;
+    var cx = c % cols, cy = (c - cx) / cols, d = CRATE_W.far;
+    for (var i = 0; i < board.length; i++) {
+      if (board[i] !== q) continue;
+      var x = i % cols, y = (i - x) / cols, k = Math.max(Math.abs(x - cx), Math.abs(y - cy));
+      if (k < d) d = k;
+    }
+    return d - CRATE_W.far;
   }
   function skyEval(state, p) {
     var mine = skyUtility(state, p), max = -Infinity, sum = 0, cnt = 0;
