@@ -340,12 +340,13 @@
     this.state = state;
     this.p = state.current;
     this.rng = o.rng || Math.random;
-    // 空岛床战：推演不懂道具，直接用大师的一步推演
+    // 空岛床战：困难电脑的估值挑出前几步（带东西），每步往后用普通电脑的下法推演几手，看推演完的局面
     if (state.sky) {
-      var sm = skyChoose(state, 'expert', this.rng);
-      this.ranked = sm ? [{ move: sm, score: 0 }] : [];
+      this.ranked = skyChoose(state, 'expert', this.rng, true).slice(0, SKY_EXPERT.width);
       this.totals = this.ranked.map(function () { return 0; });
-      this.seq = []; this.i = this.ranked.length; this.r = 0;
+      this.seq = []; this.i = 0; this.r = 0;
+      this.sky = true;
+      if (this.ranked.length < 2) this.i = this.ranked.length;
       return;
     }
     var all = Engine.legalMoves(state, this.p);
@@ -377,6 +378,11 @@
 
   ExpertSearch.prototype.step = function () {
     if (this.done()) return;
+    if (this.sky) {
+      this.totals[this.i] += skyRollout(this.state, this.p, this.ranked[this.i].move, this.rng);
+      if (++this.r >= SKY_EXPERT.runs) { this.r = 0; this.i++; }
+      return;
+    }
     var self = this, state = this.state, p = this.p;
     var m = this.ranked[this.i].move;
     var placed = {};
@@ -396,7 +402,7 @@
     var out = this.ranked.map(function (c, i) {
       var r = {};
       for (var k in c) r[k] = c[k];
-      r.value = self.ranked.length < 2 ? c.score : self.totals[i] / o.runs + c.score * o.keep;
+      r.value = self.ranked.length < 2 ? c.score : self.sky ? self.totals[i] / SKY_EXPERT.runs + c.score * SKY_EXPERT.keep : self.totals[i] / o.runs + c.score * o.keep;
       return r;
     });
     out.sort(function (a, b) { return b.value - a.value; });
@@ -790,9 +796,27 @@
   }
 
   var SKY_TOP = { normal: 6, hard: 12, expert: 20 };
-  function skyChoose(state, level, rng) {
+  // 大师推演：前 width 步各推演 runs 次，每次往后走 plies 手（每家都按普通电脑下），看完的局面；再加上 keep 倍的困难估值
+  // 自对弈（2 人局）：width 6 / runs 2 / rounds 2 / keep 0 赢普通 58%，width 10 / runs 4 / rounds 1 / keep 0.3 赢 58%，这组 75%
+  var SKY_EXPERT = { width: 8, runs: 3, rounds: 2, rounds4: 1, keep: 0.5 };
+  function skyRollout(state, p, move, rng) {
+    var s = Engine.cloneState(state), n = s.players.length;
+    if (Engine.applyAction(s, Object.assign({ type: 'place' }, move))) return -1e6;
+    // 推到自己再轮到 rounds 次为止（中间每家按普通电脑下；自己的回合也照这样下）
+    var rounds = n > 2 ? SKY_EXPERT.rounds4 : SKY_EXPERT.rounds;      // 人多时一手就要等很久，少推一轮
+    for (var back = 0, k = 0; !s.over && k < 4 * n * rounds; k++) {
+      if (s.current === p && ++back >= rounds) break;
+      var m = skyChoose(s, 'normal', rng);
+      if (Engine.applyAction(s, m ? Object.assign({ type: 'place' }, m) : { type: 'resign' })) break;
+    }
+    return skyEval(s, p);
+  }
+  // 困难电脑：走一步后的局面估值（ev 倍）加上这步的快估值（q 倍）。试过 ev 0 / 0.3、q 1，对普通电脑都还是五五开
+  var SKY_HARD = { ev: 1, q: 0.5 };
+  // all 为真时返回困难电脑排好的全部候选 [{ move, score }]（大师拿去推演）
+  function skyChoose(state, level, rng, all) {
     var p = state.current, moves = Engine.legalMoves(state, p);
-    if (!moves.length) return null;
+    if (!moves.length) return all ? [] : null;
     var ctx = skyContext(state, p);
     var withItem = function (m, it) { return it ? Object.assign({}, m, { item: it }) : Object.assign({}, m); };
     if (level === 'easy') {
@@ -821,25 +845,27 @@
       return withItem(top[0].m, top[0].item);
     }
     // 困难、大师：每个候选（带 / 不带东西）真走一步（对手的回合开始也结算了），看局面
-    var best = null, bestV = -Infinity;
+    var ranked = [];
     top.forEach(function (c) {
       (c.item ? [c.item, null] : [null]).forEach(function (it) {
         var s = Engine.cloneState(state);
         var act = { type: 'place', piece: c.m.piece, orient: c.m.orient, x: c.m.x, y: c.m.y };
         if (it) act.item = it;
         if (Engine.applyAction(s, act)) return;
-        var v = skyEval(s, p) + 0.5 * c.q + (it ? c.q2 - c.q : 0) + rng() * 0.3;
-        if (v > bestV) { bestV = v; best = { m: c.m, item: it }; }
+        var v = SKY_HARD.ev * skyEval(s, p) + SKY_HARD.q * c.q + (it ? c.q2 - c.q : 0) + rng() * 0.3;
+        ranked.push({ move: withItem(c.m, it), score: v });
       });
     });
-    return best ? withItem(best.m, best.item) : withItem(top[0].m, null);
+    if (!ranked.length) return withItem(top[0].m, null);
+    ranked.sort(function (x, y) { return y.score - x.score; });
+    return all ? ranked : ranked[0].move;
   }
 
   function chooseMove(state, level, opts) {
     opts = opts || {};
     var rng = opts.rng || Math.random;
     var p = state.current;
-    if (state.sky) return skyChoose(state, level, rng);
+    if (state.sky) return level === 'expert' ? chooseExpert(state, p, null, rng, opts) : skyChoose(state, level, rng);
     var moves = Engine.legalMoves(state, p);
     if (!moves.length) return null;
     if (moves.length === 1) return moves[0];
@@ -862,6 +888,7 @@
 
   return {
     LEVELS: LEVELS,
+    SKY_EXPERT: SKY_EXPERT,
     chooseMove: chooseMove,
     rankMoves: rankMoves,
     ExpertSearch: ExpertSearch,
