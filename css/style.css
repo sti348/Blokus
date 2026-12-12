@@ -1731,6 +1731,34 @@ button.items-hp:hover, button.items-hp:focus-visible { background: color-mix(in 
 @keyframes sky-banner-fade { 0% { opacity: 0; } 8%, 88% { opacity: 1; } 100% { opacity: 0; } }
 
 /* 空岛床战：右上角的滚动战报 */
+.sky-tip {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 8px;
+  align-items: start;
+  max-width: min(78%, 320px);
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(24, 28, 40, .92);
+  color: #f4f6fb;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .28), inset 0 0 0 1px rgba(255, 255, 255, .12);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.sky-tip[hidden] { display: none; }
+.sky-tip > i { font-style: normal; font-size: 20px; line-height: 1.2; }
+.sky-tip p { margin: 0; }
+.sky-tip .st-btns { grid-column: 2; display: flex; gap: 6px; justify-content: flex-end; }
+.sky-tip button { border: 0; border-radius: 6px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.sky-tip .st-ok { background: #ffd34d; color: #2a2100; font-weight: 700; }
+.sky-tip .st-off { background: transparent; color: rgba(244, 246, 251, .7); }
+.sky-tip.pop { animation: sky-tip-pop .28s ease-out; }
+@keyframes sky-tip-pop { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sky-tip.pop { animation: none; } }
 .sky-feed {
   position: absolute;
   top: 10px;

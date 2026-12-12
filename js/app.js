@@ -40,6 +40,7 @@
   var STORE_TOURS = 'blokus.tours.v1';
   var STORE_CAREER = 'blokus.skyCareer.v1';
   var STORE_SKIN = 'blokus.skyBedSkin.v1';
+  var STORE_TIPS = 'blokus.skyTips.v1';
   var Platform = window.BlokusPlatform || {
     gameplay: function () {}, muted: function () { return false; }, locale: function () { return null; },
     endOfGameAd: function () { return Promise.resolve('none'); }, happytime: function () {}, loaded: function () {},
@@ -3026,9 +3027,9 @@
       if (ev.type === 'blocked') notes.push(t('toast.blocked', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'resign') notes.push(t('toast.stopped', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'bomb') { notes.push(bombNote(st, ev)); sound('boom'); }
-      else if (st.sky) { skyNote(st, ev, notes); skyFx(st, ev); skyFeed(st, ev); }
+      else if (st.sky) { skyNote(st, ev, notes); skyFx(st, ev); skyFeed(st, ev); tipEvent(st, ev); }
     }
-    if (st.sky) { skyRoundFx(st); missionCheck(false); }
+    if (st.sky) { skyRoundFx(st); missionCheck(false); tipState(st); }
     return notes;
   }
 
@@ -3243,6 +3244,71 @@
       sound('coin');
     });
   }
+  /* ---------- 空岛床战：第一次碰到某件事时弹一张小提示卡（每条每台设备一次，可以全关） ---------- */
+  var TIP_ICON = { tnt: '🧨', defend: '🛡️', meteor: '☄️', crate: '📦', core: '💠', sale: '🏷️', showdown: '⚡', nobed: '💔' };
+  var tips = { q: [], cur: null };
+  function tipsSeen() { var s = load(STORE_TIPS); return s && typeof s === 'object' ? s : {}; }
+  function tipsReset() { save(STORE_TIPS, {}); }
+  function tipShow(id, vars) {
+    if (missionSeat() < 0 || game.touring) return;
+    var seen = tipsSeen();
+    if (seen.off || seen[id] || (tips.cur && tips.cur.id === id) || tips.q.some(function (x) { return x.id === id; })) return;
+    tips.q.push({ id: id, vars: vars || {} });
+    if (!tips.cur) tipNext();
+  }
+  function tipNext() {
+    var box = $('sky-tip');
+    tips.cur = tips.q.shift() || null;
+    if (!tips.cur) { if (box) box.hidden = true; return; }
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'sky-tip';
+      box.className = 'sky-tip';
+      box.setAttribute('role', 'status');
+      box.innerHTML = '<i aria-hidden="true"></i><p></p><div class="st-btns"><button type="button" class="st-ok"></button><button type="button" class="st-off"></button></div>';
+      box.querySelector('.st-ok').addEventListener('click', function () { tipDone(false); });
+      box.querySelector('.st-off').addEventListener('click', function () { tipDone(true); });
+      $('board-wrap').appendChild(box);
+    }
+    box.setAttribute('aria-label', t('sky.tipAria'));
+    box.querySelector('i').textContent = TIP_ICON[tips.cur.id] || '💡';
+    box.querySelector('p').textContent = t('sky.tip.' + tips.cur.id, tips.cur.vars);
+    box.querySelector('.st-ok').textContent = t('sky.tipOk');
+    box.querySelector('.st-off').textContent = t('sky.tipOff');
+    box.hidden = false;
+    replayClass(box, 'pop');
+  }
+  function tipDone(off) {
+    var seen = tipsSeen();
+    if (tips.cur) seen[tips.cur.id] = 1;
+    if (off) { seen.off = 1; tips.q = []; }
+    save(STORE_TIPS, seen);
+    tipNext();
+  }
+  function tipClear() {
+    tips.q = [];
+    tips.cur = null;
+    var box = $('sky-tip');
+    if (box) box.hidden = true;
+  }
+  function tipEvent(st, ev) {
+    var me = missionSeat(), S = Engine.SKY;
+    if (me < 0) return;
+    if (ev.type === 'bedhit' && ev.victim === me) tipShow('defend');
+    else if (ev.type === 'bed' && ev.victim === me) tipShow('nobed');
+    else if (ev.type === 'meteorWarn') tipShow('meteor');
+    else if (ev.type === 'crate') tipShow('crate');
+    else if (ev.type === 'core') tipShow('core', { c: S.CORE_PAY.c });
+    else if (ev.type === 'sale') tipShow('sale', { n: ev.rounds });
+    else if (ev.type === 'showdown') tipShow('showdown', { n: ev.rounds, pay: ev.pay, fly: S.FLY + S.SHOWDOWN_FLY });
+  }
+  // 轮到自己、钱够买 TNT 又有炮塔：讲一下怎么发射
+  function tipState(st) {
+    var me = missionSeat();
+    if (me < 0 || st.over || st.current !== me) return;
+    var pl = st.players[me];
+    if (pl.bed && Engine.turretsOf(st, me) > 0 && Engine.canPay(pl, Engine.skyCost(st, Engine.ITEM.TNT))) tipShow('tnt', { fly: Engine.SKY.FLY });
+  }
   /* ---------- 空岛床战：右上角的滚动战报（像射击游戏的击杀栏） ---------- */
   var FEED_MAX = 5, FEED_LIFE = 9000;
   function skyFeed(st, ev) {
@@ -3330,6 +3396,7 @@
   }
   function bannerClear() {
     feedClear();
+    tipClear();
     banner.q = [];
     clearTimeout(banner.timer);
     banner.timer = 0;
@@ -7442,7 +7509,7 @@
 
     // 语言与新手引导
     $('lang-select').addEventListener('change', function (e) { setLanguage(e.target.value); });
-    $('help-btn').addEventListener('click', function () { if (game.state) startTour(game.state.mode); });
+    $('help-btn').addEventListener('click', function () { if (game.state) { if (game.state.sky) tipsReset(); startTour(game.state.mode); } });
     $('tour-next').addEventListener('click', function () { tourGo(1); });
     $('tour-back').addEventListener('click', function () { tourGo(-1); });
     $('tour-skip').addEventListener('click', endTour);
