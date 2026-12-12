@@ -69,6 +69,7 @@
       status: 'lobby',
       mode: mode,
       speed: 'normal',
+      teams: false,
       seats: defaultSeats(mode),
       game: null,
       rev: 1,
@@ -143,6 +144,7 @@
       status: raw.status,
       mode: raw.mode,
       speed: SPEEDS.indexOf(raw.speed) >= 0 ? raw.speed : 'normal',
+      teams: raw.teams === true,
       seats: seats,
       game: game,
       rev: Number.isInteger(raw.rev) ? raw.rev : 0,
@@ -279,6 +281,13 @@
         r.speed = op.speed;
         break;
       }
+      case 'teams': {
+        // 空岛床战 4 人局：2v2 组队（1、3 号对 2、4 号）
+        if (!isHost) return fail('not_host', '只有房主可以调整');
+        if (r.status !== 'lobby') return fail('not_lobby', '对局已经开始');
+        r.teams = op.on === true;
+        break;
+      }
       case 'start': {
         if (!isHost) return fail('not_host', '只有房主可以开始');
         if (r.status !== 'lobby') return fail('not_lobby', '对局已经开始');
@@ -301,7 +310,7 @@
         r.game = {
           id: (ctx.now || Date.now()).toString(36) + Math.floor(Math.random() * 1e6).toString(36),
           // 机关阵：每局随机摆字；空岛床战：每局随机群岛（种子存在对局配置里，所有人看到的一样）
-          config: Engine.buildConfig(r.mode, active, { seed: 1 + Math.floor(Math.random() * 2147483646), skyMap: 1 }),
+          config: Engine.buildConfig(r.mode, active, { seed: 1 + Math.floor(Math.random() * 2147483646), skyMap: 1, teams: r.teams && r.mode === 'siege' && active.length === 4 ? 1 : 0 }),
           actions: []
         };
         r.status = 'playing';

@@ -6837,6 +6837,10 @@
 
     $('lobby-speed').value = room.speed;
     $('lobby-speed').disabled = !isHost;
+    // 👥 空岛床战 4 人房间可以组队，房主来勾
+    $('lobby-teams-opt').hidden = !(room.mode === 'siege' && room.seats.filter(function (s) { return s.kind !== 'off'; }).length === 4);
+    $('lobby-teams').checked = !!room.teams;
+    $('lobby-teams').disabled = !isHost;
     if (document.activeElement !== $('lobby-nick')) $('lobby-nick').value = prefs.nick;
 
     var start = $('lobby-start');
@@ -7377,6 +7381,7 @@
       ops.reduce(function (pr, op) { return pr.then(function () { return sendOp(op); }); }, Promise.resolve()).catch(renderLobby);
     });
     $('lobby-speed').addEventListener('change', function (e) { sendOp({ type: 'speed', speed: e.target.value }).catch(renderLobby); });
+    $('lobby-teams').addEventListener('change', function (e) { sendOp({ type: 'teams', on: e.target.checked }).catch(renderLobby); });
     $('lobby-nick').addEventListener('change', function (e) {
       prefs.nick = Online.cleanName(e.target.value);
       savePrefs();

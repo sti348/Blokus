@@ -112,3 +112,17 @@ test('对局记录会保存 2v2', () => {
   assert.deepEqual(Record.stateAt(rec).teams, [0, 1, 0, 1]);
   assert.equal(Array.from(Record.stateAt(rec).board).join(), Array.from(st.board).join());
 });
+
+test('联机房间：房主能开 2v2，开局后所有人看到同样的分队', () => {
+  const Online = require('../js/online.js');
+  let room = Online.createRoom({ code: 'TEAMS', host: 'h-1', name: '房主', mode: 'siege', now: 1 });
+  assert.equal(room.teams, false);
+  assert.equal(Online.applyOp(room, { type: 'teams', on: true }, 'g-2').code, 'not_host');
+  room = Online.applyOp(room, { type: 'seat', seat: 1, kind: 'ai', level: 'normal' }, 'h-1').room;
+  room = Online.applyOp(room, { type: 'teams', on: true }, 'h-1').room;
+  assert.equal(room.teams, true);
+  room = Online.applyOp(room, { type: 'start' }, 'h-1').room;
+  assert.equal(room.game.config.teams, 1);
+  assert.deepEqual(Online.gameState(room).teams, [0, 1, 0, 1]);
+  assert.equal(Online.applyOp(room, { type: 'teams', on: false }, 'h-1').code, 'not_lobby');
+});
