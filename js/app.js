@@ -1237,6 +1237,28 @@
     if (lc.origins && lc.origins.length === 1) ring(lc.origins[0], false);
     if (lc.hoverOrigin >= 0) ring(lc.hoverOrigin, true);
   };
+  // 炮塔打 TNT 的炮口火光：一团往外炸开的黄光 + 散开的烟圈（u：0 → 1）
+  BoardView.prototype.drawMuzzle = function (L, from, to, u) {
+    var g = this.ctx, c = cellCenterPx(L, from), n = cellCenterPx(L, to), w = cellW(L, from);
+    var ang = Math.atan2(n[1] - c[1], n[0] - c[0]), mx = c[0] + Math.cos(ang) * w * 0.5, my = c[1] - w * 0.04 + Math.sin(ang) * w * 0.5;
+    g.save();
+    g.globalAlpha = Math.max(0, 1 - u) * 0.9;
+    g.fillStyle = '#ffd34d';
+    g.beginPath();
+    for (var q = 0; q < 10; q++) {
+      var qa = ang + q * Math.PI / 5, qr = w * (q % 2 ? 0.12 : 0.32) * (0.6 + u);
+      if (q) g.lineTo(mx + Math.cos(qa) * qr, my + Math.sin(qa) * qr); else g.moveTo(mx + Math.cos(qa) * qr, my + Math.sin(qa) * qr);
+    }
+    g.closePath();
+    g.fill();
+    g.globalAlpha = Math.max(0, 1 - u) * 0.6;
+    g.strokeStyle = '#d9dde6';
+    g.lineWidth = Math.max(1.5, w * 0.08);
+    g.beginPath();
+    g.arc(mx, my, w * (0.2 + 0.5 * u), 0, Math.PI * 2);
+    g.stroke();
+    g.restore();
+  };
   BoardView.prototype.drawLaunchArrows = function (L, opts, sel, color) {
     var g = this.ctx;
     opts.forEach(function (o) {
@@ -1345,10 +1367,14 @@
       e.cells.forEach(function (x) { if (t < 1) self.drawCell(L, x.cell, colorOf(x.from), 1 - t); });
     });
     state.players.forEach(function (pl, p) { if (pl.bed) self.drawBed(L, pl.bedCells, colorOf(p), pl.bedHp, 1); });
+    // 炮塔打 TNT：瞄准时、刚打出去时，炮管转向发射的方向
+    var aimAt = {}, sel = ov && ov.launch && ov.launch.sel;
+    if (sel && sky.item[sel.at] === IT.TURRET) aimAt[sel.at] = Engine.skyStep(state.topo, sel.at, sel.dir);
+    live.forEach(function (e) { if (e.type === 'launch' && Engine.skyTntKind(e.item) && e.path.length && sky.item[e.from] === IT.TURRET) aimAt[e.from] = e.path[0]; });
     L.topo.cells.forEach(function (i) {
       if (!vis[i] || board[i] < 0) return;
       if (sky.obs[i]) self.drawObsidian(L, i, sky.obs[i], 1);
-      if (sky.item[i] === IT.TURRET) self.drawTurret(L, i, sky.ammo[i], 1, Engine.turretTarget(state, board[i], i), sky.cool[i]);
+      if (sky.item[i] === IT.TURRET) self.drawTurret(L, i, sky.ammo[i], 1, aimAt[i] != null ? aimAt[i] : Engine.turretTarget(state, board[i], i), sky.cool[i]);
     });
     // TNT / 停下来点着的弹性 TNT：爆炸圈（主人的颜色，虚线）+ 图标和倒数
     L.topo.cells.forEach(function (i) {
@@ -1374,6 +1400,7 @@
       if (e.type === 'launch') {
         var col = colorOf(e.player), pts = [e.from].concat(e.path);
         if (t <= 0) return;
+        if (Engine.skyTntKind(e.item) && e.path.length && t < 0.4) self.drawMuzzle(L, e.from, e.path[0], t / 0.4);
         g.save();
         g.strokeStyle = col;
         g.globalAlpha = 0.5;
@@ -1604,7 +1631,9 @@
     // 空岛床战：拆床（往下掉的三声 + 一团闷响）、自己的床挨打（短促的警报）
     else if (kind === 'bedbreak') { tone(196, 0, 0.16, 'square', 0.045); tone(147, 0.12, 0.2, 'square', 0.045); tone(98, 0.26, 0.5, 'sawtooth', 0.06); tone(55, 0.3, 0.6, 'triangle', 0.09); }
     else if (kind === 'coin') { tone(988, 0, 0.07, 'square', 0.035); tone(1319, 0.07, 0.22, 'square', 0.035); }
+    else if (kind === 'cannon') { tone(160, 0, 0.12, 'square', 0.05); tone(80, 0.02, 0.28, 'triangle', 0.1); }
     else if (kind === 'alarm') { [0, 0.18, 0.36].forEach(function (s) { tone(880, s, 0.08, 'square', 0.03); tone(660, s + 0.09, 0.08, 'square', 0.03); }); }
+    if (kind === 'cannon') noise(0, 0.22, 0.1, 1400);
     if (kind === 'boom' || kind === 'bedbreak') noise(kind === 'boom' ? 0 : 0.26, kind === 'boom' ? 0.45 : 0.7, kind === 'boom' ? 0.12 : 0.16, kind === 'boom' ? 900 : 600);
     // 一团往下沉的噪声：爆炸的「轰」
     function noise(start, dur, gain, freq) {
@@ -2753,7 +2782,7 @@
     if (ev.type === 'launch') {
       var lit = ev.item === Engine.ITEM.TNT || ev.item === Engine.ITEM.ELASTIC;
       notes.push(t(lit ? 'sky.launchTnt' : 'sky.launch', { name: who(ev.player), item: itemLabel(ev.item), n: ev.item === Engine.ITEM.TNT ? Engine.SKY.FUSE : Engine.SKY.ELASTIC_FUSE }));
-      sound('select');
+      sound(lit ? 'cannon' : 'select');
     } else if (ev.type === 'item') {
       notes.push(t('sky.item', { name: who(ev.player), item: itemLabel(ev.item) }));
     } else if (ev.type === 'boom') {
@@ -3471,10 +3500,14 @@
     return Engine.skyItemCheck(st, st.current, { k: game.item.k, at: h }, ex) ? null : { k: game.item.k, at: h, hover: true };
   }
 
-  // 现在的发射点：挑过的（自己基地岛上的一格方块），没挑就是床的两格
+  // 默认的发射点：TNT / 弹性 TNT 从自己的炮塔发射，别的东西从床的两格
+  function homeOrigins(st, k) {
+    return Engine.skyTntKind(k) ? Engine.skyOrigins(st, st.current, k) : st.players[st.current].bedCells;
+  }
+  // 现在的发射点：挑过的（自己基地岛上的一格方块 / 另一座炮塔），没挑就用默认的
   function launchOrigins(st) {
     var it = game.item;
-    return it && it.from != null ? [it.from] : st.players[st.current].bedCells;
+    return it && it.from != null ? [it.from] : homeOrigins(st, it && it.k);
   }
   // 还没落下的新棋子（棋子已经落好、正在挑方向时）
   function pendingCells(st) {
@@ -3484,14 +3517,15 @@
   // 这一格能不能当发射点（新棋子算作已经放下）
   function isOriginCell(st, ci, cells) {
     if (ci < 0) return false;
-    return !!withPiece(st, st.current, cells, function () { return Engine.skyOrigin(st, st.current, ci); });
+    var k = game.item && game.item.k;
+    return !!withPiece(st, st.current, cells, function () { return Engine.skyOrigin(st, st.current, ci, k); });
   }
-  // 发射点四周的方向：[{ at: 发射点, dir, cell: 箭头所在的格子 }]
+  // 发射点四周的方向（炮塔打 TNT 是八个方向）：[{ at: 发射点, dir, cell: 箭头所在的格子 }]
   function launchOpts(st) {
-    var from = launchOrigins(st), bed = st.players[st.current].bedCells, out = [];
+    var from = launchOrigins(st), bed = st.players[st.current].bedCells, out = [], nd = Engine.skyDirs(game.item && game.item.k);
     if (!st.players[st.current].bed) return out;
     from.forEach(function (at) {
-      for (var d = 0; d < 4; d++) {
+      for (var d = 0; d < nd; d++) {
         var nx = Engine.skyStep(st.topo, at, d);
         if (nx >= 0 && bed.indexOf(nx) < 0) out.push({ at: at, dir: d, cell: nx });
       }
@@ -3507,8 +3541,8 @@
     if (launchOrigins(st).indexOf(ci) < 0 && isOriginCell(st, ci, cells)) return null;
     opts.forEach(function (o) {
       var bx = o.at % cols, by = (o.at - bx) / cols, d = Engine.DIRS[o.dir];
-      var along = d[0] ? (x - bx) * d[0] : (y - by) * d[1], off = d[0] ? y - by : x - bx;
-      if (off === 0 && along > 0 && (!hit || along < hit.along)) hit = { at: o.at, dir: o.dir, cell: o.cell, along: along };
+      var along = d[0] ? (x - bx) * d[0] : (y - by) * d[1];
+      if (x - bx === along * d[0] && y - by === along * d[1] && along > 0 && (!hit || along < hit.along)) hit = { at: o.at, dir: o.dir, cell: o.cell, along: along };
     });
     return hit;
   }
@@ -3591,9 +3625,14 @@
       sound('bad');
       return;
     }
+    if (Engine.skyTntKind(k) && !Engine.turretsOf(st, pl.index)) {
+      toast(t('reason.noTurret'), 'warn');
+      sound('bad');
+      return;
+    }
     game.item = { k: k, at: null, from: null };
-    toast(t(isLaunch(k) ? 'item.aim' : game.pending ? 'item.pickCell' : 'item.where', { item: itemLabel(k) }));
-    if (isLaunch(k)) camEnsure(pl.bedCells, 3);
+    toast(t(Engine.skyTntKind(k) ? 'item.aimTurret' : isLaunch(k) ? 'item.aim' : game.pending ? 'item.pickCell' : 'item.where', { item: itemLabel(k) }));
+    if (isLaunch(k)) camEnsure(homeOrigins(st, k), 3);
     sound('select');
     renderDock();
     drawBoard();
@@ -3666,7 +3705,7 @@
       if (o) { chooseLaunch(o); return true; }
       // 点了自己基地岛上的另一格方块：换成从这格发射
       if (launchOrigins(st).indexOf(ci) < 0 && isOriginCell(st, ci, pc)) {
-        game.item = { k: it.k, at: null, from: st.players[st.current].bedCells.indexOf(ci) >= 0 ? null : ci };
+        game.item = { k: it.k, at: null, from: homeOrigins(st, it.k).indexOf(ci) >= 0 ? null : ci };
         toast(t('item.from', { item: itemLabel(it.k) }));
         sound('select');
         renderDock();
@@ -3884,10 +3923,11 @@
     var btns = SHOP.map(function (k) {
       var on = !!game.item && game.item.k === k, cost = Engine.ITEM_COST[k], poor = !Engine.canPay(owner, cost) || (isLaunch(k) && !owner.bed);
       var full = k === Engine.ITEM.TURRET && Engine.turretsOf(st, owner.index) >= Engine.SKY.TURRET_MAX;
-      if (full) poor = true;
+      var noTur = Engine.skyTntKind(k) && !Engine.turretsOf(st, owner.index);
+      if (full || noTur) poor = true;
       return '<button type="button" class="item-btn' + (on ? ' on' : '') + (poor ? ' poor' : '') + '" data-k="' + k + '"' +
         (active && (!poor || on) ? '' : ' disabled') +
-        ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[k]) + (full ? t('list.sep') + t('reason.turretMax') : '')) + '" aria-pressed="' + on + '">' +
+        ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[k]) + (full ? t('list.sep') + t('reason.turretMax') : noTur ? t('list.sep') + t('reason.noTurret') : '')) + '" aria-pressed="' + on + '">' +
         '<kbd aria-hidden="true">' + (SHOP.indexOf(k) + 1) + '</kbd><i aria-hidden="true">' + ITEM_ICON[k] + '</i><span>' + escapeHtml(itemName(k)) + '</span><b>' + costText(cost) + '</b></button>';
     }).join('');
     var html = top + '<div class="items-grp">' + btns + '</div><div class="items-desc">' + escapeHtml(itemDescDefault()) + '</div>';

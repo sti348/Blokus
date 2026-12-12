@@ -1102,6 +1102,7 @@
   SKY.DROP_MIN = 7;
   SKY.DROP_GAP = 1;   // 最近的两家远近最多差几格
   var DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];   // 上、右、下、左（向右转 = 下一个）
+  DIRS.push([1, -1], [1, 1], [-1, 1], [-1, -1]);    // 4..7：右上、右下、左下、左上（炮塔打 TNT 才用斜的；向右转同样是下一个）
 
   function rot90(size, x, y, r) {
     for (var i = 0; i < r; i++) { var nx = size - 1 - y; y = x; x = nx; }
@@ -1357,14 +1358,20 @@
   //     飞的途中碰到方块就接着在路上滑；飞满 5 格、或者前面是床 / TNT / 别人的黑曜石 / 棋盘边就停下（停在空格上或方块上）。
   //   弹性 TNT：穿过空格和自己的方块，碰到敌方方块、床、TNT 或棋盘边就向右转，第三次停下的地方点着（引信 1 回合）。
   // 能从哪里发射：床，或者自己基地岛上自己的方块（床还在时）
-  function skyOrigin(state, p, at) {
+  // 发射点：TNT、弹性 TNT 从自己的炮塔打出去（炮塔在哪块自己的方块上都行，不耗炮弹）；
+  // 别的东西从床或基地岛上自己的方块扔出去。都要床还在。k 不给就按「别的东西」算
+  function skyTntKind(k) { return k === ITEM.TNT || k === ITEM.ELASTIC; }
+  // 能往几个方向发射：炮塔打 TNT 八个方向（含斜的），别的东西四个
+  function skyDirs(k) { return skyTntKind(k) ? 8 : 4; }
+  function skyOrigin(state, p, at, k) {
     var pl = state.players[p];
     if (!pl || !pl.bed) return false;
+    if (skyTntKind(k)) return state.board[at] === p && state.sky.item[at] === ITEM.TURRET;
     return pl.bedCells.indexOf(at) >= 0 || (state.board[at] === p && state.sky.home[at] === p);
   }
   function skyFlight(state, p, k, at, dir) {
     var pl = state.players[p], topo = state.topo, board = state.board;
-    if (!LAUNCH[k] || !skyOrigin(state, p, at) || !(dir >= 0 && dir < 4)) return null;
+    if (!LAUNCH[k] || !skyOrigin(state, p, at, k) || !(dir >= 0 && dir < skyDirs(k))) return null;
     var first = skyStep(topo, at, dir);
     if (first < 0 || pl.bedCells.indexOf(first) >= 0) return null;
     var path = [], cur = at, nx;
@@ -1374,7 +1381,7 @@
         var moved = 0;
         while ((nx = skyStep(topo, cur, d)) >= 0 && (board[nx] === EMPTY || board[nx] === p) && !(state.sky.fuse[nx] > 0)) { cur = nx; path.push(cur); moved++; }
         if (leg === 0 && !moved) return null;
-        if (leg < 2) { turns.push(cur); d = (d + 1) % 4; }
+        if (leg < 2) { turns.push(cur); d = d < 4 ? (d + 1) % 4 : 4 + (d - 3) % 4; }
       }
       return { k: k, at: at, dir: dir, path: path, turns: turns, slide: 0, land: cur };
     }
@@ -1415,17 +1422,21 @@
     return { k: k, at: at, dir: dir, path: path, turns: [], slide: slide, land: cur };
   }
   // p 现在能发射的所有起点和方向：[{ at, dir }]（床的两格在前，再是基地岛上自己的方块）
-  function skyOrigins(state, p) {
-    var pl = state.players[p], home = state.sky.home, board = state.board, out = [];
+  function skyOrigins(state, p, k) {
+    var pl = state.players[p], home = state.sky.home, board = state.board, out = [], i;
     if (!pl.bed) return out;
+    if (skyTntKind(k)) {
+      for (i = 0; i < board.length; i++) if (board[i] === p && state.sky.item[i] === ITEM.TURRET) out.push(i);
+      return out;
+    }
     out = pl.bedCells.slice();
-    for (var i = 0; i < board.length; i++) if (home[i] === p && board[i] === p) out.push(i);
+    for (i = 0; i < board.length; i++) if (home[i] === p && board[i] === p) out.push(i);
     return out;
   }
-  function skyLaunches(state, p) {
+  function skyLaunches(state, p, k) {
     var pl = state.players[p], out = [];
-    skyOrigins(state, p).forEach(function (at) {
-      for (var d = 0; d < 4; d++) {
+    skyOrigins(state, p, k).forEach(function (at) {
+      for (var d = 0; d < skyDirs(k); d++) {
         var nx = skyStep(state.topo, at, d);
         if (nx >= 0 && pl.bedCells.indexOf(nx) < 0) out.push({ at: at, dir: d });
       }
@@ -1619,7 +1630,8 @@
     put.forEach(function (c) { board[c] = p; });
     var bad = null;
     if (LAUNCH[item.k]) {
-      if (!skyOrigin(state, p, at) || !Number.isInteger(item.dir)) bad = 'item';
+      if (skyTntKind(item.k) && !turretsOf(state, p)) bad = 'noTurret';
+      else if (!skyOrigin(state, p, at, item.k) || !Number.isInteger(item.dir)) bad = 'item';
       else if (!skyFlight(state, p, item.k, at, item.dir)) bad = 'launch';
     } else if (board[at] !== p) bad = 'itemCell';
     else if (item.k === ITEM.OBSIDIAN && state.sky.home[at] !== p) bad = 'obsIsland';
@@ -1789,12 +1801,12 @@
     return blocksOf(state, p) + SKY.KILL_POINTS * pl.kills;
   }
 
-  // 联机、记录里收到的道具字段：只留整数的 k（1..5）、at，发射的再加 dir（0..3）
+  // 联机、记录里收到的道具字段：只留整数的 k（1..5）、at，发射的再加 dir（0..7，斜的只有炮塔打 TNT 能用）
   function cleanItem(it) {
     if (!it || typeof it !== 'object' || !Number.isInteger(it.k) || !ITEM_COST[it.k]) return null;
     if (!Number.isInteger(it.at) || it.at < 0 || it.at >= 1e5) return null;
     if (!LAUNCH[it.k]) return { k: it.k, at: it.at };
-    if (!Number.isInteger(it.dir) || it.dir < 0 || it.dir > 3) return null;
+    if (!Number.isInteger(it.dir) || it.dir < 0 || it.dir > 7) return null;
     return { k: it.k, at: it.at, dir: it.dir };
   }
 
@@ -2365,6 +2377,8 @@
     skyLaunches: skyLaunches,
     skyOrigin: skyOrigin,
     skyOrigins: skyOrigins,
+    skyTntKind: skyTntKind,
+    skyDirs: skyDirs,
     turretsOf: turretsOf,
     skyBedVictims: skyBedVictims,
     skyStep: skyStep,

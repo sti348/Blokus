@@ -496,7 +496,7 @@
     state.players.forEach(function (q, qi) { if (qi !== p && q.bed) q.bedCells.forEach(function (b) { foe.push(b); }); });
     if (pl.bed) pl.bedCells.forEach(function (b) { Engine.skyArea(state, b, 1).forEach(function (x) { if (board[x] === Engine.EMPTY) ring[x] = 1; }); });
     // 发射线：从自己的床出发、一直往前能碰到敌方床的那几条直线（铺满路，TNT 就能滑过去）
-    Engine.skyLaunches(state, p).forEach(function (L) {
+    Engine.skyLaunches(state, p).concat(Engine.skyLaunches(state, p, IT.TNT)).forEach(function (L) {
       var line = [], c = L.at;
       while ((c = Engine.skyStep(topo, c, L.dir)) >= 0) {
         if (state.players.some(function (q, qi) { return qi !== p && q.bed && q.bedCells.indexOf(c) >= 0; })) { line.forEach(function (x) { lane[x] = 1; }); break; }
@@ -507,7 +507,7 @@
     var guard = new Uint8Array(n), threatened = false, lands = [];
     if (pl.bed) state.players.forEach(function (q, qi) {
       if (qi === p || !q.bed) return;
-      Engine.skyLaunches(state, qi).forEach(function (L) {
+      Engine.skyLaunches(state, qi, IT.TNT).forEach(function (L) {
         var f = Engine.skyFlight(state, qi, IT.TNT, L.at, L.dir);
         if (!f) return;
         var near = Engine.skyBedVictims(state, qi, f.land).indexOf(p) >= 0;
@@ -517,7 +517,7 @@
         f.path.forEach(function (x) { if (board[x] === p && !sky.obs[x]) guard[x] = 1; });
       });
       // 弹性 TNT 绕得过黑曜石，只能靠炮塔拦：落点也记上
-      if (Engine.canPay(q, Engine.ITEM_COST[IT.ELASTIC]) || q.emInc > 0) Engine.skyLaunches(state, qi).forEach(function (L) {
+      if (Engine.canPay(q, Engine.ITEM_COST[IT.ELASTIC]) || q.emInc > 0) Engine.skyLaunches(state, qi, IT.ELASTIC).forEach(function (L) {
         var f = Engine.skyFlight(state, qi, IT.ELASTIC, L.at, L.dir);
         if (f && Engine.skyBedVictims(state, qi, f.land).indexOf(p) >= 0) { threatened = true; lands.push(f.land); }
       });
@@ -652,7 +652,8 @@
     if (!pl.bed) return best;
     var put = cells.filter(function (c) { return board[c] === Engine.EMPTY; });
     put.forEach(function (c) { board[c] = p; });
-    Engine.skyLaunches(state, p).forEach(function (L) {
+    // TNT 从炮塔打，别的从床 / 基地岛扔：两组发射点都试（skyFlight 会挡掉发射点不对的）
+    Engine.skyLaunches(state, p).concat(Engine.skyLaunches(state, p, IT.TNT)).forEach(function (L) {
       [IT.ELASTIC, IT.TNT, IT.PAINT, IT.FIRE, IT.EGG].forEach(function (k) {
         if (!Engine.canPay(pl, Engine.ITEM_COST[k])) return;
         var f = Engine.skyFlight(state, p, k, L.at, L.dir);
@@ -688,12 +689,27 @@
       if (canTur && !sky.item[i]) {
         var cnt = 0;
         Engine.skyArea(state, i, SKY.TURRET_RANGE).forEach(function (x) { if (board[x] >= 0 && board[x] !== p) cnt++; });
-        if (cnt < 2 && !ctx.lands.length) continue;
+        if (cnt < 2 && !ctx.lands.length && !pl.bed) continue;
         var cover = ctx.lands.some(function (l) { return Engine.skyArea(state, l, SKY.TURRET_RANGE).indexOf(i) >= 0; });
         var tv = Math.min(cnt, SKY.TURRET_AMMO) * 0.95 + (bedD && bedD[i] <= 6 ? 1 : 0) + (cover ? 8 : 0) - 1.4 * ctx.danger[i] - costOf(IT.TURRET) + (rng ? rng() * 0.05 : 0);
+        tv += TURRET_PAD * padValue(state, p, i);
         if (tv > best.value) best = { item: { k: IT.TURRET, at: i }, value: tv };
       }
     }
+    return best;
+  }
+
+  // 炮塔也是 TNT 的发射台：假如在 i 有一座炮塔，从这里八个方向打 TNT，最好的一发值多少
+  var TURRET_PAD = 0.25;
+  function padValue(state, p, i) {
+    var sky = state.sky, had = sky.item[i], best = 0;
+    if (!state.players[p].bed) return 0;
+    sky.item[i] = IT.TURRET;
+    for (var d = 0; d < 8; d++) {
+      var f = Engine.skyFlight(state, p, IT.TNT, i, d);
+      if (f) best = Math.max(best, boomValue(state, p, f.land));
+    }
+    sky.item[i] = had;
     return best;
   }
 
