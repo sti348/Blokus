@@ -41,6 +41,7 @@
   var STORE_CAREER = 'blokus.skyCareer.v1';
   var STORE_SKIN = 'blokus.skyBedSkin.v1';
   var STORE_TIPS = 'blokus.skyTips.v1';
+  var STORE_DAILY = 'blokus.skyDaily.v1';
   var Platform = window.BlokusPlatform || {
     gameplay: function () {}, muted: function () { return false; }, locale: function () { return null; },
     endOfGameAd: function () { return Promise.resolve('none'); }, happytime: function () {}, loaded: function () {},
@@ -2121,6 +2122,53 @@
     });
   }
 
+  // 📅 每日挑战的按钮：只在空岛床战下面显示，写今天最好成绩和连胜天数
+  function dailyDate(key) {
+    var m = /^(\d+)-(\d+)-(\d+)$/.exec(key);
+    if (!m) return key;
+    try { return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString(I18n.lang(), { month: 'short', day: 'numeric' }); } catch (e) { return key; }
+  }
+  function dailyResText(r) {
+    return r.win ? t('daily.resWin', { n: r.rounds }) : t('daily.resLoss', { s: r.score });
+  }
+  function renderDaily(mode) {
+    var box = $('daily-field'), SS = window.BlokusSkyStats;
+    if (!box) return;
+    box.hidden = mode !== 'siege' || !SS || !SS.dailyKey;
+    if (box.hidden) return;
+    var key = SS.dailyKey(), store = load(STORE_DAILY) || {}, day = store.days && store.days[key], streak = SS.dailyStreak(store, key);
+    var sub = day && day.best ? t('daily.best', { r: dailyResText(day.best), n: day.tries }) : t('daily.sub');
+    if (streak) sub += t('list.sep') + t('daily.streak', { n: streak });
+    $('daily-btn').innerHTML = '<span class="db-ico" aria-hidden="true">📅</span><span class="db-main"><b>' + th('daily.title', { date: dailyDate(key) }) + '</b><small>' + escapeHtml(sub) + '</small></span>';
+  }
+  function startDaily() {
+    var SS = window.BlokusSkyStats;
+    if (!SS || !SS.dailyKey) return;
+    var key = SS.dailyKey(), you = (prefs.seats.siege && prefs.seats.siege[0] && prefs.seats.siege[0].name || '').trim() || '你';
+    var seats = Engine.MODES.siege.seats;
+    var cfg = Engine.buildConfig('siege', [{ seat: 0, name: you, type: 'human' }, { seat: 1, name: seats[1].label + '方电脑', type: 'ai', level: 'hard' }], { seed: SS.dailySeed(key), skyMap: 1 });
+    cfg.daily = key;
+    unlockAudio();
+    enterGame('local', cfg);
+  }
+  // 每日挑战这一局的结算：记今天最好成绩（重开结算不重复记）
+  function dailyRow(st, me) {
+    var SS = window.BlokusSkyStats, key = game.config && game.config.daily;
+    if (!key || !SS || !SS.dailyUpdate || !st.over) return '';
+    var r = game.dailyRes && game.dailyRes.state === st ? game.dailyRes : null;
+    if (!r) {
+      r = SS.dailyUpdate(load(STORE_DAILY), key, st, me);
+      if (!r) return '';
+      if (!r.dup) save(STORE_DAILY, r.store);
+      r.state = st;
+      game.dailyRes = r;
+    }
+    var streak = SS.dailyStreak(r.store, key);
+    return '<div class="ec-daily"><span aria-hidden="true">📅</span><div><b>' + th('daily.title', { date: dailyDate(key) }) + '</b> ' + escapeHtml(dailyResText(r.res)) +
+      (r.isBest && r.day.tries > 1 ? ' <span class="ec-daily-best">' + th('daily.newBest') + '</span>' : '') +
+      '<small>' + escapeHtml(t('daily.best', { r: dailyResText(r.day.best), n: r.day.tries }) + (streak ? t('list.sep') + t('daily.streak', { n: streak }) : '')) + '</small></div></div>';
+  }
+
   function presetLabel(types) {
     var h = types.filter(function (x) { return x === 'human'; }).length;
     var a = types.filter(function (x) { return x === 'ai'; }).length;
@@ -2171,6 +2219,7 @@
       return '<button type="button" class="btn' + (active ? ' active' : '') + '" data-preset="' + k + '">' + escapeHtml(presetLabel(types)) + '</button>';
     }).join('');
 
+    renderDaily(mode);
     var list = $('seats');
     list.classList.toggle('cols2', n > 4);
     list.style.setProperty('--rows', 4);
@@ -2775,6 +2824,7 @@
     $('setup').hidden = name !== 'setup';
     $('lobby').hidden = name !== 'lobby';
     $('game').hidden = name !== 'game';
+    if (name === 'setup') renderDaily(prefs.mode);
     if (name === 'setup' && prefs.tab === 'online' && netInfo.ready) setTimeout(renderOnlinePanel, 0);
     else if (name !== 'setup') stopHall();
     if (name !== 'game') {
@@ -5343,6 +5393,7 @@
           '<small>' + (m.done ? '✓ ' : '✗ ') + '★'.repeat(m.stars) + '</small></li>';
       }).join('') + '</ul></div>';
     }
+    html += dailyRow(st, mine[0].index);
     skinCache = null;
     var cur = SS.skinPick(load(STORE_SKIN), c.stars || 0);
     html += '<div class="ec-skins" role="group" aria-label="' + escapeHtml(t('sky.skins')) + '"><span class="ec-skins-head">' + th('sky.skins') + '</span>' + SS.BED_SKINS.map(function (k) {
@@ -7143,6 +7194,7 @@
       renderSetup();
       restartDemo();
     });
+    $('daily-btn').addEventListener('click', startDaily);
     $('presets').addEventListener('click', function (e) {
       var b = e.target.closest('[data-preset]');
       if (!b) return;

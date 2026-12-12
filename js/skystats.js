@@ -184,6 +184,59 @@
   }
 
 
+  // 📅 每日挑战：每天一张固定的群岛图（种子由当地日期定），对困难电脑。只记今天最好的一局和连胜天数。
+  function dailyKey(date) {
+    var d = date || new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function dailySeed(key) {
+    var n = +String(key).replace(/-/g, '') || 1;
+    return 1 + mixHash(n, 0x5eed) % 2147483646;
+  }
+  function dailyPrevKey(key) {
+    var m = /^(\d+)-(\d+)-(\d+)$/.exec(key);
+    if (!m) return '';
+    return dailyKey(new Date(+m[1], +m[2] - 1, +m[3] - 1));
+  }
+  // 好坏：赢 > 输；都赢比谁回合少，再比分数；都输比分数
+  function dailyBetter(a, b) {
+    if (!b) return true;
+    if (a.win !== b.win) return a.win;
+    if (a.win && a.rounds !== b.rounds) return a.rounds < b.rounds;
+    return a.score > b.score;
+  }
+  // prev：存着的 { v, days: { 日期: { best, tries, last } }, streak, lastWin }；同一局再算一次（重开结算）不重复记
+  function dailyUpdate(prev, key, state, me) {
+    if (!state || !state.over || !state.sky || !(me >= 0 && me < state.players.length)) return null;
+    var st = { v: 1, days: {}, streak: 0, bestStreak: 0, lastWin: '' };
+    if (prev && typeof prev === 'object') {
+      if (prev.days && typeof prev.days === 'object') st.days = prev.days;
+      ['streak', 'bestStreak'].forEach(function (k) { if (typeof prev[k] === 'number') st[k] = prev[k]; });
+      if (typeof prev.lastWin === 'string') st.lastWin = prev.lastWin;
+    }
+    var row = Engine.standings(state).filter(function (r) { return r.index === me; })[0];
+    var res = { win: !!row && row.rank === 1, rounds: Math.min(state.sky.round, state.sky.rounds), score: row ? row.score : 0 };
+    var day = st.days[key] || { best: null, tries: 0, last: '' }, gk = careerKey(state);
+    if (day.last === gk) return { store: st, day: day, res: res, isBest: false, dup: true };
+    var isBest = dailyBetter(res, day.best);
+    day = { best: isBest ? res : day.best, tries: day.tries + 1, last: gk };
+    st.days[key] = day;
+    if (res.win && st.lastWin !== key) {
+      st.streak = st.lastWin && st.lastWin === dailyPrevKey(key) ? st.streak + 1 : 1;
+      st.lastWin = key;
+      st.bestStreak = Math.max(st.bestStreak, st.streak);
+    }
+    // 只留最近 60 天
+    var keys = Object.keys(st.days).sort();
+    while (keys.length > 60) delete st.days[keys.shift()];
+    return { store: st, day: day, res: res, isBest: isBest, dup: false };
+  }
+  // 现在的连胜：昨天或今天赢过才算还连着
+  function dailyStreak(store, key) {
+    if (!store || !store.lastWin) return 0;
+    return store.lastWin === key || store.lastWin === dailyPrevKey(key) ? store.streak || 0 : 0;
+  }
+
   // 🎯 本局挑战：每局给自己的座位挑 3 个小目标（简单 1★、中等 2★、困难 3★ 各一个），按种子和座位选，
   // 同一局重开、读档、重放都是同样 3 个。进度全部从事件和局面数出来，不改任何东西。
   // 门槛按普通电脑自对弈的每人数据定的（2 人群岛：道具中位 24、炸掉方块中位 12、拦 TNT 中位 1）。
@@ -284,5 +337,5 @@
     return null;
   }
 
-  return { BED_SKINS: BED_SKINS, skinsUnlocked: skinsUnlocked, skinPick: skinPick, missionsFor: missionsFor, missionProgress: missionProgress, MISSIONS: MISSIONS, feedItem: feedItem, skyStats: skyStats, skyMoments: skyMoments, careerUpdate: careerUpdate, MVP_W: MVP_W, MOMENT_MAX: MOMENT_MAX };
+  return { dailyKey: dailyKey, dailySeed: dailySeed, dailyPrevKey: dailyPrevKey, dailyUpdate: dailyUpdate, dailyStreak: dailyStreak, BED_SKINS: BED_SKINS, skinsUnlocked: skinsUnlocked, skinPick: skinPick, missionsFor: missionsFor, missionProgress: missionProgress, MISSIONS: MISSIONS, feedItem: feedItem, skyStats: skyStats, skyMoments: skyMoments, careerUpdate: careerUpdate, MVP_W: MVP_W, MOMENT_MAX: MOMENT_MAX };
 });

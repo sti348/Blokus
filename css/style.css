@@ -1731,6 +1731,24 @@ button.items-hp:hover, button.items-hp:focus-visible { background: color-mix(in 
 @keyframes sky-banner-fade { 0% { opacity: 0; } 8%, 88% { opacity: 1; } 100% { opacity: 0; } }
 
 /* 空岛床战：右上角的滚动战报 */
+.daily-field { margin-top: -2px; }
+.daily-btn {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 8px 12px; border-radius: 10px; cursor: pointer; text-align: left;
+  border: 1px solid rgba(214, 156, 24, .55);
+  background: linear-gradient(135deg, rgba(255, 211, 77, .22), rgba(143, 123, 255, .14));
+  color: inherit; font: inherit;
+}
+.daily-btn:hover { border-color: rgba(214, 156, 24, .9); }
+.daily-btn:focus-visible { outline: 2px solid var(--focus, #4b7bec); outline-offset: 2px; }
+.daily-btn .db-ico { font-size: 22px; line-height: 1; }
+.daily-btn .db-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.daily-btn .db-main b { font-size: 14px; }
+.daily-btn .db-main small { font-size: 12px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ec-daily { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; padding: 7px 10px; border-radius: 8px; background: rgba(255, 211, 77, .14); font-size: 13px; }
+.ec-daily > span { font-size: 18px; line-height: 1.2; }
+.ec-daily small { display: block; color: var(--ink-soft); font-size: 12px; margin-top: 2px; }
+.ec-daily-best { display: inline-block; padding: 0 6px; border-radius: 6px; background: #ffd34d; color: #2a2100; font-weight: 700; font-size: 11.5px; }
 .sky-tip {
   position: absolute;
   left: 10px;
