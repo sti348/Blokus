@@ -1040,7 +1040,7 @@
 
   /* ================= 空岛床战：下层是棋子铺成的路，上层是从床发射的东西和放在方块上的东西 ================= */
   // 地图很大（2 人 40×40、4 人 48×48），一屏只看得到一部分。天上散着浮岛，其余是虚空：
-  //   4 人：四角基地岛（8×8，床在中间），基地旁边两个 💎 小岛、四边的 💎 岛、对角线上的 💚 小岛、中央 💚 岛；
+  //   4 人：四角基地岛（8×8，床在中间），基地旁边一个 💎 小岛和一个 💚 小岛、四边的 💎 岛、对角线上的 💚 小岛、中央 💚 岛；
   //   2 人：左右两个基地岛面对面（两张床在同两行上），上下边各一个 💎 岛，💎 / 💚 小岛和中央 💚 岛大多在下半边。
   // 下层（方块）：和原版一样——新棋子不能和自己的方块边贴边，要角贴自己的方块；床还在时也可以放在自己的基地岛上。
   //   虚空上也能放；和陆地断开（八个方向都连不上）的方块掉进虚空。床还在时，下过的棋子过 3 回合回到手上。
@@ -1050,7 +1050,7 @@
   //       到路的尽头再飞最多 5 格（前面有东西就停），落在空格上，2 回合后（你的回合开始时）爆炸：
   //       周围 3×3 的敌方方块炸掉（黑曜石掉一层），敌方的 TNT 一起炸掉，圈里的床掉 1❤️
   //   🌀 弹性 TNT（2💚）：和 TNT 一样从床或基地岛上的方块发射，穿过自己的方块、空格和虚空，碰到敌方方块、床、TNT 或棋盘边就向右转，
-  //       再碰到再向右转，第三次停下就当场爆炸（3×3，和 TNT 一样）
+  //       再碰到再向右转，第三次停下的地方点着，下次轮到你时爆炸（3×3，和 TNT 一样；中间炮塔打得到它）
   //   🎨 染色炸弹（2💚）：和 TNT 一样滑出去、飞最多 5 格，落地当场把周围 3×3 的敌方方块（黑曜石除外）染成你的颜色
   //   ⬛ 黑曜石（2💎）：把自己基地岛上的一格自己的方块换成黑曜石，扛得住 2 次爆炸 / 炮击（第 3 次才碎），染不了色，
   //       别人的 TNT / 染色炸弹滑不过去，停在它前面
@@ -1078,7 +1078,7 @@
     COOLDOWN: 3,
     INCOME_BED: 2, INCOME_NOBED: 1,
     COIN_START: 3, DIA_START: 0, COIN_CAP: 20, GEM_CAP: 12,
-    FLY: 5, FUSE: 2, OBSIDIAN_LIFE: 3,
+    FLY: 5, FUSE: 2, ELASTIC_FUSE: 1, OBSIDIAN_LIFE: 3,
     TURRET_RANGE: 3, TURRET_AMMO: 5, TURRET_RELOAD: 1, TURRET_MAX: 1,
     KILL_POINTS: 15, BED_HP: 2, BED_RINGS: 2, BED_REACH: 2
   };
@@ -1131,8 +1131,8 @@
         homes.push(fill(1, 8, 1, 8, r, 1));                        // 基地岛 8×8（切掉四个角）
         beds.push([at(4, 4, r), at(5, 4, r)]);
         turrets.push(at(7, 6, r));
-        fill(11, 13, 2, 4, r, 0); land[at(12, 3, r)] = LAND.DIA;   // 基地旁边的两个 💎 小岛
-        fill(2, 4, 11, 13, r, 0); land[at(3, 12, r)] = LAND.DIA;
+        fill(11, 13, 2, 4, r, 0); land[at(12, 3, r)] = LAND.DIA;   // 基地旁边：一个 💎 小岛、一个 💚 小岛
+        fill(2, 4, 11, 13, r, 0); land[at(3, 12, r)] = LAND.EM;
         fill(c - 3, c + 2, 1, 5, r, 1);                            // 边上的 💎 岛
         land[at(c - 1, 3, r)] = LAND.DIA;
         land[at(c, 3, r)] = LAND.DIA;
@@ -1155,6 +1155,7 @@
       cool: new Int8Array(N),               // 炮塔还要装填几个自己的回合（开一炮后装填 1 回合，这期间不开炮）
       fuse: new Int8Array(N),               // > 0：这格有 TNT，还有几回合爆炸（落在空格上时这格算 BLOCKED，落在方块上就压在方块上）
       owner: new Int8Array(N).fill(-1),     // TNT 是谁的
+      elas: new Int8Array(N),               // 1：这颗是停下来的弹性 TNT
       obs: new Int8Array(N),                // 黑曜石：> 0 是黑曜石，再挨 obs - 1 次爆炸还在
       round: 1,
       rounds: SKY.ROUNDS[n] || 26
@@ -1221,7 +1222,7 @@
   // 从床发射的轨迹：{ k, at, dir, path: [经过的格子], turns: [转弯处]（弹性 TNT）, slide（在路上滑了几格）, land: 落点 }；发不出去返回 null。
   //   TNT / 染色炸弹：沿着方块（任何颜色）铺成的直路滑；路断了（前面是空格）就飞，最多飞 5 格，
   //     飞的途中碰到方块就接着在路上滑；飞满 5 格、或者前面是床 / TNT / 别人的黑曜石 / 棋盘边就停下（停在空格上或方块上）。
-  //   弹性 TNT：穿过空格和自己的方块，碰到敌方方块、床、TNT 或棋盘边就向右转，第三次停下的地方爆炸。
+  //   弹性 TNT：穿过空格和自己的方块，碰到敌方方块、床、TNT 或棋盘边就向右转，第三次停下的地方点着（引信 1 回合）。
   // 能从哪里发射：床，或者自己基地岛上自己的方块（床还在时）
   function skyOrigin(state, p, at) {
     var pl = state.players[p];
@@ -1317,12 +1318,13 @@
     if (state.board[i] === BLOCKED) state.board[i] = EMPTY;
     sky.fuse[i] = 0;
     sky.owner[i] = -1;
+    sky.elas[i] = 0;
   }
   // 爆炸（TNT / 弹性 TNT）：周围 3×3 的敌方方块炸掉（黑曜石掉一层）、敌方的 TNT 炸掉；5×5（BED_REACH 格）里的敌方床掉 1❤️
   function skyBoom(state, p, c, how, ev) {
     var sky = state.sky, board = state.board, blast = skyArea(state, c, 1), hits = [];
     blast.forEach(function (x) {
-      if (sky.fuse[x] > 0 && x !== c && sky.owner[x] !== p) { hits.push({ cell: x, owner: sky.owner[x], tnt: true }); clearTnt(state, x); }
+      if (sky.fuse[x] > 0 && x !== c && sky.owner[x] !== p) { hits.push({ cell: x, owner: sky.owner[x], tnt: true, elastic: sky.elas[x] === 1 }); clearTnt(state, x); }
       var v = board[x];
       if (v < 0 || v === p) return;
       if (sky.obs[x] > 1) { sky.obs[x]--; hits.push({ cell: x, owner: v, obs: sky.obs[x] }); return; }
@@ -1408,8 +1410,9 @@
     tnts.forEach(function (c) {
       if (!(sky.fuse[c] > 0) || sky.owner[c] !== p) return;      // 已经被炸掉 / 射掉了
       if (--sky.fuse[c] > 0) return;
+      var how = sky.elas[c] ? 'elastic' : 'tnt';
       clearTnt(state, c);
-      skyBoom(state, p, c, 'tnt', ev);
+      skyBoom(state, p, c, how, ev);
     });
     turrets.forEach(function (c) {
       if (board[c] !== p || sky.item[c] !== ITEM.TURRET) return;
@@ -1417,7 +1420,7 @@
       var t = turretTarget(state, p, c);
       if (t < 0) return;
       if (sky.fuse[t] > 0 && sky.owner[t] !== p) {
-        ev.push({ type: 'shot', player: p, from: c, to: t, owner: sky.owner[t], tnt: true, ammo: sky.ammo[c] - 1 });
+        ev.push({ type: 'shot', player: p, from: c, to: t, owner: sky.owner[t], tnt: true, elastic: sky.elas[t] === 1, ammo: sky.ammo[c] - 1 });
         clearTnt(state, t);
       } else if (sky.obs[t] > 1) {
         sky.obs[t]--;
@@ -1470,8 +1473,15 @@
           if (state.board[f.land] === EMPTY) state.board[f.land] = BLOCKED;
           sky.fuse[f.land] = SKY.FUSE;
           sky.owner[f.land] = p;
+          sky.elas[f.land] = 0;
         } else if (item.k === ITEM.PAINT) skyPaint(state, p, f.land, ev);
-        else skyBoom(state, p, f.land, 'elastic', ev);
+        else {
+          // 弹性 TNT 停下来就点着：下次轮到你时爆炸（中间每家各有一个回合，炮塔打得到它）
+          if (state.board[f.land] === EMPTY) state.board[f.land] = BLOCKED;
+          sky.fuse[f.land] = SKY.ELASTIC_FUSE;
+          sky.owner[f.land] = p;
+          sky.elas[f.land] = 1;
+        }
       } else {
         if (item.k === ITEM.OBSIDIAN) sky.obs[item.at] = SKY.OBSIDIAN_LIFE;
         else { sky.item[item.at] = ITEM.TURRET; sky.ammo[item.at] = SKY.TURRET_AMMO; sky.cool[item.at] = 0; }
@@ -1564,7 +1574,7 @@
     if (s.sky) {
       c.sky = {};
       for (var sk in s.sky) c.sky[sk] = s.sky[sk];
-      ['item', 'ammo', 'cool', 'fuse', 'owner', 'obs'].forEach(function (key) { c.sky[key] = s.sky[key].slice(); });
+      ['item', 'ammo', 'cool', 'fuse', 'owner', 'elas', 'obs'].forEach(function (key) { c.sky[key] = s.sky[key].slice(); });
     }
     return c;
   }

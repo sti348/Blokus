@@ -1167,13 +1167,13 @@
       this.outlineA(L, pv.area, color, Math.max(1.8, L.inr * 0.18), [L.k * 0.18, L.k * 0.12], 0.95);
       pv.paint.forEach(function (x) { self.drawCell(L, x, color, 0.45, 0.62); });
     } else {
-      this.tint(L, pv.area, '#ff5a2a', f.k === IT.TNT ? 0.14 : 0.24);
+      this.tint(L, pv.area, '#ff5a2a', 0.14);
       this.outline(L, pv.area, '#ff5a2a', Math.max(1.8, L.inr * 0.18), [L.k * 0.18, L.k * 0.12]);
       pv.hits.forEach(function (h) { self.outlineA(L, [h.cell], h.obs ? '#9a7bd8' : palette.danger, Math.max(1.8, L.inr * 0.2), null, 0.95); });
       pv.tnts.forEach(function (x) { self.outlineA(L, [x], '#2fae63', Math.max(2, L.inr * 0.22), null, 1); });
       pv.beds.forEach(function (cells) { self.outlineA(L, cells, palette.danger, Math.max(2.5, L.inr * 0.3), null, 1); });
     }
-    this.drawShot(L, f.land, f.k, color, f.k === IT.TNT ? Engine.SKY.FUSE : 0, 0.85);
+    this.drawShot(L, f.land, f.k, color, f.k === IT.TNT ? Engine.SKY.FUSE : f.k === IT.ELASTIC ? Engine.SKY.ELASTIC_FUSE : 0, 0.85);
   };
 
   // 上一步的事件各在动画的哪一段演：落子时的（发射、放东西）先演，落地的效果接着演，下一位回合开始时的（爆炸、炮击、坠落）最后演
@@ -1202,7 +1202,7 @@
     // 还没演到的事：刚发射的 TNT 还没落地、染色还没染上
     var hideTnt = {};
     live.forEach(function (e) {
-      if (e.type === 'launch' && e.item === IT.TNT && skySlot(e, fx) < 1) hideTnt[e.land] = 1;
+      if (e.type === 'launch' && (e.item === IT.TNT || e.item === IT.ELASTIC) && skySlot(e, fx) < 1) hideTnt[e.land] = 1;
     });
     // 资源格被方块盖住时：方块左上角一个小图标
     L.topo.cells.forEach(function (i) {
@@ -1223,7 +1223,7 @@
       if (sky.obs[i]) self.drawObsidian(L, i, sky.obs[i], 1);
       if (sky.item[i] === IT.TURRET) self.drawTurret(L, i, sky.ammo[i], 1, Engine.turretTarget(state, board[i], i), sky.cool[i]);
     });
-    // TNT：爆炸圈（主人的颜色，虚线）+ 图标和倒数
+    // TNT / 停下来点着的弹性 TNT：爆炸圈（主人的颜色，虚线）+ 图标和倒数
     L.topo.cells.forEach(function (i) {
       if (!(sky.fuse[i] > 0) || hideTnt[i]) return;
       var col = colorOf(sky.owner[i]), area = Engine.skyArea(state, i, 1);
@@ -1231,7 +1231,7 @@
       self.outlineA(L, area, col, Math.max(1.4, L.inr * 0.14), [L.k * 0.16, L.k * 0.12], 0.8);
     });
     L.topo.cells.forEach(function (i) {
-      if (sky.fuse[i] > 0 && !hideTnt[i] && vis[i]) self.drawShot(L, i, IT.TNT, colorOf(sky.owner[i]), sky.fuse[i], 1);
+      if (sky.fuse[i] > 0 && !hideTnt[i] && vis[i]) self.drawShot(L, i, sky.elas[i] ? IT.ELASTIC : IT.TNT, colorOf(sky.owner[i]), sky.fuse[i], 1);
     });
 
     // 上一步的动画
@@ -1278,16 +1278,16 @@
       } else if (e.type === 'boom') {
         c = cellCenterPx(L, e.cell);
         if (t <= 0) {
-          if (e.how === 'tnt') self.drawShot(L, e.cell, IT.TNT, colorOf(e.player), 1, 1);
+          self.drawShot(L, e.cell, e.how === 'elastic' ? IT.ELASTIC : IT.TNT, colorOf(e.player), 1, 1);
           e.hits.forEach(function (h) {
-            if (h.tnt) self.drawShot(L, h.cell, IT.TNT, colorOf(h.owner), 1, 1);
+            if (h.tnt) self.drawShot(L, h.cell, h.elastic ? IT.ELASTIC : IT.TNT, colorOf(h.owner), 1, 1);
             else if (h.obs == null) gone(h.cell, h.owner, 0, h.item, h.wasObs);
           });
           return;
         }
         self.tint(L, e.blast, '#ff7a2a', 0.35 * (1 - t));
         e.hits.forEach(function (h) {
-          if (h.tnt) self.drawShot(L, h.cell, IT.TNT, colorOf(h.owner), 0, 1 - t);
+          if (h.tnt) self.drawShot(L, h.cell, h.elastic ? IT.ELASTIC : IT.TNT, colorOf(h.owner), 0, 1 - t);
           else if (h.obs != null) { var hc = cellCenterPx(L, h.cell); emojiAt(g, hc[0], hc[1], cellW(L, h.cell) * 0.5, '🛡️', 1 - t); }
           else gone(h.cell, h.owner, t, h.item, h.wasObs);
         });
@@ -1297,7 +1297,7 @@
         var a = cellCenterPx(L, e.from), b = cellCenterPx(L, e.to);
         if (e.ammo <= 0) self.drawTurret(L, e.from, 0, 1 - t, e.to);
         if (t <= 0) {
-          if (e.tnt) self.drawShot(L, e.to, IT.TNT, colorOf(e.owner), 1, 1);
+          if (e.tnt) self.drawShot(L, e.to, e.elastic ? IT.ELASTIC : IT.TNT, colorOf(e.owner), 1, 1);
           else if (e.obs == null) gone(e.to, e.owner, 0, e.item);
           return;
         }
@@ -1310,7 +1310,7 @@
           g.restore();
         }
         var ht = clamp((t - 0.3) / 0.7, 0, 1);
-        if (e.tnt) self.drawShot(L, e.to, IT.TNT, colorOf(e.owner), 0, 1 - ht);
+        if (e.tnt) self.drawShot(L, e.to, e.elastic ? IT.ELASTIC : IT.TNT, colorOf(e.owner), 0, 1 - ht);
         else if (e.obs != null) { if (t >= 0.3) emojiAt(g, b[0], b[1], cellW(L, e.to) * 0.5, '🛡️', 1 - ht); }
         else gone(e.to, e.owner, ht, e.item);
         if (t >= 0.3) fireAt(g, b[0], b[1], L.k * (0.3 + 0.6 * Math.sqrt(ht)), 1 - ht);
@@ -2581,7 +2581,8 @@
   function skyNote(st, ev, notes) {
     var who = function (q) { return nameOf(st.players[q]); };
     if (ev.type === 'launch') {
-      notes.push(t(ev.item === Engine.ITEM.TNT ? 'sky.launchTnt' : 'sky.launch', { name: who(ev.player), item: itemLabel(ev.item), n: Engine.SKY.FUSE }));
+      var lit = ev.item === Engine.ITEM.TNT || ev.item === Engine.ITEM.ELASTIC;
+      notes.push(t(lit ? 'sky.launchTnt' : 'sky.launch', { name: who(ev.player), item: itemLabel(ev.item), n: ev.item === Engine.ITEM.TNT ? Engine.SKY.FUSE : Engine.SKY.ELASTIC_FUSE }));
       sound('select');
     } else if (ev.type === 'item') {
       notes.push(t('sky.item', { name: who(ev.player), item: itemLabel(ev.item) }));
@@ -3251,9 +3252,9 @@
         r.beds.push(st.players[qi].bedCells);
         r.bedVictims.push(qi);
       });
-      // 落地后等着爆炸的 TNT：射程里的敌方炮塔（装填中的下回合不开炮）
+      // 落地后等着爆炸的 TNT / 弹性 TNT：射程里的敌方炮塔（装填中的下回合不开炮）
       r.shooters = []; r.cooling = [];
-      if (item.k === IT.TNT) Engine.skyArea(st, f.land, Engine.SKY.TURRET_RANGE).forEach(function (x) {
+      if (item.k !== IT.PAINT) Engine.skyArea(st, f.land, Engine.SKY.TURRET_RANGE).forEach(function (x) {
         var o = st.board[x];
         if (sky.item[x] !== IT.TURRET || o < 0 || o === p) return;
         var list = sky.cool[x] > 0 ? r.cooling : r.shooters;
@@ -3405,7 +3406,7 @@
     var sky = st.sky, IT = Engine.ITEM, r = { k: 0, at: i, owner: -1, area: [], target: -1, hits: [], beds: [] };
     if (sky.fuse[i] > 0) {
       var p = r.owner = sky.owner[i];
-      r.k = IT.TNT;
+      r.k = sky.elas[i] ? IT.ELASTIC : IT.TNT;
       r.area = Engine.skyArea(st, i, 1);
       r.area.forEach(function (x) { var v = st.board[x]; if (v >= 0 && v !== p) r.hits.push(x); });
       Engine.skyBedVictims(st, p, i).forEach(function (qi) { r.beds.push(st.players[qi].bedCells); });
@@ -3523,7 +3524,8 @@
       if (pv && it.k === IT.PAINT) parts.push(t('sky.pvPaint', { n: pv.paint.length }));
       else if (pv) {
         var key = it.k === IT.TNT ? 'sky.pvTnt' : 'sky.pvElastic';
-        parts.push(pv.bedVictims.length ? t(key + 'Bed', { victim: joinNames(pv.bedVictims.map(who)), n: pv.hits.length, f: Engine.SKY.FUSE }) : t(key, { n: pv.hits.length, f: Engine.SKY.FUSE }));
+        var fz = it.k === IT.TNT ? Engine.SKY.FUSE : Engine.SKY.ELASTIC_FUSE;
+        parts.push(pv.bedVictims.length ? t(key + 'Bed', { victim: joinNames(pv.bedVictims.map(who)), n: pv.hits.length, f: fz }) : t(key, { n: pv.hits.length, f: fz }));
         if (pv.tnts.length) parts.push(t('sky.pvTntHit', { n: pv.tnts.length }));
         if (pv.shooters.length) parts.push(t('sky.pvShot', { owner: joinNames(pv.shooters.map(who)) }));
         else if (pv.cooling.length) parts.push(t('sky.pvCooling', { owner: joinNames(pv.cooling.map(who)) }));

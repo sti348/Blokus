@@ -516,6 +516,11 @@
         lands.push(f.land);
         f.path.forEach(function (x) { if (board[x] === p && !sky.obs[x]) guard[x] = 1; });
       });
+      // 弹性 TNT 绕得过黑曜石，只能靠炮塔拦：落点也记上
+      if (Engine.canPay(q, Engine.ITEM_COST[IT.ELASTIC]) || q.emInc > 0) Engine.skyLaunches(state, qi).forEach(function (L) {
+        var f = Engine.skyFlight(state, qi, IT.ELASTIC, L.at, L.dir);
+        if (f && Engine.skyBedVictims(state, qi, f.land).indexOf(p) >= 0) { threatened = true; lands.push(f.land); }
+      });
     });
     return {
       p: p, phase: sky.round / sky.rounds, guard: guard, threatened: threatened, lands: lands,
@@ -605,7 +610,8 @@
         if (!Engine.canPay(pl, Engine.ITEM_COST[k])) return;
         var f = Engine.skyFlight(state, p, k, L.at, L.dir);
         if (!f) return;
-        var raw = k === IT.PAINT ? paintValue(state, p, f.land) : boomValue(state, p, f.land) * (k === IT.TNT ? 0.75 * tntSurvive(state, p, f.land) : 1);
+        // TNT 引信 2 回合、弹性 TNT 1 回合：中间都可能被炮塔打掉（弹性 TNT 少等一轮，折得少一点）
+        var raw = k === IT.PAINT ? paintValue(state, p, f.land) : boomValue(state, p, f.land) * (k === IT.TNT ? 0.75 : 0.9) * tntSurvive(state, p, f.land);
         if (raw < 1.5) return;
         var v = raw - costOf(k) + (rng ? rng() * 0.05 : 0);     // 同样好的几个发射：随机挑，免得总挑编号小（偏某个方位）的那个
         if (v > best.value) best = { item: { k: k, at: L.at, dir: L.dir }, value: v };
