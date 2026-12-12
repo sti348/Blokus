@@ -1010,7 +1010,7 @@
   };
 
   // 炮塔：灰色石台 + 炮管（指向现在会打的那格），下面一排小点是剩下的炮弹
-  BoardView.prototype.drawTurret = function (L, i, ammo, alpha, target) {
+  BoardView.prototype.drawTurret = function (L, i, ammo, alpha, target, cool) {
     var g = this.ctx, c = cellCenterPx(L, i), w = cellW(L, i), a = alpha == null ? 1 : alpha;
     if (a <= 0) return;
     var ang = -Math.PI / 2;
@@ -1032,7 +1032,7 @@
     g.stroke();
     // 炮管和炮座
     g.rotate(ang);
-    g.fillStyle = '#23262d';
+    g.fillStyle = cool > 0 ? '#5d626c' : '#23262d';     // 装填中：炮管发灰
     g.beginPath();
     if (g.roundRect) g.roundRect(0, -w * 0.09, w * 0.46, w * 0.18, w * 0.05); else g.rect(0, -w * 0.09, w * 0.46, w * 0.18);
     g.fill();
@@ -1040,6 +1040,7 @@
     g.fillStyle = '#9aa1ad';
     g.beginPath(); g.arc(0, 0, w * 0.07, 0, Math.PI * 2); g.fill();
     g.restore();
+    if (cool > 0) emojiAt(g, c[0] + w * 0.3, c[1] - w * 0.3, w * 0.36, '⏳', a);
     if (ammo > 0) {
       g.save();
       g.globalAlpha = a;
@@ -1220,7 +1221,7 @@
     L.topo.cells.forEach(function (i) {
       if (!vis[i] || board[i] < 0) return;
       if (sky.obs[i]) self.drawObsidian(L, i, sky.obs[i], 1);
-      if (sky.item[i] === IT.TURRET) self.drawTurret(L, i, sky.ammo[i], 1, Engine.turretTarget(state, board[i], i));
+      if (sky.item[i] === IT.TURRET) self.drawTurret(L, i, sky.ammo[i], 1, Engine.turretTarget(state, board[i], i), sky.cool[i]);
     });
     // TNT：爆炸圈（主人的颜色，虚线）+ 图标和倒数
     L.topo.cells.forEach(function (i) {
@@ -3246,10 +3247,17 @@
         if (sky.fuse[x] > 0 && sky.owner[x] !== p) r.tnts.push(x);
         if (v >= 0 && v !== p) r.hits.push({ cell: x, obs: sky.obs[x] > 1 });
       });
-      if (item.k !== IT.PAINT) st.players.forEach(function (q, qi) {
-        if (qi === p || !q.bed || !q.bedCells.some(function (b) { return r.area.indexOf(b) >= 0; })) return;
-        r.beds.push(q.bedCells);
+      if (item.k !== IT.PAINT) Engine.skyBedVictims(st, p, f.land).forEach(function (qi) {
+        r.beds.push(st.players[qi].bedCells);
         r.bedVictims.push(qi);
+      });
+      // 落地后等着爆炸的 TNT：射程里的敌方炮塔（装填中的下回合不开炮）
+      r.shooters = []; r.cooling = [];
+      if (item.k === IT.TNT) Engine.skyArea(st, f.land, Engine.SKY.TURRET_RANGE).forEach(function (x) {
+        var o = st.board[x];
+        if (sky.item[x] !== IT.TURRET || o < 0 || o === p) return;
+        var list = sky.cool[x] > 0 ? r.cooling : r.shooters;
+        if (list.indexOf(o) < 0) list.push(o);
       });
       return r;
     });
@@ -3400,9 +3408,7 @@
       r.k = IT.TNT;
       r.area = Engine.skyArea(st, i, 1);
       r.area.forEach(function (x) { var v = st.board[x]; if (v >= 0 && v !== p) r.hits.push(x); });
-      st.players.forEach(function (q, qi) {
-        if (qi !== p && q.bed && q.bedCells.some(function (b) { return r.area.indexOf(b) >= 0; })) r.beds.push(q.bedCells);
-      });
+      Engine.skyBedVictims(st, p, i).forEach(function (qi) { r.beds.push(st.players[qi].bedCells); });
       return r;
     }
     if (sky.item[i] === IT.TURRET && st.board[i] >= 0) {
@@ -3519,6 +3525,8 @@
         var key = it.k === IT.TNT ? 'sky.pvTnt' : 'sky.pvElastic';
         parts.push(pv.bedVictims.length ? t(key + 'Bed', { victim: joinNames(pv.bedVictims.map(who)), n: pv.hits.length, f: Engine.SKY.FUSE }) : t(key, { n: pv.hits.length, f: Engine.SKY.FUSE }));
         if (pv.tnts.length) parts.push(t('sky.pvTntHit', { n: pv.tnts.length }));
+        if (pv.shooters.length) parts.push(t('sky.pvShot', { owner: joinNames(pv.shooters.map(who)) }));
+        else if (pv.cooling.length) parts.push(t('sky.pvCooling', { owner: joinNames(pv.cooling.map(who)) }));
       } else if (aim) parts.push(t('reason.launch'));
       else if (it.at == null && isOriginCell(st, cellIdxOf(st, game.hover), cells || pendingCells(st)) && launchOrigins(st).indexOf(cellIdxOf(st, game.hover)) < 0) parts.push(t('sky.pvFrom'));
     } else if (it) {
@@ -3529,6 +3537,14 @@
       } else if (at) parts.push(t('sky.pvObsidian', { n: Engine.SKY.OBSIDIAN_LIFE - 1 }));
     }
     if (cells) turretDanger(st, cells).owners.forEach(function (q) { parts.push(t('sky.pvDanger', { owner: who(q) })); });
+    if (!parts.length && !cells && !it) {
+      var hc = cellIdxOf(st, game.hover);
+      if (hc >= 0 && st.sky.item[hc] === IT.TURRET && st.board[hc] >= 0) {
+        var to = st.board[hc], tg = Engine.turretTarget(st, to, hc);
+        parts.push(t(st.sky.cool[hc] > 0 ? 'sky.pvTurretCool' : 'sky.pvTurretReady', { owner: who(to), n: st.sky.ammo[hc] }));
+        if (!(st.sky.cool[hc] > 0)) parts.push(tg >= 0 ? t('sky.pvTurret', { victim: who(targetOwner(st, to, tg)) }) : t('sky.pvTurretIdle'));
+      }
+    }
     if (!parts.length) return '';
     return cells ? t('preview.here', { s: parts.join(t('list.sep')) }) : parts.join(t('list.sep'));
   }
@@ -3566,9 +3582,11 @@
       pill('em', 'item.emTitle', '💚', owner.em || 0, inc.e) + '</div></div></div>';
     var btns = SHOP.map(function (k) {
       var on = !!game.item && game.item.k === k, cost = Engine.ITEM_COST[k], poor = !Engine.canPay(owner, cost) || (isLaunch(k) && !owner.bed);
+      var full = k === Engine.ITEM.TURRET && Engine.turretsOf(st, owner.index) >= Engine.SKY.TURRET_MAX;
+      if (full) poor = true;
       return '<button type="button" class="item-btn' + (on ? ' on' : '') + (poor ? ' poor' : '') + '" data-k="' + k + '"' +
         (active && (!poor || on) ? '' : ' disabled') +
-        ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[k])) + '" aria-pressed="' + on + '">' +
+        ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[k]) + (full ? t('list.sep') + t('reason.turretMax') : '')) + '" aria-pressed="' + on + '">' +
         '<i aria-hidden="true">' + ITEM_ICON[k] + '</i><span>' + escapeHtml(itemName(k)) + '</span><b>' + costText(cost) + '</b></button>';
     }).join('');
     var html = top + '<div class="items-grp">' + btns + '</div><div class="items-desc">' + escapeHtml(itemDescDefault()) + '</div>';
@@ -3805,7 +3823,11 @@
     var extra = '';
     if (game.state.sky) {
       game.pending = null;
+      var prevItem = game.item;
       game.item = move.item ? Engine.cleanItem(move.item) : null;
+      // 提示没带东西时，留着自己已经选好的东西（选好的位置在新棋子下还合规则才留）
+      if (!move.item && prevItem && (prevItem.at == null ||
+          Engine.skyItemCheck(game.state, game.state.current, prevItem, Engine.placementIndices(game.state, move.piece, move.orient, move.x, move.y)) === null)) game.item = prevItem;
       if (game.item && !isLaunch(game.item.k) && game.state.board[game.item.at] !== game.state.current) game.item.hint = true;
       if (move.item) extra = t('list.sep') + t('item.ready', { item: itemLabel(move.item.k) });
     }

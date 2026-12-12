@@ -510,7 +510,7 @@
       Engine.skyLaunches(state, qi).forEach(function (L) {
         var f = Engine.skyFlight(state, qi, IT.TNT, L.at, L.dir);
         if (!f) return;
-        var near = Engine.skyArea(state, f.land, 1).some(function (x) { return pl.bedCells.indexOf(x) >= 0; });
+        var near = Engine.skyBedVictims(state, qi, f.land).indexOf(p) >= 0;
         if (!near) return;
         threatened = true;
         lands.push(f.land);
@@ -565,7 +565,7 @@
     var c = Engine.ITEM_COST[k];
     return (c.c || 0) * COST_W.c + (c.d || 0) * COST_W.d + (c.e || 0) * COST_W.e;
   }
-  // 在 c 爆炸（3×3）对 p 值多少：敌方方块、炮塔、资源格、敌方 TNT，最值钱的是床
+  // 在 c 爆炸（3×3；床在 5×5 里就算）对 p 值多少：敌方方块、炮塔、资源格、敌方 TNT，最值钱的是床
   function boomValue(state, p, c) {
     var board = state.board, sky = state.sky, v = 0, area = Engine.skyArea(state, c, 1);
     area.forEach(function (x) {
@@ -575,10 +575,7 @@
       if (sky.obs[x] > 1) { v += 0.4; return; }
       v += 1 + (sky.item[x] === IT.TURRET ? 3 : 0) + (sky.land[x] === LAND.DIA || sky.land[x] === LAND.EM ? 2 : 0);
     });
-    state.players.forEach(function (q, qi) {
-      if (qi === p || !q.bed || !q.bedCells.some(function (b) { return area.indexOf(b) >= 0; })) return;
-      v += q.bedHp <= 1 ? 40 : 16;
-    });
+    Engine.skyBedVictims(state, p, c).forEach(function (qi) { v += state.players[qi].bedHp <= 1 ? 40 : 16; });
     return v;
   }
   // 在 c 染色（3×3）对 p 值多少：敌方方块一进一出，资源格、炮塔另算
@@ -591,14 +588,14 @@
     });
     return v;
   }
-  // TNT 落在 c，能不能撑到爆炸：射程里有敌方炮塔就多半会被打掉
+  // TNT 落在 c，能不能撑到爆炸：射程里有没在装填的敌方炮塔就多半会被打掉（装填中的下回合不开炮，正好趁这个空当）
   function tntSurvive(state, p, c) {
     var sky = state.sky, board = state.board, shot = false;
-    Engine.skyArea(state, c, SKY.TURRET_RANGE).forEach(function (x) { if (sky.item[x] === IT.TURRET && board[x] >= 0 && board[x] !== p && sky.ammo[x] > 0) shot = true; });
+    Engine.skyArea(state, c, SKY.TURRET_RANGE).forEach(function (x) { if (sky.item[x] === IT.TURRET && board[x] >= 0 && board[x] !== p && sky.ammo[x] > 0 && !(sky.cool[x] > 0)) shot = true; });
     return shot ? 0.15 : 1;
   }
   // 从床发射的最好一件（新棋子 cells 算作已经放下）：{ item, value }（value 已扣掉价钱）
-  function skyLaunchItem(state, p, cells) {
+  function skyLaunchItem(state, p, cells, rng) {
     var pl = state.players[p], board = state.board, best = { item: null, value: 0 };
     if (!pl.bed) return best;
     var put = cells.filter(function (c) { return board[c] === Engine.EMPTY; });
@@ -610,7 +607,7 @@
         if (!f) return;
         var raw = k === IT.PAINT ? paintValue(state, p, f.land) : boomValue(state, p, f.land) * (k === IT.TNT ? 0.75 * tntSurvive(state, p, f.land) : 1);
         if (raw < 1.5) return;
-        var v = raw - costOf(k);
+        var v = raw - costOf(k) + (rng ? rng() * 0.05 : 0);     // 同样好的几个发射：随机挑，免得总挑编号小（偏某个方位）的那个
         if (v > best.value) best = { item: { k: k, at: L.at, dir: L.dir }, value: v };
       });
     });
@@ -618,9 +615,9 @@
     return best;
   }
   // 放在方块上的最好一件（黑曜石 / 炮塔，按现在的局面算一次）：{ item, value }
-  function skyStaticItem(state, p, ctx) {
+  function skyStaticItem(state, p, ctx, rng) {
     var pl = state.players[p], board = state.board, sky = state.sky, n = state.topo.n, best = { item: null, value: 0 }, i;
-    var canObs = Engine.canPay(pl, Engine.ITEM_COST[IT.OBSIDIAN]), canTur = Engine.canPay(pl, Engine.ITEM_COST[IT.TURRET]);
+    var canObs = Engine.canPay(pl, Engine.ITEM_COST[IT.OBSIDIAN]), canTur = Engine.canPay(pl, Engine.ITEM_COST[IT.TURRET]) && Engine.turretsOf(state, p) < SKY.TURRET_MAX;
     if (!canObs && !canTur) return best;
     var bedD = pl.bed ? skyField(state, pl.bedCells) : null, threat = 0.35 + 0.65 * ctx.phase;
     for (i = 0; i < n; i++) {
@@ -632,7 +629,7 @@
         else if (bedD && bedD[i] <= 1) v += 1.6; else if (bedD && bedD[i] <= 2) v += 0.8;
         if (sky.land[i] === LAND.DIA || sky.land[i] === LAND.EM) v += 1.5;
         if (sky.item[i] === IT.TURRET) v += 1.2;
-        v = v * threat + 2.2 * ctx.danger[i] - costOf(IT.OBSIDIAN);
+        v = v * threat + 2.2 * ctx.danger[i] - costOf(IT.OBSIDIAN) + (rng ? rng() * 0.05 : 0);   // 同分随机挑，不偏方位
         if (v > best.value) best = { item: { k: IT.OBSIDIAN, at: i }, value: v };
       }
       if (canTur && !sky.item[i]) {
@@ -640,7 +637,7 @@
         Engine.skyArea(state, i, SKY.TURRET_RANGE).forEach(function (x) { if (board[x] >= 0 && board[x] !== p) cnt++; });
         if (cnt < 2 && !ctx.lands.length) continue;
         var cover = ctx.lands.some(function (l) { return Engine.skyArea(state, l, SKY.TURRET_RANGE).indexOf(i) >= 0; });
-        var tv = Math.min(cnt, SKY.TURRET_AMMO) * 0.95 + (bedD && bedD[i] <= 6 ? 1 : 0) + (cover ? 8 : 0) - 1.4 * ctx.danger[i] - costOf(IT.TURRET);
+        var tv = Math.min(cnt, SKY.TURRET_AMMO) * 0.95 + (bedD && bedD[i] <= 6 ? 1 : 0) + (cover ? 8 : 0) - 1.4 * ctx.danger[i] - costOf(IT.TURRET) + (rng ? rng() * 0.05 : 0);
         if (tv > best.value) best = { item: { k: IT.TURRET, at: i }, value: tv };
       }
     }
@@ -656,10 +653,8 @@
     u += 3.5 * (inc.d + inc.e) + 0.2 * pl.coins + 0.5 * pl.dia + 0.6 * pl.em;
     for (i = 0; i < n; i++) {
       if (!(sky.fuse[i] > 0) || sky.owner[i] === q) continue;
-      Engine.skyArea(state, i, 1).forEach(function (x) {
-        if (board[x] === q && sky.obs[x] <= 1) u -= 0.6;
-        if (pl.bed && pl.bedCells.indexOf(x) >= 0) u -= 6;
-      });
+      Engine.skyArea(state, i, 1).forEach(function (x) { if (board[x] === q && sky.obs[x] <= 1) u -= 0.6; });
+      if (pl.bed && Engine.skyBedVictims(state, sky.owner[i], i).indexOf(q) >= 0) u -= 12;
     }
     return u;
   }
@@ -683,7 +678,7 @@
     if (level === 'easy') {
       var m0 = moves[Math.floor(rng() * moves.length)];
       if (rng() < 0.4) {
-        var a = skyLaunchItem(state, p, moveIndices(state, m0)), b = skyStaticItem(state, p, ctx);
+        var a = skyLaunchItem(state, p, moveIndices(state, m0), rng), b = skyStaticItem(state, p, ctx, rng);
         return withItem(m0, (a.value >= b.value ? a : b).item);
       }
       return withItem(m0, null);
@@ -694,9 +689,9 @@
     });
     scored.sort(function (x, y) { return y.q - x.q; });
     var top = scored.slice(0, SKY_TOP[level] || 12);
-    var st = skyStaticItem(state, p, ctx);
+    var st = skyStaticItem(state, p, ctx, rng);
     top.forEach(function (c) {
-      var li = skyLaunchItem(state, p, c.cells);
+      var li = skyLaunchItem(state, p, c.cells, rng);
       var bi = li.value >= st.value ? li : st;
       c.item = bi.item;
       c.q2 = c.q + bi.value;
