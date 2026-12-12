@@ -1954,7 +1954,9 @@
     view3d: true,
     tableEnv: 'study',
     // 空岛床战 4 人局：2v2 组队
-    skyTeams: false
+    skyTeams: false,
+    // 空岛床战：轮到别人时镜头转过去
+    skyFollow: true
   };
 
   function loadPrefs() {
@@ -1990,6 +1992,7 @@
     if (I18n.LANGS.some(function (l) { return l.code === saved.lang; })) p.lang = saved.lang;
     if (typeof saved.view3d === 'boolean') p.view3d = saved.view3d;
     if (saved.skyTeams === true) p.skyTeams = true;
+    if (saved.skyFollow === false) p.skyFollow = false;
     if (typeof saved.tableEnv === 'string' && /^[a-z0-9-]{1,24}$/.test(saved.tableEnv)) p.tableEnv = saved.tableEnv;
     return p;
   }
@@ -2192,6 +2195,8 @@
     boardVariant($('board-variant'), 'board-variant', mode, false);
     $('mode-note').textContent = t('modeNote.' + cardOf(mode));
     $('opt-hints').checked = prefs.hints;
+    $('opt-follow').checked = prefs.skyFollow;
+    $('follow-opt').hidden = mode !== 'siege';
     $('opt-sound').checked = prefs.sound;
     $('opt-speed').value = prefs.speed;
     $('opt-dark').checked = prefs.theme === 'dark';
@@ -2985,13 +2990,9 @@
       return;
     }
     var pl = cur();
+    skyTurnCam(first);
     if (canAct()) {
       game.viewPlayer = null;
-      // 空岛床战：换了一位真人（同屏轮流）就把视口移到他那边
-      if (st.sky && game.camFor !== st.current) {
-        if (!first) camCenterOn(camFocusCells(st.current), true);
-        game.camFor = st.current;
-      }
       computeAnchors();
       game.anchorsT0 = performance.now();
       if (ANCHOR_MS) animate();
@@ -3021,7 +3022,8 @@
     cancelAI();
     if (game.paused || game.touring || !isLocalAITurn()) return;
     var token = game.aiToken;
-    var delay = SPEED_MS[prefs.speed] || SPEED_MS.normal;
+    var delay = (SPEED_MS[prefs.speed] || SPEED_MS.normal) + (game.turnCamDelay || 0);
+    game.turnCamDelay = 0;
     // 大师 / 大模型马上开始算，用时算进电脑速度里
     if (cur().level === 'expert' || cur().level === 'llm') {
       runLocalThink(token, delay);
@@ -3488,7 +3490,7 @@
       var x = i % cols, y = Math.floor(i / cols);
       return x >= cam.x && x < cam.x + cam.n && y >= cam.y && y < cam.y + cam.n;
     });
-    if (!seen) camCenterOn(cells, true);
+    if (!seen) { camCenterOn(cells, true); game.fxCamAt = performance.now(); }
   }
 
   // 没在试放时，提示栏说明这种玩法：机关阵的炸弹（场上几颗、点着几颗、还能补几颗）、空岛床战的回合
@@ -3503,6 +3505,9 @@
   }
 
   function afterAction() {
+    // 空岛床战：别人（电脑 / 联机的对手）刚下的棋子不在视口里，就先移过去看一眼
+    var st0 = game.state, la = st0.actions[st0.actions.length - 1];
+    if (st0.sky && la && la.type === 'place' && st0.lastMove && !isMine(st0.players[la.player]) && prefs.skyFollow) camShow(cellsToIdx(st0, st0.lastMove.cells));
     var notes = processEvents();
     saveGame();
     onTurnStart(false);
@@ -3564,6 +3569,8 @@
       if (prefix && placed && game.state.lastMove) {
         game.anim = { cells: cellsToIdx(game.state, game.state.lastMove.cells), player: game.state.lastMove.player, t0: performance.now() };
         sound('place', true);
+        // 空岛床战：对手刚下的棋子不在视口里就移过去看一眼
+        if (game.state.sky && prefs.skyFollow && !isMine(game.state.players[game.state.lastMove.player])) camShow(cellsToIdx(game.state, game.state.lastMove.cells));
       }
     }
     if (!prefix) {
@@ -4559,7 +4566,10 @@
     if (!st || !st.sky) { v.camera = null; return; }
     v.camera = { x: 0, y: 0, n: camCells(v.css || 600, st.topo.cols), css: v.css };
     var own = ownPlayers(), p = own.length ? own[0] : st.current;
-    game.camFor = canAct() ? st.current : -1;
+    game.camFor = st.current;
+    game.camMem = {};
+    clearTimeout(game.turnCamTimer);
+    turnCardClear();
     camCenterOn(camFocusCells(p), false);
     missionCheck(true);
   }
@@ -4613,6 +4623,81 @@
     var n = game.threatAt = ((game.threatAt == null ? -1 : game.threatAt) + 1) % list.length;
     camCenterOn([list[n].cell], true);
     toast(t('sky.threatAt', { i: n + 1, n: list.length, d: list[n].d }));
+  }
+  // 🎥 换人时的镜头转场：轮到别人（电脑、联机对手、同屏的另一位）就先停一下让刚才的爆炸看清，
+  //   再滑到他那边（床，床没了就是他的方块），中间弹一张「谁的回合」卡；轮回自己时回到自己上回离开时看的地方
+  var FOLLOW_HOLD = { quiet: 300, fx: 950, slide: 450 };
+  var FOLLOW_SPEED = { fast: 0.45, normal: 1, slow: 1.3 };
+  function skyTurnCam(first) {
+    var st = game.state, cam = skyCam();
+    if (!st.sky || !cam || st.over) return;
+    var p = st.current, prev = game.camFor;
+    game.camMem = game.camMem || {};
+    if (prev === p) return;
+    if (prev >= 0 && st.players[prev] && isMine(st.players[prev])) {
+      var at = game.camTo || cam;
+      game.camMem[prev] = { x: at.x, y: at.y };
+    }
+    game.camFor = p;
+    if (first || isReplay()) return;
+    var mine = isMine(st.players[p]);
+    // 只有一个真人时，轮回自己不用弹卡（提示栏已经写了）；同屏多人才弹
+    var card = !mine || humanCount() > 1;
+    if (!mine && !prefs.skyFollow) return;
+    clearTimeout(game.turnCamTimer);
+    var k = FOLLOW_SPEED[prefs.speed] || 1;                                   // 电脑速度快，转场也快
+    var hold = (game.fxCamAt && performance.now() - game.fxCamAt < 1300 ? FOLLOW_HOLD.fx : FOLLOW_HOLD.quiet) * k;
+    if (!mine && isLocalAITurn()) game.turnCamDelay = hold + FOLLOW_HOLD.slide * k;   // 电脑等镜头到了再下
+    game.turnCamTimer = setTimeout(function () {
+      if (game.state !== st || st.current !== p || st.over || !skyCam()) return;
+      if (card) turnCard(p);
+      if (game.pan || game.edge || mini.drag) return;                          // 正在自己拖着看：不抢镜头
+      var mem = mine && game.camMem[p];
+      if (mem) camGo(mem, true); else camCenterOn(camFocusCells(p), true);
+    }, mine ? FOLLOW_HOLD.quiet : hold);
+  }
+  // 「谁的回合」卡：棋盘上方中间滑进来，一秒多后淡出
+  var turnCardTimer = 0;
+  function turnCard(p) {
+    var st = game.state, pl = st.players[p], el = $('sky-turn');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'sky-turn';
+      el.className = 'sky-turn';
+      el.setAttribute('aria-hidden', 'true');
+      $('board-wrap').appendChild(el);
+    }
+    el.textContent = '';
+    el.style.setProperty('--pc', colorVar(pl));
+    var dot = document.createElement('i'), tx = document.createElement('span');
+    tx.textContent = isMine(pl) && humanCount() === 1 ? t('sky.turnYou') : t('sky.turnOf', { name: nameOf(pl) });
+    el.appendChild(dot);
+    el.appendChild(tx);
+    if (st.teams) {
+      var tm = document.createElement('b');
+      tm.className = 'team t' + st.teams[p];
+      tm.textContent = t('sky.teamTag', { t: 'AB'[st.teams[p]] });
+      el.appendChild(tm);
+    }
+    el.hidden = false;
+    el.classList.remove('show');
+    void el.offsetWidth;
+    el.classList.add('show');
+    clearTimeout(turnCardTimer);
+    turnCardTimer = setTimeout(function () {
+      el.classList.remove('show');
+      turnCardTimer = setTimeout(function () { el.hidden = true; }, 350);
+    }, 1400);
+  }
+  function turnCardClear() {
+    clearTimeout(turnCardTimer);
+    var el = $('sky-turn');
+    if (el) { el.classList.remove('show'); el.hidden = true; }
+  }
+  function toggleFollow() {
+    prefs.skyFollow = !prefs.skyFollow;
+    savePrefs();
+    toast(t(prefs.skyFollow ? 'sky.followOn' : 'sky.followOff'));
   }
   function camCenterOn(cells, smooth) {
     var cam = skyCam(), st = game.state;
@@ -7137,6 +7222,7 @@
         if (/^[1-9]$/.test(k) && SHOP[+k - 1] != null) { e.preventDefault(); pickItem(SHOP[+k - 1]); return; }
         if (k === 'b') { camToBed(); return; }
         if (k === 't') { camToThreat(); return; }
+        if (k === 'c') { toggleFollow(); return; }
       }
       if (k === 'r') { rotate(e.shiftKey ? -1 : 1); return; }
       if (k === 'f') { flip(); return; }
@@ -7267,6 +7353,7 @@
       if (s.type === 'ai' && s.level === 'llm' && el.name !== 'seat-type-' + i) ensureLLMSetup(s.model);
     });
     $('opt-hints').addEventListener('change', function (e) { prefs.hints = e.target.checked; savePrefs(); });
+    $('opt-follow').addEventListener('change', function (e) { prefs.skyFollow = e.target.checked; savePrefs(); });
     $('opt-sound').addEventListener('change', function (e) { prefs.sound = e.target.checked; savePrefs(); });
     $('opt-speed').addEventListener('change', function (e) { prefs.speed = e.target.value; savePrefs(); });
     $('opt-dark').addEventListener('change', function (e) { setTheme(e.target.checked); });
