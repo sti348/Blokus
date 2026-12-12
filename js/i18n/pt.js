@@ -746,6 +746,7 @@
   'sky.paint': "🎨 {name} pintou 🧱×{n}",
   'sky.shotTnt': "🗼 A torre de {name} derrubou a TNT de {victim}",
   'sky.minimap': "Minimapa: clique ou arraste para olhar ali",
+  'rules.siegeIslesHtml': "<p><b>Ilhas aleatórias</b>: cada partida cria um arquipélago novo. As ilhas-base, as camas e a torre inicial não mudam; a ilha central 💚, as ilhotas 💎 / 💚 e as ilhotas de passagem mudam de lugar, tamanho e forma em cada partida. O mapa continua simétrico e cada jogador tem uma ilhota 💎 perto da sua cama.</p>",
   'sky.pvElastic': "🌀 destruiria 🧱×{n} inimigos",
   'sky.pvElasticBed': "🌀 atingiria a cama de {victim} e 🧱×{n}",
   'sky.pvTntHit': "destrói 🧨×{n} inimigas",

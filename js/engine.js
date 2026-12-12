@@ -1035,6 +1035,8 @@
     };
     if (height) cfg.height = height;
     if ((m.infect || m.siege) && opts && Number.isInteger(opts.seed) && opts.seed > 0) cfg.seed = opts.seed;
+    // 空岛床战：skyMap 1 = 按种子随机生成群岛（没有这一项就是经典地图，老的对局记录照样重放）
+    if (m.siege && opts && opts.skyMap === 1 && cfg.seed) cfg.skyMap = 1;
     return cfg;
   }
 
@@ -1145,8 +1147,120 @@
     return { land: land, homes: homes, beds: beds, turrets: turrets };
   }
 
+  // 随机群岛（config.skyMap === 1，按 config.seed 生成，每局不同）：基地岛、床、开局炮塔和经典图一样，
+  //   中央 💚 岛、跨中线的 💎 岛（2 人）/ 边上的 💎 岛（4 人）、各家的 💎 / 💚 小岛和跳板小岛的位置、大小、形状都随机；
+  //   生成时整张图照样左右对称（2 人）/ 转 90° 对称（4 人），岛和岛之间至少隔两格虚空，每家离床不远处至少有一座 💎 岛。
+  var SKY_ISLES = {
+    2: { dia: [3, 4], em: [1, 2], steps: [2, 4], shared: [1, 2] },
+    4: { dia: [2, 3], em: [1, 2], steps: [2, 3], shared: [0, 1] }
+  };
+  function skyIsles(size, n, seed) {
+    var rnd = seededRandom(seed), ri = function (a, b) { return a + Math.floor(rnd() * (b - a + 1)); };
+    var K = n === 2 ? 2 : 4, c = size / 2, cfgI = SKY_ISLES[K], GAP = 2;
+    var tf = n === 2 ? function (x, y, r) { return r ? [size - 1 - x, y] : [x, y]; } : function (x, y, r) { return rot90(size, x, y, r); };
+    for (var attempt = 0; attempt < 30; attempt++) {
+      var land = new Uint8Array(size * size), id = new Int16Array(size * size).fill(-1), nid = 0, homes = [], beds = [], turrets = [], r;
+      // cells：[[x, y, 地形]]（第 0 家的坐标）；shared：转出来的几份是同一座岛（跨在对称轴上）。放得下就放上去，返回 true
+      var put = function (cells, shared, force) {
+        var copies = [];
+        for (var rr = 0; rr < K; rr++) copies.push(cells.map(function (q) { var t = tf(q[0], q[1], rr); return [t[0], t[1], q[2]]; }));
+        if (shared) {
+          var seen = {}, one = [];
+          copies.forEach(function (cp) { cp.forEach(function (q) { var k = q[1] * size + q[0]; if (!seen[k]) { seen[k] = 1; one.push(q); } }); });
+          copies = [one];
+        }
+        var tmp = {}, ids = copies.map(function (cp, k) { return nid + k; });
+        for (var k = 0; k < copies.length; k++) {
+          for (var j = 0; j < copies[k].length; j++) {
+            var x = copies[k][j][0], y = copies[k][j][1];
+            if (x < 0 || y < 0 || x >= size || y >= size) return false;
+            if (force) continue;
+            for (var yy = Math.max(0, y - GAP); yy <= Math.min(size - 1, y + GAP); yy++) {
+              for (var xx = Math.max(0, x - GAP); xx <= Math.min(size - 1, x + GAP); xx++) {
+                var ii = yy * size + xx, other = id[ii] >= 0 ? id[ii] : tmp[ii];
+                if (other != null && other !== ids[k]) return false;
+              }
+            }
+          }
+          copies[k].forEach(function (q) { tmp[q[1] * size + q[0]] = ids[k]; });
+        }
+        copies.forEach(function (cp, k) {
+          cp.forEach(function (q) { var i = q[1] * size + q[0]; land[i] = Math.max(land[i], q[2]); id[i] = ids[k]; });
+        });
+        nid += copies.length;
+        return true;
+      };
+      // 长方形（切掉四个角 cut 格），res 个资源格放在中间
+      var blob = function (x0, y0, w, h, cut, kind, res) {
+        var out = [], cx = x0 + (w - 1) / 2, cy = y0 + (h - 1) / 2, mid = [];
+        for (var y = y0; y < y0 + h; y++) for (var x = x0; x < x0 + w; x++) {
+          if (cut && Math.min(x - x0, x0 + w - 1 - x) + Math.min(y - y0, y0 + h - 1 - y) < cut) continue;
+          out.push([x, y, LAND.LAND]);
+        }
+        out.slice().sort(function (a, b) { return (Math.abs(a[0] - cx) + Math.abs(a[1] - cy)) - (Math.abs(b[0] - cx) + Math.abs(b[1] - cy)) || a[1] - b[1] || a[0] - b[0]; })
+          .slice(0, res).forEach(function (q) { q[2] = kind; mid.push(q); });
+        return out;
+      };
+      var count = function (cells, kind) { return cells.filter(function (q) { return q[2] === kind; }).length; };
+      // 基地岛和床（和经典图一样）
+      for (r = 0; r < K; r++) {
+        var hc = [], hx0 = 1, hy0 = n === 2 ? 4 : 1, bx = n === 2 ? [[4, 7], [4, 8]] : [[4, 4], [5, 4]], tu = n === 2 ? [6, 8] : [7, 6];
+        for (var y = hy0; y < hy0 + 8; y++) for (var x = hx0; x < hx0 + 8; x++) {
+          if (Math.min(x - hx0, hx0 + 7 - x) + Math.min(y - hy0, hy0 + 7 - y) < 1) continue;
+          var t = tf(x, y, r), i = t[1] * size + t[0];
+          land[i] = LAND.LAND; id[i] = nid; hc.push(i);
+        }
+        nid++;
+        homes.push(hc);
+        beds.push(bx.map(function (b) { var t = tf(b[0], b[1], r); return t[1] * size + t[0]; }));
+        var tt = tf(tu[0], tu[1], r); turrets.push(tt[1] * size + tt[0]);
+      }
+      var bedX = n === 2 ? 4 : 4.5, bedY = n === 2 ? 7.5 : 4;
+      // 中央岛：对称轴上（2 人：上下位置随机；4 人：正中间），中间 4 格 💚，形状是切角长方形或十字
+      var hw = ri(3, 5), hh = n === 2 ? ri(3, 4) : hw, cyC = n === 2 ? ri(14 + hh, size - 3 - hh) : c, cross = rnd() < 0.35;
+      var mid = blob(c - hw, cyC - hh, 2 * hw, 2 * hh, cross ? 0 : ri(1, 2), LAND.LAND, 0);
+      if (cross) mid = mid.filter(function (q) { var dx = Math.min(q[0] - (c - hw), c + hw - 1 - q[0]), dy = Math.min(q[1] - (cyC - hh), cyC + hh - 1 - q[1]); return dx >= Math.floor(hw / 2) || dy >= Math.floor(hh / 2); });
+      mid.forEach(function (q) { if ((q[0] === c - 1 || q[0] === c) && (q[1] === cyC - 1 || q[1] === cyC)) q[2] = LAND.EM; });
+      if (n === 4) mid = mid.filter(function (q) { return q[0] < c && q[1] < c; });   // 转四份正好拼成一整座
+      put(mid, true, true);
+      // 跨对称轴的 💎 岛（2 人：中线上；4 人：每条边的中间）
+      var wantShared = ri(cfgI.shared[0], cfgI.shared[1]), placed = 0;
+      for (var tr = 0; tr < 60 && placed < wantShared; tr++) {
+        var sw = ri(2, 3), sh = ri(3, 5), sy = ri(1, size - 1 - sh);
+        if (n === 4) sy = ri(1, 4);
+        var isl = blob(c - sw, sy, 2 * sw, sh, 1, LAND.LAND, 0);
+        isl.forEach(function (q) { if ((q[0] === c - 1 || q[0] === c) && q[1] === sy + Math.floor((sh - 1) / 2)) q[2] = LAND.DIA; });
+        if (n === 2) { if (put(isl, true)) placed++; }
+        else if (put(isl, false)) placed++;
+      }
+      // 各家自己的小岛：先在离床不远处放一座 💎 岛，再放其余的 💎、💚 和跳板小岛
+      var lim = n === 2 ? c - 3 : c - 2, dia = 0, wantDia = ri(cfgI.dia[0], cfgI.dia[1]), em = 0, wantEm = ri(cfgI.em[0], cfgI.em[1]), steps = 0, wantSteps = ri(cfgI.steps[0], cfgI.steps[1]);
+      var tryIsle = function (kind, res, near) {
+        for (var k = 0; k < 120; k++) {
+          var w = ri(2, 4), h = ri(2, 4);
+          if (kind !== LAND.LAND && w * h < 6) { w = 3; h = 3; }
+          var x0 = ri(1, lim - w + 1), y0 = ri(1, (n === 2 ? size - 2 : lim) - h + 1);
+          var dx = Math.max(Math.abs(x0 + (w - 1) / 2 - bedX), Math.abs(y0 + (h - 1) / 2 - bedY));
+          if (near && (dx > 11 || dx < 6)) continue;
+          var isl = blob(x0, y0, w, h, w * h >= 12 ? 1 : 0, kind, res);
+          if (put(isl, false)) return count(isl, kind) || 1;
+        }
+        return 0;
+      };
+      dia += tryIsle(LAND.DIA, 1, true);
+      if (!dia) continue;
+      for (var g = 0; g < 8 && dia < wantDia; g++) dia += tryIsle(LAND.DIA, wantDia - dia >= 2 && rnd() < 0.4 ? 2 : 1, false);
+      for (g = 0; g < 8 && em < wantEm; g++) em += tryIsle(LAND.EM, 1, false);
+      for (g = 0; g < 10 && steps < wantSteps; g++) steps += tryIsle(LAND.LAND, 0, false) ? 1 : 0;
+      var all = [].slice.call(land), nd = all.filter(function (v) { return v === LAND.DIA; }).length, ne = all.filter(function (v) { return v === LAND.EM; }).length;
+      if (dia < cfgI.dia[0] || em < 1 || nd < 8 || ne < 4) continue;
+      return { land: land, homes: homes, beds: beds, turrets: turrets };
+    }
+    return null;
+  }
+
   function skySetup(state) {
-    var topo = state.topo, size = topo.cols, n = state.players.length, map = skyMap(size, n === 2 ? 2 : 4), N = topo.n;
+    var topo = state.topo, size = topo.cols, n = state.players.length, isl = state.skyMap === 1 && state.seed ? skyIsles(size, n === 2 ? 2 : 4, state.seed) : null, map = isl || skyMap(size, n === 2 ? 2 : 4), N = topo.n;
     var sky = state.sky = {
       land: map.land,
       home: new Int8Array(N).fill(-1),
@@ -1156,7 +1270,8 @@
       owner: new Int8Array(N).fill(-1),     // TNT 是谁的
       obs: new Int8Array(N),                // 黑曜石：> 0 是黑曜石，再挨 obs - 1 次爆炸还在
       round: 1,
-      rounds: SKY.ROUNDS[n] || 26
+      rounds: SKY.ROUNDS[n] || 26,
+      isles: !!isl   // 随机群岛
     };
     state.players.forEach(function (pl, p) {
       var r = p;
@@ -1616,6 +1731,7 @@
     }
     if (MODES[mode].siege) {
       if (Number.isInteger(config.seed)) state.seed = config.seed;
+      if (config.skyMap === 1) state.skyMap = 1;
       skySetup(state);
       var ev0 = skyTurnStart(state, 0);
       ev0.forEach(function (e) { e.at = 0; e.phase = 'start'; state.events.push(e); });
@@ -2077,6 +2193,7 @@
     LAND: LAND,
     SKY: SKY,
     skyArea: skyArea,
+    skyIsles: skyIsles,
     skyAnchors: skyAnchors,
     skyItemCheck: skyItemCheck,
     skyIncome: skyIncome,

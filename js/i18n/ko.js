@@ -733,6 +733,7 @@
   'sky.paint': "🎨 {name}: 🧱×{n} 염색",
   'sky.shotTnt': "🗼 {name}의 포탑이 {victim}의 TNT를 격추",
   'sky.minimap': "미니맵: 클릭하거나 드래그해서 그곳 보기",
+  'rules.siegeIslesHtml': "<p><b>무작위 군도</b>: 판마다 새 군도가 만들어집니다. 본진 섬, 침대, 시작 포탑은 그대로이고, 가운데 💚 섬과 💎 / 💚 작은 섬, 징검다리 섬은 판마다 위치·크기·모양이 바뀝니다. 지도는 여전히 대칭이고, 모두 침대 가까이에 💎 작은 섬이 하나씩 있습니다.</p>",
   'sky.pvElastic': "🌀 적 🧱×{n} 파괴",
   'sky.pvElasticBed': "🌀 {victim}의 침대와 🧱×{n} 명중",
   'sky.pvTntHit': "적 🧨×{n} 파괴",

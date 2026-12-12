@@ -733,6 +733,7 @@
   'sky.paint': "🎨 {name} 染走了 🧱×{n}",
   'sky.shotTnt': "🗼 {name} 的炮塔打掉了 {victim} 的 TNT",
   'sky.minimap': "小地图：点击或拖动去看那里",
+  'rules.siegeIslesHtml': "<p><b>随机群岛</b>：每局都重新生成一片群岛。基地岛、床和开局的炮塔不变；中央 💚 岛、💎 / 💚 小岛和跳板小岛的位置、大小、形状每局都不一样。地图照样对称，每家离床不远都有一座 💎 岛。</p>",
   'sky.pvElastic': "🌀 会炸掉敌方 🧱×{n}",
   'sky.pvElasticBed': "🌀 会炸到 {victim} 的床和 🧱×{n}",
   'sky.pvTntHit': "炸掉敌方 🧨×{n}",

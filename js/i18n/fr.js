@@ -746,6 +746,7 @@
   'sky.paint': "🎨 {name} peint 🧱×{n}",
   'sky.shotTnt': "🗼 La tourelle de {name} abat la TNT de {victim}",
   'sky.minimap': "Mini-carte : cliquez ou glissez pour regarder là",
+  'rules.siegeIslesHtml': "<p><b>Îles aléatoires</b> : chaque partie crée un nouvel archipel. Les îles de départ, les lits et la tourelle de départ ne changent pas ; l’île centrale 💚, les îlots 💎 / 💚 et les îlots relais changent de place, de taille et de forme à chaque partie. La carte reste symétrique et chacun a un îlot 💎 non loin de son lit.</p>",
   'sky.pvElastic': "🌀 détruirait 🧱×{n} ennemis",
   'sky.pvElasticBed': "🌀 toucherait le lit de {victim} et 🧱×{n}",
   'sky.pvTntHit': "détruit 🧨×{n} ennemies",

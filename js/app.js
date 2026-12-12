@@ -1750,7 +1750,8 @@
     });
     if (entries.length < 2 || !Engine.validCount(mode, entries.length)) return null;
     // 机关阵、推字：每局随机摆字
-    return Engine.buildConfig(mode, entries, { seed: layoutSeed() });
+    // 空岛床战：每局随机生成群岛
+    return Engine.buildConfig(mode, entries, { seed: layoutSeed(), skyMap: 1 });
   }
 
   /* ================= 大师搜索与大模型电脑 ================= */
@@ -2154,7 +2155,7 @@
     // 演示局下的是开局页面选中的棋盘和人数
     var mode = prefs.mode;
     var n = seatCount(mode);
-    demo.state = Engine.createGame(Engine.buildConfig(mode, Engine.MODES[mode].seats.slice(0, n).map(function (s, i) { return { seat: i }; }), { seed: layoutSeed() }));
+    demo.state = Engine.createGame(Engine.buildConfig(mode, Engine.MODES[mode].seats.slice(0, n).map(function (s, i) { return { seat: i }; }), { seed: layoutSeed(), skyMap: 1 }));
     demo.anim = null;
     demo.mode = mode;
     $('demo-label').innerHTML = modeIcon(mode) + '<b>' + escapeHtml(modeLabel(mode)) + '</b>';

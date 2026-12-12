@@ -750,6 +750,7 @@
   'sky.paint': "🎨 {name} painted 🧱×{n}",
   'sky.shotTnt': "🗼 {name}'s turret shot down {victim}'s TNT",
   'sky.minimap': "Minimap: click or drag to look there",
+  'rules.siegeIslesHtml': "<p><b>Random islands</b>: every game builds a new archipelago. Home islands, beds and the starting turret stay the same; the central 💚 island, the 💎 / 💚 islets and the stepping-stone islets change place, size and shape each game. The map is still symmetric, and every player has a 💎 islet not far from their bed.</p>",
   'sky.pvElastic': "🌀 would blow up enemy 🧱×{n}",
   'sky.pvElasticBed': "🌀 would hit {victim}'s bed and 🧱×{n}",
   'sky.pvTntHit': "destroys enemy 🧨×{n}",

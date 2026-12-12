@@ -746,6 +746,7 @@
   'sky.paint': "🎨 {name} färbt 🧱×{n}",
   'sky.shotTnt': "🗼 Das Geschütz von {name} schießt das TNT von {victim} ab",
   'sky.minimap': "Minikarte: klicken oder ziehen, um dorthin zu sehen",
+  'rules.siegeIslesHtml': "<p><b>Zufällige Inseln</b>: Jede Partie baut einen neuen Archipel. Heimatinseln, Betten und der Start-Geschützturm bleiben gleich; die mittlere 💚-Insel, die 💎- / 💚-Inselchen und die Trittstein-Inselchen ändern jedes Mal Lage, Größe und Form. Die Karte bleibt symmetrisch, und jeder hat ein 💎-Inselchen nicht weit vom eigenen Bett.</p>",
   'sky.pvElastic': "🌀 zerstört feindliche 🧱×{n}",
   'sky.pvElasticBed': "🌀 trifft das Bett von {victim} und 🧱×{n}",
   'sky.pvTntHit': "zerstört feindliches 🧨×{n}",

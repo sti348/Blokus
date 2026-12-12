@@ -58,7 +58,7 @@
       var e = { seat: p.seat, name: p.name, type: p.type, level: p.level };
       if (p.model) e.model = p.model;
       return e;
-    }), { seed: rec.seed });
+    }), { seed: rec.seed, skyMap: rec.skyMap });
   }
 
   /**
@@ -97,6 +97,7 @@
       actions: actions
     };
     if (isInt(raw.seed) && raw.seed > 0) rec.seed = raw.seed;   // 机关阵、推字：随机摆字的种子
+    if (raw.skyMap === 1) rec.skyMap = 1;                         // 空岛床战：随机群岛
     var st = Engine.replay(configOf(rec), actions);
     rec.actions = actions.slice(0, st.actions.length);
     return rec;
@@ -114,6 +115,7 @@
       online: !!opts.online,
       players: config.players,
       seed: config.seed,
+      skyMap: config.skyMap,
       actions: actions
     });
   }
