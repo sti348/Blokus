@@ -1621,6 +1621,30 @@ button.items-hp:hover, button.items-hp:focus-visible { background: color-mix(in 
   background: var(--surface-2, rgba(0, 0, 0, .03));
   min-height: 20px;
 }
+/* 空岛床战：🎯 本局挑战（商店下面一行小牌子） */
+.items-missions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; font-size: 11.5px; }
+.im-head { font-weight: 700; color: var(--ink-soft); white-space: nowrap; }
+.im-chip {
+  display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%;
+  padding: 2px 7px; border-radius: 999px;
+  background: var(--surface-2, rgba(0, 0, 0, .04));
+  border: 1px solid rgba(0, 0, 0, .08);
+}
+.im-chip .im-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 14em; }
+.im-chip b { font-variant-numeric: tabular-nums; }
+.im-chip small { color: #c8901a; font-size: 9.5px; letter-spacing: -1px; }
+.im-chip.done { background: rgba(240, 190, 60, .2); border-color: rgba(214, 156, 24, .7); font-weight: 600; }
+.im-chip.done b { color: #2f9a5c; }
+.im-chip.failed { opacity: .5; text-decoration: line-through; }
+@media (max-width: 600px) { .im-chip .im-txt { max-width: 8em; } }
+.ec-mis { display: grid; gap: 3px; font-size: 12.5px; }
+.ec-mis-head { font-weight: 700; }
+.ec-mis-head b { color: #c8901a; }
+.ec-mis ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ec-mis li { display: flex; align-items: center; gap: 6px; }
+.ec-mis li small { margin-left: auto; color: #c8901a; white-space: nowrap; }
+.ec-mis li.failed { opacity: .55; }
+.ec-mis li.failed small { color: var(--ink-soft); }
 .piece-btn[data-cd]::before {
   content: "⏳" attr(data-cd);
   position: absolute; right: 2px; bottom: 1px;

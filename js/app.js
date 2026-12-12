@@ -2991,7 +2991,7 @@
       else if (ev.type === 'bomb') { notes.push(bombNote(st, ev)); sound('boom'); }
       else if (st.sky) { skyNote(st, ev, notes); skyFx(st, ev); skyFeed(st, ev); }
     }
-    if (st.sky) skyRoundFx(st);
+    if (st.sky) { skyRoundFx(st); missionCheck(false); }
     return notes;
   }
 
@@ -3147,6 +3147,47 @@
     else if (left === 1) { skyBanner('⏳', t('sky.bnFinal'), 'warn'); sound('turn'); }
   }
   // 横幅一次一条，排着队播；排太多就丢掉最早没播的
+  /* ---------- 空岛床战：🎯 本局挑战（只有一个真人 / 联机自己的座位时才有） ---------- */
+  function missionSeat() {
+    var st = game.state, mine;
+    if (!st || !st.sky || isReplay()) return -1;
+    mine = skyMine();
+    return mine.length === 1 ? mine[0] : -1;
+  }
+  function missionText(m) {
+    return t('sky.m.' + m.id, { n: m.id === 'fastBed' ? m.by : m.n });
+  }
+  function missionRow(st) {
+    var SS = window.BlokusSkyStats, me = missionSeat();
+    if (!SS || !SS.missionProgress || me < 0) return '';
+    var list = SS.missionProgress(st, me);
+    if (!list.length) return '';
+    var got = 0;
+    list.forEach(function (m) { if (m.done) got += m.stars; });
+    return '<div class="items-missions" role="list" aria-label="' + escapeHtml(t('sky.missions')) + '"><span class="im-head" title="' + escapeHtml(t('sky.missions')) + '">🎯 ' + got + '★</span>' +
+      list.map(function (m) {
+        var state = m.done ? 'done' : m.failed ? 'failed' : '';
+        var prog = m.done ? '✓' : m.failed ? '✗' : m.n > 1 ? m.have + '/' + m.n : '';
+        var tip = missionText(m) + ' · ' + '★'.repeat(m.stars) + (m.done ? ' · ' + t('sky.missionOk') : m.failed ? ' · ' + t('sky.missionFail') : '');
+        return '<span class="im-chip ' + state + '" role="listitem" title="' + escapeHtml(tip) + '"><i aria-hidden="true">' + m.icon + '</i>' +
+          '<span class="im-txt">' + escapeHtml(missionText(m)) + '</span>' + (prog ? '<b>' + prog + '</b>' : '') + '<small aria-hidden="true">' + '★'.repeat(m.stars) + '</small></span>';
+      }).join('') + '</div>';
+  }
+  // 刚完成的挑战弹一条绿色横幅；换局、读档、悔棋后先静悄悄记下已经完成的，不弹
+  function missionCheck(silent) {
+    var SS = window.BlokusSkyStats, st = game.state, me = missionSeat();
+    if (!SS || !SS.missionProgress || me < 0) { game.missionSeen = null; return; }
+    var list = SS.missionProgress(st, me);
+    var seen = game.missionSeen && game.missionSeen.state === st && game.missionSeen.me === me ? game.missionSeen : null;
+    if (!seen) { silent = true; seen = game.missionSeen = { state: st, me: me, done: {} }; }
+    list.forEach(function (m) {
+      if (!m.done || seen.done[m.id]) return;
+      seen.done[m.id] = true;
+      if (silent) return;
+      skyBanner('🎯', t('sky.missionDone', { m: missionText(m), s: '★'.repeat(m.stars) }), 'good');
+      sound('coin');
+    });
+  }
   /* ---------- 空岛床战：右上角的滚动战报（像射击游戏的击杀栏） ---------- */
   var FEED_MAX = 5, FEED_LIFE = 9000;
   function skyFeed(st, ev) {
@@ -4287,6 +4328,7 @@
         '<kbd aria-hidden="true">' + (SHOP.indexOf(k) + 1) + '</kbd><i aria-hidden="true">' + ITEM_ICON[k] + '</i><span>' + escapeHtml(itemName(k)) + '</span><b>' + costText(cost) + '</b></button>';
     }).join('');
     var html = top + '<div class="items-grp">' + btns + '</div><div class="items-desc">' + escapeHtml(itemDescDefault()) + '</div>';
+    html += missionRow(st);
     if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
     var slot = box.querySelector('.mini-slot');
     if (slot && miniCanvas().parentNode !== slot) {
@@ -4309,6 +4351,7 @@
     game.edge = null;
     game.skyRound = null;
     bannerClear();
+    game.missionSeen = null;
     game.pan = null;
     game.threatAt = null;
     if (!st || !st.sky) { v.camera = null; return; }
@@ -4316,6 +4359,7 @@
     var own = ownPlayers(), p = own.length ? own[0] : st.current;
     game.camFor = canAct() ? st.current : -1;
     camCenterOn(camFocusCells(p), false);
+    missionCheck(true);
   }
   // 看一家时对准哪里：床还在就是床，没了就是他的方块
   function camFocusCells(p) {
@@ -4626,6 +4670,7 @@
     game.state = replayWithNotes(game.config, st.actions.slice(0, i));
     game.eventCursor = game.state.events.length;
     feedClear();
+    missionCheck(true);
     game.anim = null;
     saveGame();
     onTurnStart(true);
@@ -5118,7 +5163,7 @@
   }
 
   // 🏆 我的空岛战绩：只有一个真人（或联机时自己）时才记；同一局只算一次，再打开结算框时照上次的画
-  var CAREER_REC = { firstWin: ['🎉', 'end.recFirstWin'], beds: ['🛏️', 'end.recBeds'], blocks: ['💣', 'end.recBlocks'], streak: ['🔥', 'end.recStreak'], fast: ['⚡', 'end.recFast'] };
+  var CAREER_REC = { firstWin: ['🎉', 'end.recFirstWin'], beds: ['🛏️', 'end.recBeds'], blocks: ['💣', 'end.recBlocks'], streak: ['🔥', 'end.recStreak'], fast: ['⚡', 'end.recFast'], allMissions: ['🎯', 'end.recAllMissions'] };
   function renderCareer(st, reopen, mine) {
     var box = $('end-career'), SS = window.BlokusSkyStats;
     if (!box) return;
@@ -5145,7 +5190,13 @@
         return '<li style="--i:' + i + '"><span aria-hidden="true">' + d[0] + '</span>' + th(d[1], { n: r.n || 0 }) + '</li>';
       }).join('') + '</ul>';
     }
-    html += '<p class="ec-sum">' + th('end.careerSum', { g: c.games, w: c.wins, p: pct, b: c.beds, m: c.mvps, s: c.streak }) + '</p>';
+    if (res.missions && res.missions.length) {
+      html += '<div class="ec-mis"><div class="ec-mis-head">' + th('sky.missions') + ' <b>' + (res.stars || 0) + '★</b></div><ul>' + res.missions.map(function (m) {
+        return '<li class="' + (m.done ? 'done' : 'failed') + '"><span aria-hidden="true">' + m.icon + '</span><span>' + escapeHtml(missionText(m)) + '</span>' +
+          '<small>' + (m.done ? '✓ ' : '✗ ') + '★'.repeat(m.stars) + '</small></li>';
+      }).join('') + '</ul></div>';
+    }
+    html += '<p class="ec-sum">' + th('end.careerSum', { g: c.games, w: c.wins, p: pct, b: c.beds, m: c.mvps, s: c.streak }) + (c.stars ? t('list.sep') + th('end.careerStars', { n: c.stars }) : '') + '</p>';
     box.innerHTML = html;
   }
 

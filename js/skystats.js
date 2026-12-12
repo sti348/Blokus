@@ -138,10 +138,12 @@
     var s = skyStats(state);
     if (!s || !state.over || !(me >= 0 && me < state.players.length)) return null;
     var c = {}, k;
-    var base = { v: 1, games: 0, wins: 0, beds: 0, blocks: 0, mvps: 0, streak: 0, bestStreak: 0, bestBeds: 0, bestBlocks: 0, fastWin: 0, last: '' };
+    var base = { v: 1, games: 0, wins: 0, beds: 0, blocks: 0, mvps: 0, streak: 0, bestStreak: 0, bestBeds: 0, bestBlocks: 0, fastWin: 0, stars: 0, last: '' };
     for (k in base) c[k] = prev && typeof prev[k] === typeof base[k] ? prev[k] : base[k];
     var key = careerKey(state);
-    if (c.last === key) return { career: c, records: [], dup: true };
+    var mis = missionProgress(state, me), got = 0;
+    mis.forEach(function (x) { if (x.done) got += x.stars; });
+    if (c.last === key) return { career: c, records: [], dup: true, missions: mis, stars: got };
     var m = s.players[me], win = m.rank === 1, rounds = s.sum.rounds, rec = [];
     var was = { wins: c.wins, bestBeds: c.bestBeds, bestBlocks: c.bestBlocks, bestStreak: c.bestStreak, fastWin: c.fastWin, games: c.games };
     c.games++;
@@ -153,15 +155,78 @@
     c.bestBeds = Math.max(c.bestBeds, m.beds);
     c.bestBlocks = Math.max(c.bestBlocks, m.blocks);
     if (win && (!c.fastWin || rounds < c.fastWin)) c.fastWin = rounds;
+    c.stars += got;
     c.last = key;
     if (win && was.wins === 0) rec.push({ id: 'firstWin' });
     if (m.beds > was.bestBeds && was.games > 0) rec.push({ id: 'beds', n: m.beds });
     if (m.blocks > was.bestBlocks && was.games > 0) rec.push({ id: 'blocks', n: m.blocks });
     if (c.streak >= 2 && c.streak > was.bestStreak) rec.push({ id: 'streak', n: c.streak });
     if (win && was.fastWin && rounds < was.fastWin) rec.push({ id: 'fast', n: rounds });
-    return { career: c, records: rec, mvp: s.mvp === me, win: win };
+    if (mis.length && mis.every(function (x) { return x.done; })) rec.push({ id: 'allMissions', n: got });
+    return { career: c, records: rec, mvp: s.mvp === me, win: win, missions: mis, stars: got };
   }
 
+
+  // 🎯 本局挑战：每局给自己的座位挑 3 个小目标（简单 1★、中等 2★、困难 3★ 各一个），按种子和座位选，
+  // 同一局重开、读档、重放都是同样 3 个。进度全部从事件和局面数出来，不改任何东西。
+  // 门槛按普通电脑自对弈的每人数据定的（2 人群岛：道具中位 24、炸掉方块中位 12、拦 TNT 中位 1）。
+  var MISSIONS = {
+    1: [{ id: 'items', icon: '🎒', n: 10 }, { id: 'paint', icon: '🎨', n: 8 }, { id: 'crate', icon: '📦', n: 1 },
+        { id: 'blocks', icon: '💥', n: 8 }, { id: 'stops', icon: '🗼', n: 1 }],
+    2: [{ id: 'blocks', icon: '💥', n: 16 }, { id: 'hits', icon: '🎯', n: 1 }, { id: 'upgrade', icon: '⬆️', n: 1 },
+        { id: 'stops', icon: '🗼', n: 3 }, { id: 'crate', icon: '📦', n: 2 }, { id: 'paint', icon: '🎨', n: 25 }, { id: 'alive', icon: '🏰', n: 1 }],
+    3: [{ id: 'beds', icon: '🛏️', n: 1 }, { id: 'blocks', icon: '💥', n: 25 }, { id: 'fastBed', icon: '⏱️', n: 1, by: 20 }, { id: 'stops', icon: '🗼', n: 6 }]
+  };
+  function mixHash(a, b) {
+    var h = (a ^ 0x9e3779b9) >>> 0;
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+    h = Math.imul(h ^ (b + 0x632be5ab) ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+    return (h ^ (h >>> 16)) >>> 0;
+  }
+  function missionsFor(state, me) {
+    if (!state || !state.sky || !(me >= 0 && me < state.players.length)) return [];
+    var seed = (state.seed || 0) >>> 0, out = [], used = {};
+    [1, 2, 3].forEach(function (tier) {
+      var pool = MISSIONS[tier].filter(function (m) { return !used[m.id]; });
+      var m = pool[mixHash(seed + tier * 7919, me * 131 + state.players.length) % pool.length];
+      used[m.id] = true;
+      out.push({ id: m.id, icon: m.icon, n: m.n, by: m.by || 0, stars: tier });
+    });
+    return out;
+  }
+  // 每个挑战的进度：have / n，done（完成了）、failed（这局已经不可能了，比如床没了、过了期限）
+  function missionProgress(state, me) {
+    var list = missionsFor(state, me);
+    if (!list.length) return [];
+    var s = skyStats(state), m = s.players[me], pl = state.players[me], round = Math.min(state.sky.round, state.sky.rounds);
+    var fastBed = state.events.some(function (e) { return e.type === 'bed' && e.player === me && e.victim !== me && (e.rd || 0) < 20; });
+    return list.map(function (x) {
+      var have = 0, done = false, failed = false;
+      switch (x.id) {
+        case 'items': have = m.items; break;
+        case 'paint': have = m.painted; break;
+        case 'crate': have = m.crates; break;
+        case 'blocks': have = m.blocks; break;
+        case 'stops': have = m.stops; break;
+        case 'hits': have = m.hits; break;
+        case 'beds': have = m.beds; break;
+        case 'upgrade': have = m.used[Engine.ITEM.UPGRADE || 9] || 0; break;
+        case 'alive':
+          have = pl.bed ? 1 : 0;
+          done = !!pl.bed && !!state.over;
+          failed = !pl.bed;
+          break;
+        case 'fastBed':
+          have = fastBed ? 1 : 0;
+          failed = !fastBed && (round >= x.by || !!state.over);
+          break;
+      }
+      if (x.id !== 'alive') done = have >= x.n;
+      if (done) failed = false;
+      if (!done && state.over) failed = true;
+      return { id: x.id, icon: x.icon, n: x.n, by: x.by, stars: x.stars, have: Math.min(have, x.n), done: done, failed: failed };
+    });
+  }
 
   // 战报：一条事件变成棋盘右上角滚动战报里的一行（谁 → 图标 → 谁，加一个数）。
   // 只挑值得一眼看到的：打床、拆床、护床罩挡下、炸掉敌方方块、拦下 TNT、抢到补给、陨石、出局、决战。
@@ -199,5 +264,5 @@
     return null;
   }
 
-  return { feedItem: feedItem, skyStats: skyStats, skyMoments: skyMoments, careerUpdate: careerUpdate, MVP_W: MVP_W, MOMENT_MAX: MOMENT_MAX };
+  return { missionsFor: missionsFor, missionProgress: missionProgress, MISSIONS: MISSIONS, feedItem: feedItem, skyStats: skyStats, skyMoments: skyMoments, careerUpdate: careerUpdate, MVP_W: MVP_W, MOMENT_MAX: MOMENT_MAX };
 });
