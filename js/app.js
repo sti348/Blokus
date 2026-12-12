@@ -689,6 +689,31 @@
       }
       this.outline(L, gh.cells, gh.valid ? palette.ink : palette.danger, Math.max(1.5, L.inr * 0.18), gh.valid ? null : [L.k * 0.2, L.k * 0.14]);
     }
+
+    // 空岛床战：看不到的地方有危险（别人点着的 TNT）或自己的床，在棋盘边上画一个指过去的小牌子
+    if (ov.edge && ov.edge.length && this.camera) this.drawEdgeMarks(L, ov.edge, now);
+  };
+
+  BoardView.prototype.drawEdgeMarks = function (L, marks, now) {
+    var g = this.ctx, W = this.css, mid = W / 2, r = Math.max(9, Math.min(15, W * 0.022)), pad = r + 4, shown = 0;
+    for (var m = 0; m < marks.length && shown < 6; m++) {
+      var mk = marks[m], c = cellsCenter(L, mk.cells), x = c[0], y = c[1];
+      if (x >= 0 && y >= 0 && x <= W && y <= W) continue;             // 看得到，不用指
+      var dx = x - mid, dy = y - mid, s = Math.min((mid - pad) / Math.max(1e-6, Math.abs(dx)), (mid - pad) / Math.max(1e-6, Math.abs(dy)));
+      var ex = mid + dx * s, ey = mid + dy * s, ang = Math.atan2(dy, dx);
+      var pulse = 1;
+      shown++;
+      g.save();
+      g.globalAlpha = 0.92 * pulse;
+      g.translate(ex, ey);
+      g.rotate(ang);
+      g.beginPath();                                                // 朝那边的小三角
+      g.moveTo(r + r * 0.75, 0); g.lineTo(r * 0.55, -r * 0.6); g.lineTo(r * 0.55, r * 0.6); g.closePath();
+      g.fillStyle = mk.color; g.fill();
+      g.restore();
+      badgeAt(g, ex, ey, mk.near ? r * 1.15 : r, mk.color, '', 0.92 * pulse);
+      emojiAt(g, ex, ey, r * 1.15, mk.icon, 1);
+    }
   };
 
   /* ---------- 棋盘上的小图标、火光、圆牌 ---------- */
@@ -2951,6 +2976,7 @@
     if (st.sky) {
       var hr = itemReach(st, cellIdxOf(st, game.hover));
       if (hr) { hr.color = palette.colors[st.players[hr.owner].color] || palette.ink; ov.inspect = hr; }
+      ov.edge = skyEdgeMarks();
     }
     if (!canAct()) return ov;
     var pl = cur();
@@ -3666,7 +3692,19 @@
     }
     return out.sort(function (a, b) { return a.d - b.d || a.cell - b.cell; });
   }
-  var THREAT_NEAR = 6;   // 离床这么近（格）的 TNT 算紧急
+  var THREAT_NEAR = 6;
+  // 棋盘边上指向看不到的地方：离床近的 TNT（红）、别的 TNT（主人的颜色）、自己的床
+  function skyEdgeMarks() {
+    var st = game.state, me = skyMe(), out = [];
+    if (!skyCam() || st.over) return out;
+    skyThreats(me).forEach(function (t) {
+      var near = t.d <= THREAT_NEAR;
+      out.push({ cells: [t.cell], icon: '🧨', near: near, color: near ? palette.danger : palette.colors[st.players[st.sky.owner[t.cell]].color] || palette.ink });
+    });
+    var pl = st.players[me];
+    if (pl.bed) out.push({ cells: pl.bedCells, icon: '🛏️', color: palette.colors[pl.color] || palette.ink });
+    return out;
+  }   // 离床这么近（格）的 TNT 算紧急
   function skyMe() {
     var own = ownPlayers();
     return own.length ? own[0] : game.state.current;
