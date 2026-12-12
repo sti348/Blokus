@@ -1177,7 +1177,7 @@
 
   // 上一步的事件各在动画的哪一段演：落子时的（发射、放东西）先演，落地的效果接着演，下一位回合开始时的（爆炸、炮击、坠落）最后演
   var SKY_SLOTS = {
-    place: { launch: [0, 0.42], item: [0, 0.4], paint: [0.4, 0.75], boom: [0.4, 0.82], bedhit: [0.45, 0.88], bed: [0.45, 0.9], fall: [0.62, 0.95] },
+    place: { launch: [0, 0.42], item: [0, 0.4], fire: [0.4, 0.8], paint: [0.4, 0.75], boom: [0.4, 0.82], bedhit: [0.45, 0.88], bed: [0.45, 0.9], fall: [0.62, 0.95] },
     start: { boom: [0.5, 1], shot: [0.5, 0.95], bedhit: [0.58, 1], bed: [0.58, 1], fall: [0.75, 1] }
   };
   function skySlot(e, fx) {
@@ -1265,6 +1265,18 @@
         } else {
           g.save(); g.translate(0, -w * 0.9 * (1 - t)); self.drawObsidian(L, e.cell, 3, t); g.restore();
         }
+      } else if (e.type === 'fire') {
+        if (e.cell < 0) return;
+        c = cellCenterPx(L, e.cell);
+        if (t <= 0) {
+          if (e.tnt) self.drawShot(L, e.cell, IT.TNT, colorOf(e.owner), 1, 1);
+          else if (e.obs == null) gone(e.cell, e.owner, 0, e.item, e.wasObs);
+          return;
+        }
+        if (e.tnt) self.drawShot(L, e.cell, IT.TNT, colorOf(e.owner), 0, 1 - t);
+        else if (e.obs != null) emojiAt(g, c[0], c[1], cellW(L, e.cell) * 0.5, '🛡️', 1 - t);
+        else gone(e.cell, e.owner, t, e.item, e.wasObs);
+        fireAt(g, c[0], c[1], L.k * (0.4 + 0.9 * Math.sqrt(t)), 1 - t);
       } else if (e.type === 'paint') {
         c = cellCenterPx(L, e.cell);
         g.save();
@@ -1557,7 +1569,7 @@
   var SKY_TILE = {};
   SKY_TILE[Engine.LAND.DIA] = ['#4cc3dc', '💎'];
   SKY_TILE[Engine.LAND.EM] = ['#3fbf73', '💚'];
-  var SHOP = [Engine.ITEM.TNT, Engine.ITEM.OBSIDIAN, Engine.ITEM.TURRET, Engine.ITEM.ELASTIC, Engine.ITEM.PAINT];
+  var SHOP = [Engine.ITEM.TNT, Engine.ITEM.OBSIDIAN, Engine.ITEM.TURRET, Engine.ITEM.ELASTIC, Engine.ITEM.PAINT, Engine.ITEM.FIRE];
   var ITEM_ICON = {}, ITEM_KEY = {};
   ITEM_ICON[Engine.ITEM.TNT] = '🧨';
   ITEM_ICON[Engine.ITEM.OBSIDIAN] = '⬛';
@@ -1569,6 +1581,8 @@
   ITEM_KEY[Engine.ITEM.TURRET] = 'turret';
   ITEM_KEY[Engine.ITEM.ELASTIC] = 'elastic';
   ITEM_KEY[Engine.ITEM.PAINT] = 'paint';
+  ITEM_ICON[Engine.ITEM.FIRE] = '🔥';
+  ITEM_KEY[Engine.ITEM.FIRE] = 'fire';
   // 价钱写成 🪙3 / 💎2 / 💚2
   function costText(cost) {
     var s = '';
@@ -2594,6 +2608,9 @@
       if (tnts) parts.push(t('sky.boomTnt', { n: tnts }));
       notes.push(parts.join(t('list.sep')));
       sound('boom');
+    } else if (ev.type === 'fire') {
+      notes.push(ev.cell < 0 ? t('sky.fireMiss', { name: who(ev.player) }) : t(ev.tnt ? 'sky.fireTnt' : ev.obs != null ? 'sky.fireObs' : 'sky.fire', { name: who(ev.player), victim: who(ev.owner) }));
+      sound(ev.cell < 0 ? 'select' : 'hit');
     } else if (ev.type === 'paint') {
       notes.push(t('sky.paint', { name: who(ev.player), n: ev.cells.length }));
       sound('hit');
@@ -3240,14 +3257,14 @@
     var val = withPiece(st, p, cells, function () {
       var f = Engine.skyFlight(st, p, item.k, item.at, item.dir);
       if (!f) return null;
-      var r = { f: f, area: Engine.skyArea(st, f.land, 1), hits: [], tnts: [], paint: [], beds: [], bedVictims: [] };
+      var r = { f: f, area: item.k === IT.FIRE ? (f.hit >= 0 ? [f.hit] : []) : Engine.skyArea(st, f.land, 1), hits: [], tnts: [], paint: [], beds: [], bedVictims: [] };
       r.area.forEach(function (x) {
         var v = st.board[x];
         if (item.k === IT.PAINT) { if (v >= 0 && v !== p && !sky.obs[x]) r.paint.push(x); return; }
         if (sky.fuse[x] > 0 && sky.owner[x] !== p) r.tnts.push(x);
         if (v >= 0 && v !== p) r.hits.push({ cell: x, obs: sky.obs[x] > 1 });
       });
-      if (item.k !== IT.PAINT) st.players.forEach(function (q, qi) {
+      if (item.k !== IT.PAINT && item.k !== IT.FIRE) st.players.forEach(function (q, qi) {
         if (qi === p || !q.bed || !q.bedCells.some(function (b) { return r.area.indexOf(b) >= 0; })) return;
         r.beds.push(q.bedCells);
         r.bedVictims.push(qi);
@@ -3516,6 +3533,7 @@
     if (it && isLaunch(it.k)) {
       var aim = aimNow(st), pv = aim ? flightPreview(st, { k: it.k, at: aim.at, dir: aim.dir }, cells) : null;
       if (pv && it.k === IT.PAINT) parts.push(t('sky.pvPaint', { n: pv.paint.length }));
+      else if (pv && it.k === IT.FIRE) parts.push(t(pv.tnts.length ? 'sky.pvFireTnt' : !pv.hits.length ? 'sky.pvFireMiss' : pv.hits[0].obs ? 'sky.pvFireObs' : 'sky.pvFire', { n: Engine.SKY.FIRE_RANGE }));
       else if (pv) {
         var key = it.k === IT.TNT ? 'sky.pvTnt' : 'sky.pvElastic';
         parts.push(pv.bedVictims.length ? t(key + 'Bed', { victim: joinNames(pv.bedVictims.map(who)), n: pv.hits.length, f: Engine.SKY.FUSE }) : t(key, { n: pv.hits.length, f: Engine.SKY.FUSE }));

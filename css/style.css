@@ -1587,7 +1587,7 @@ dialog.tour[open] { animation: fade-in .25s ease-out; }
 .res-pill.gold { border-color: rgba(217, 165, 43, .45); background: rgba(217, 165, 43, .12); }
 .res-pill.dia { border-color: rgba(76, 195, 220, .5); background: rgba(76, 195, 220, .12); }
 .res-pill.em { border-color: rgba(63, 191, 115, .5); background: rgba(63, 191, 115, .12); }
-.items-grp { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.items-grp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .item-btn {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
   min-height: 48px; min-width: 0; padding: 3px 2px;

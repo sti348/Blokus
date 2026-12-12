@@ -1074,6 +1074,11 @@
   LAUNCH[ITEM.TNT] = true;
   LAUNCH[ITEM.ELASTIC] = true;
   LAUNCH[ITEM.PAINT] = true;
+  // 🔥 火球（3💎）：从床或基地岛上自己的方块发射，直线飞过空格和自己的方块，最远 8 格；
+  //   打中的第一样东西：敌方方块打掉一格（炮塔一起没了，黑曜石掉一层）、敌方 TNT 当场拆掉；碰到床只停下，不伤床
+  ITEM.FIRE = 6;
+  ITEM_COST[ITEM.FIRE] = { d: 3 };
+  LAUNCH[ITEM.FIRE] = true;
   var LAND = { VOID: 0, LAND: 1, DIA: 2, EM: 3 };
   var SKY = {
     ROUNDS: { 2: 32, 4: 26 },
@@ -1084,6 +1089,7 @@
     TURRET_RANGE: 3, TURRET_AMMO: 5,
     KILL_POINTS: 15, BED_HP: 2, BED_RINGS: 2
   };
+  SKY.FIRE_RANGE = 8;
   var DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];   // 上、右、下、左（向右转 = 下一个）
 
   function rot90(size, x, y, r) {
@@ -1358,6 +1364,18 @@
       }
       return { k: k, at: at, dir: dir, path: path, turns: turns, slide: 0, land: cur };
     }
+    if (k === ITEM.FIRE) {
+      // 火球：hit 是打中的格子（-1 = 什么也没打中）
+      var hit = -1;
+      while (path.length < SKY.FIRE_RANGE && (nx = skyStep(topo, cur, dir)) >= 0) {
+        if (state.sky.fuse[nx] > 0) { if (state.sky.owner[nx] !== p) { hit = nx; path.push(nx); cur = nx; } break; }
+        if (board[nx] === EMPTY || board[nx] === p) { cur = nx; path.push(cur); continue; }
+        if (board[nx] >= 0) { hit = nx; path.push(nx); cur = nx; }
+        break;                                                 // 床、别的挡着的东西：停在前面
+      }
+      if (!path.length) return null;
+      return { k: k, at: at, dir: dir, path: path, turns: [], slide: 0, land: cur, hit: hit };
+    }
     var slide = 0, fly = 0;
     while ((nx = skyStep(topo, cur, dir)) >= 0 && !(state.sky.fuse[nx] > 0) && fly < SKY.FLY) {
       if (board[nx] >= 0) {
@@ -1447,6 +1465,21 @@
     ev.push({ type: 'paint', player: p, cell: c, cells: cells });
   }
   // 连不到陆地的方块掉进虚空（方块之间不分颜色，八个方向都算连着）
+  // 火球打中 c：敌方 TNT 拆掉；黑曜石掉一层；其余敌方方块打掉（上面的炮塔一起没了）
+  function skyFire(state, p, c, ev) {
+    var sky = state.sky, board = state.board;
+    if (c < 0) { ev.push({ type: 'fire', player: p, cell: -1 }); return; }
+    if (sky.fuse[c] > 0 && sky.owner[c] !== p) {
+      ev.push({ type: 'fire', player: p, cell: c, owner: sky.owner[c], tnt: true });
+      clearTnt(state, c);
+    } else if (sky.obs[c] > 1) {
+      sky.obs[c]--;
+      ev.push({ type: 'fire', player: p, cell: c, owner: board[c], obs: sky.obs[c] });
+    } else if (board[c] >= 0 && board[c] !== p) {
+      ev.push({ type: 'fire', player: p, cell: c, owner: board[c], item: sky.item[c], wasObs: sky.obs[c] > 0 });
+      skyDestroy(state, c);
+    } else ev.push({ type: 'fire', player: p, cell: -1 });
+  }
   function skyCollapse(state, ev) {
     var board = state.board, land = state.sky.land, topo = state.topo, n = topo.n;
     var sup = new Uint8Array(n), queue = [], i;
@@ -1567,6 +1600,7 @@
           sky.fuse[f.land] = SKY.FUSE;
           sky.owner[f.land] = p;
         } else if (item.k === ITEM.PAINT) skyPaint(state, p, f.land, ev);
+        else if (item.k === ITEM.FIRE) skyFire(state, p, f.hit, ev);
         else skyBoom(state, p, f.land, 'elastic', ev);
       } else {
         if (item.k === ITEM.OBSIDIAN) sky.obs[item.at] = SKY.OBSIDIAN_LIFE;
@@ -2194,6 +2228,7 @@
     SKY: SKY,
     skyArea: skyArea,
     skyIsles: skyIsles,
+    skyFire: skyFire,
     skyAnchors: skyAnchors,
     skyItemCheck: skyItemCheck,
     skyIncome: skyIncome,

@@ -597,6 +597,24 @@
     Engine.skyArea(state, c, SKY.TURRET_RANGE).forEach(function (x) { if (sky.item[x] === IT.TURRET && board[x] >= 0 && board[x] !== p && sky.ammo[x] > 0) shot = true; });
     return shot ? 0.15 : 1;
   }
+  // 火球打中 c 对 p 值多少：拆掉会炸到自己（尤其是床）的 TNT、打掉炮塔、资源格上的方块、黑曜石掉一层
+  function fireValue(state, p, c) {
+    if (c < 0) return 0;
+    var board = state.board, sky = state.sky, pl = state.players[p], v = 0, o = board[c];
+    if (sky.fuse[c] > 0 && sky.owner[c] !== p) {
+      v = 0.8;
+      Engine.skyArea(state, c, 1).forEach(function (x) {
+        if (board[x] === p && sky.obs[x] <= 1) v += 0.7;
+        if (pl.bed && pl.bedCells.indexOf(x) >= 0) v = Math.max(v, 0) + (pl.bedHp <= 1 ? 30 : 12);
+      });
+      return v;
+    }
+    if (o < 0 || o === p) return 0;
+    var nearBed = state.players.some(function (q, qi) { return qi !== p && q.bed && q.bedCells.some(function (b) { return Engine.skyArea(state, b, 2).indexOf(c) >= 0; }); });
+    if (sky.obs[c] > 1) return nearBed ? 1.9 : 0.6;
+    v = 1 + (sky.item[c] === IT.TURRET ? 3.2 : 0) + (sky.land[c] === LAND.DIA || sky.land[c] === LAND.EM ? 1.6 : 0) + (sky.obs[c] ? 1 : 0) + (nearBed ? 0.4 : 0);
+    return v;
+  }
   // 从床发射的最好一件（新棋子 cells 算作已经放下）：{ item, value }（value 已扣掉价钱）
   function skyLaunchItem(state, p, cells) {
     var pl = state.players[p], board = state.board, best = { item: null, value: 0 };
@@ -604,11 +622,11 @@
     var put = cells.filter(function (c) { return board[c] === Engine.EMPTY; });
     put.forEach(function (c) { board[c] = p; });
     Engine.skyLaunches(state, p).forEach(function (L) {
-      [IT.ELASTIC, IT.TNT, IT.PAINT].forEach(function (k) {
+      [IT.ELASTIC, IT.TNT, IT.PAINT, IT.FIRE].forEach(function (k) {
         if (!Engine.canPay(pl, Engine.ITEM_COST[k])) return;
         var f = Engine.skyFlight(state, p, k, L.at, L.dir);
         if (!f) return;
-        var raw = k === IT.PAINT ? paintValue(state, p, f.land) : boomValue(state, p, f.land) * (k === IT.TNT ? 0.75 * tntSurvive(state, p, f.land) : 1);
+        var raw = k === IT.FIRE ? fireValue(state, p, f.hit) : k === IT.PAINT ? paintValue(state, p, f.land) : boomValue(state, p, f.land) * (k === IT.TNT ? 0.75 * tntSurvive(state, p, f.land) : 1);
         if (raw < 1.5) return;
         var v = raw - costOf(k);
         if (v > best.value) best = { item: { k: k, at: L.at, dir: L.dir }, value: v };
