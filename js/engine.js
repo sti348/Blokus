@@ -1086,8 +1086,8 @@
     INCOME_BED: 2, INCOME_NOBED: 1,
     COIN_START: 3, DIA_START: 0, COIN_CAP: 20, GEM_CAP: 12,
     FLY: 5, FUSE: 2, OBSIDIAN_LIFE: 3,
-    TURRET_RANGE: 3, TURRET_AMMO: 5,
-    KILL_POINTS: 15, BED_HP: 2, BED_RINGS: 2
+    TURRET_RANGE: 3, TURRET_AMMO: 5, TURRET_RELOAD: 1, TURRET_MAX: 1,
+    KILL_POINTS: 15, BED_HP: 2, BED_RINGS: 2, BED_REACH: 2
   };
   SKY.FIRE_RANGE = 8;
   var DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];   // 上、右、下、左（向右转 = 下一个）
@@ -1272,6 +1272,7 @@
       home: new Int8Array(N).fill(-1),
       item: new Int8Array(N),               // 方块上的炮塔
       ammo: new Int8Array(N),               // 炮塔还剩几发
+      cool: new Int8Array(N),               // 炮塔还要装填几个自己的回合（开一炮后装填 1 回合，这期间不开炮）
       fuse: new Int8Array(N),               // > 0：这格有 TNT，还有几回合爆炸（落在空格上时这格算 BLOCKED，落在方块上就压在方块上）
       owner: new Int8Array(N).fill(-1),     // TNT 是谁的
       obs: new Int8Array(N),                // 黑曜石：> 0 是黑曜石，再挨 obs - 1 次爆炸还在
@@ -1421,12 +1422,27 @@
     if (by >= 0) state.players[by].kills++;
     ev.push({ type: 'bed', player: by, victim: victim, how: how, cells: q.bedCells.slice() });
   }
+  // 在 c 爆炸会伤到哪几家的床（床在 BED_REACH 格以内，即 5×5）
+  function skyBedVictims(state, p, c) {
+    var reach = skyArea(state, c, SKY.BED_REACH), out = [];
+    state.players.forEach(function (q, qi) {
+      if (qi !== p && q.bed && q.bedCells.some(function (b) { return reach.indexOf(b) >= 0; })) out.push(qi);
+    });
+    return out;
+  }
+  // p 场上有几座炮塔
+  function turretsOf(state, p) {
+    var n = 0, sky = state.sky, board = state.board;
+    for (var i = 0; i < board.length; i++) if (sky.item[i] === ITEM.TURRET && board[i] === p) n++;
+    return n;
+  }
   // 打掉一格方块（连同上面的炮塔、黑曜石）
   function skyDestroy(state, i) {
     var sky = state.sky;
     state.board[i] = sky.fuse[i] > 0 ? BLOCKED : EMPTY;     // 上面压着的 TNT 还浮在那里
     sky.item[i] = 0;
     sky.ammo[i] = 0;
+    sky.cool[i] = 0;
     sky.obs[i] = 0;
   }
   function clearTnt(state, i) {
@@ -1435,7 +1451,7 @@
     sky.fuse[i] = 0;
     sky.owner[i] = -1;
   }
-  // 爆炸（TNT / 弹性 TNT）：周围 3×3 的敌方方块炸掉（黑曜石掉一层）、敌方的 TNT 炸掉、圈里的敌方床掉 1❤️
+  // 爆炸（TNT / 弹性 TNT）：周围 3×3 的敌方方块炸掉（黑曜石掉一层）、敌方的 TNT 炸掉；5×5（BED_REACH 格）里的敌方床掉 1❤️
   function skyBoom(state, p, c, how, ev) {
     var sky = state.sky, board = state.board, blast = skyArea(state, c, 1), hits = [];
     blast.forEach(function (x) {
@@ -1447,8 +1463,8 @@
       skyDestroy(state, x);
     });
     ev.push({ type: 'boom', player: p, how: how, cell: c, blast: blast, hits: hits });
-    state.players.forEach(function (q, qi) {
-      if (qi === p || !q.bed || !q.bedCells.some(function (b) { return blast.indexOf(b) >= 0; })) return;
+    skyBedVictims(state, p, c).forEach(function (qi) {
+      var q = state.players[qi];
       if (--q.bedHp > 0) ev.push({ type: 'bedhit', player: p, victim: qi, hp: q.bedHp });
       else breakBed(state, qi, p, how, ev);
     });
@@ -1545,6 +1561,7 @@
     });
     turrets.forEach(function (c) {
       if (board[c] !== p || sky.item[c] !== ITEM.TURRET) return;
+      if (sky.cool[c] > 0) { sky.cool[c]--; return; }             // 装填中：这回合不开炮
       var t = turretTarget(state, p, c);
       if (t < 0) return;
       if (sky.fuse[t] > 0 && sky.owner[t] !== p) {
@@ -1557,7 +1574,8 @@
         ev.push({ type: 'shot', player: p, from: c, to: t, owner: board[t], item: sky.item[t], wasObs: sky.obs[t] > 0, ammo: sky.ammo[c] - 1 });
         skyDestroy(state, t);
       }
-      if (--sky.ammo[c] <= 0) { sky.item[c] = 0; sky.ammo[c] = 0; }
+      if (--sky.ammo[c] <= 0) { sky.item[c] = 0; sky.ammo[c] = 0; sky.cool[c] = 0; }
+      else sky.cool[c] = SKY.TURRET_RELOAD;
     });
     skyCollapse(state, ev);
     skyCheckOut(state, ev);
@@ -1581,6 +1599,7 @@
     else if (item.k === ITEM.OBSIDIAN && state.sky.home[at] !== p) bad = 'obsIsland';
     else if (item.k === ITEM.OBSIDIAN && state.sky.obs[at]) bad = 'itemCell';
     else if (item.k === ITEM.TURRET && state.sky.item[at]) bad = 'itemCell';
+    else if (item.k === ITEM.TURRET && turretsOf(state, p) >= SKY.TURRET_MAX) bad = 'turretMax';
     put.forEach(function (c) { board[c] = EMPTY; });
     return bad;
   }
@@ -1604,7 +1623,7 @@
         else skyBoom(state, p, f.land, 'elastic', ev);
       } else {
         if (item.k === ITEM.OBSIDIAN) sky.obs[item.at] = SKY.OBSIDIAN_LIFE;
-        else { sky.item[item.at] = ITEM.TURRET; sky.ammo[item.at] = SKY.TURRET_AMMO; }
+        else { sky.item[item.at] = ITEM.TURRET; sky.ammo[item.at] = SKY.TURRET_AMMO; sky.cool[item.at] = 0; }
         ev.push({ type: 'item', player: p, item: item.k, cell: item.at });
       }
     }
@@ -1694,7 +1713,7 @@
     if (s.sky) {
       c.sky = {};
       for (var sk in s.sky) c.sky[sk] = s.sky[sk];
-      ['item', 'ammo', 'fuse', 'owner', 'obs'].forEach(function (key) { c.sky[key] = s.sky[key].slice(); });
+      ['item', 'ammo', 'cool', 'fuse', 'owner', 'obs'].forEach(function (key) { c.sky[key] = s.sky[key].slice(); });
     }
     return c;
   }
@@ -2238,6 +2257,8 @@
     skyLaunches: skyLaunches,
     skyOrigin: skyOrigin,
     skyOrigins: skyOrigins,
+    turretsOf: turretsOf,
+    skyBedVictims: skyBedVictims,
     skyStep: skyStep,
     canPay: canPay,
     LAUNCH: LAUNCH,

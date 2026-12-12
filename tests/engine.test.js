@@ -867,7 +867,11 @@ test('空岛床战：床自带两圈方块和一座炮塔（都在自己的基�
   assert.equal(Engine.skyItemCheck(st, 0, { k: I.OBSIDIAN, at: ring }, idxs), null);
   const away = blk(st, 0, 12, 7);
   assert.equal(Engine.skyItemCheck(st, 0, { k: I.OBSIDIAN, at: away }, idxs), 'obsIsland');
-  assert.equal(Engine.skyItemCheck(st, 0, { k: I.TURRET, at: away }, idxs), null, '炮塔放哪块自己的方块都行');
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.TURRET, at: away }, idxs), 'turretMax', '每家最多一座炮塔');
+  const t0 = sq(st, 6, 8);
+  assert.equal(st.sky.item[t0], I.TURRET);
+  st.sky.item[t0] = 0; st.sky.ammo[t0] = 0;
+  assert.equal(Engine.skyItemCheck(st, 0, { k: I.TURRET, at: away }, idxs), null, '开局的炮塔没了就能再买，放哪块自己的方块都行');
   // 床没了：开局方块也不能发射
   blue.bed = false;
   assert.ok(!Engine.skyOrigin(st, 0, ring));
@@ -1095,7 +1099,7 @@ test('空岛床战：TNT 落地 2 回合后（自己的回合开始）爆炸，3
   assert.equal(Engine.standings(st)[0].index, 0);
 });
 
-test('空岛床战：炮塔每个自己的回合开始开一炮：3 格内敌方的 TNT 优先，再打最近的敌方方块，黑曜石一炮掉一层；5 发后消失', () => {
+test('空岛床战：炮塔在自己的回合开始开一炮（3 格内敌方的 TNT 优先，再打最近的敌方方块，黑曜石一炮掉一层），开一炮后装填一回合；5 发后消失', () => {
   const { st } = skyGame(2); bare(st);
   const home0 = both(HOME0(st), avoid(st, 3, 6, 9, 11)), home1 = HOME1(st);
   const T = blk(st, 0, 7, 10, { turret: true });
@@ -1103,21 +1107,44 @@ test('空岛床战：炮塔每个自己的回合开始开一炮：3 格内敌方
   const a = blk(st, 1, 5, 10), b = blk(st, 1, 5, 8);
   const tnt = tntAt(st, 1, 10, 9);
   assert.equal(Engine.turretTarget(st, 0, T), tnt, 'TNT 优先，哪怕更远');
-  const shots = [];
-  for (let r = 0; r < 5; r++) {
+  const shots = [], cools = [];
+  for (let r = 0; r < 9; r++) {
     skyMove(st, 0, home0);
     skyMove(st, 1, home1);
     shots.push(startEvents(st, 'shot').map((e) => [e.to, !!e.tnt, e.obs == null ? null : e.obs, e.ammo]));
+    cools.push(st.sky.cool[T]);
   }
-  assert.deepEqual(shots, [[[tnt, true, null, 4]], [[ob, false, 1, 3]], [[ob, false, null, 2]], [[a, false, null, 1]], [[b, false, null, 0]]],
-    '黑曜石先掉一层，再一炮打碎');
+  assert.deepEqual(shots, [[[tnt, true, null, 4]], [], [[ob, false, 1, 3]], [], [[ob, false, null, 2]], [], [[a, false, null, 1]], [], [[b, false, null, 0]]],
+    '隔一回合开一炮；黑曜石先掉一层，再一炮打碎');
+  assert.deepEqual(cools.slice(0, 8), [1, 0, 1, 0, 1, 0, 1, 0], '开炮后装填 1 回合');
   assert.equal(st.sky.fuse[tnt], 0);
   assert.equal(st.board[tnt], Engine.EMPTY, '射掉的 TNT 不留东西');
   [ob, a, b].forEach((x) => assert.equal(st.board[x], Engine.EMPTY));
-  assert.equal(st.sky.obs[ob], 0);
   assert.equal(st.sky.item[T], 0, '5 发打完就没了');
+  assert.equal(st.sky.cool[T], 0);
   assert.equal(st.board[T], 0, '下面的方块还在');
   assert.equal(Engine.turretTarget(st, 0, T), -1, '没有目标');
+});
+
+test('空岛床战：TNT 在床 2 格以内（5×5）爆炸就伤到床；炮塔装填时趁空当落下的 TNT 不会被打掉', () => {
+  const { st } = skyGame(2);
+  const yellow = st.players[1];
+  // (37,9) 离黄方的床 (35,8) 两格：3×3 炸不到床格，5×5 够得着
+  assert.deepEqual(Engine.skyBedVictims(st, 0, sq(st, 37, 10)), [1]);
+  assert.deepEqual(Engine.skyBedVictims(st, 0, sq(st, 38, 10)), [], '三格就够不着了');
+  const T1 = sq(st, 33, 8);                                         // 黄方开局的炮塔
+  assert.equal(st.sky.item[T1], I.TURRET);
+  // 黄方的炮塔正在装填：下回合不开炮
+  st.sky.cool[T1] = 1;
+  const land = tntAt(st, 0, 37, 10, 1);
+  const free = (cells) => cells.every((c) => st.sky.fuse[c] === 0 && Math.abs(xyOf(st, c)[0] - 37) > 3);
+  skyMove(st, 0, both(HOME0(st), free));
+  skyMove(st, 1, both(HOME1(st), free));
+  assert.equal(st.sky.cool[T1], 0, '装填完了');
+  assert.equal(startEvents(st, 'shot').length, 0, '装填中没开炮');
+  skyMove(st, 0, both(HOME0(st), free));
+  assert.ok(st.events.some((e) => e.type === 'boom' && e.cell === land), 'TNT 爆炸');
+  assert.equal(yellow.bedHp, 1, '床在 2 格以内：掉 1❤️');
 });
 
 test('空岛床战：弹性 TNT 穿过空格和自己的方块，碰到东西就向右转，第三次停下当场爆炸；黑曜石扛 2 次，第 3 次才碎', () => {
