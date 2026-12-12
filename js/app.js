@@ -730,6 +730,24 @@
     g.fillText(text, x, y);
     g.restore();
   }
+  // 飘字：粗体数字 / 文字，带深色描边，t 从 0 到 1 往上飘、先放大后变淡
+  function floatText(g, x, y, size, text, color, t) {
+    if (t <= 0 || t >= 1) return;
+    var a = t < 0.15 ? t / 0.15 : t > 0.7 ? (1 - t) / 0.3 : 1, s = size * (t < 0.15 ? 0.7 + 2 * t : 1);
+    g.save();
+    g.globalAlpha = a;
+    g.font = '800 ' + Math.round(s) + 'px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineJoin = 'round';
+    g.lineWidth = Math.max(2, s * 0.18);
+    g.strokeStyle = 'rgba(20, 14, 10, 0.85)';
+    var yy = y - size * 1.1 * t;
+    g.strokeText(text, x, yy);
+    g.fillStyle = color;
+    g.fillText(text, x, yy);
+    g.restore();
+  }
   function fireAt(g, x, y, rad, a) {
     if (a <= 0 || rad <= 0) return;
     var grd = g.createRadialGradient(x, y, 0, x, y, rad);
@@ -1092,7 +1110,7 @@
   };
 
   // 床：两格，主人颜色的床框 + 暖白床单 + 🛏️，上方是耐久（❤️）
-  BoardView.prototype.drawBed = function (L, cells, col, hp, alpha) {
+  BoardView.prototype.drawBed = function (L, cells, col, hp, alpha, now) {
     var g = this.ctx, self = this, a = alpha == null ? 1 : alpha;
     if (a <= 0) return;
     cells.forEach(function (i) { self.drawCell(L, i, col, a); });
@@ -1111,10 +1129,40 @@
     g.stroke();
     g.restore();
     emojiAt(g, c[0], c[1], w * 0.64, '🛏️', a);
+    if (hp != null && hp > 0 && hp < Engine.SKY.BED_HP) this.drawBedDamage(c, bw, bh, w, a, now);
     if (hp == null) return;
     var hearts = '';
     for (var k = 0; k < Engine.SKY.BED_HP; k++) hearts += k < hp ? '❤️' : '🖤';
     emojiAt(g, c[0], c[1] - bh / 2 - w * 0.24, w * 0.38, hearts, a);
+  };
+
+  // 掉过❤️的床：床垫上两道裂缝、一层淡红，上方冒几缕烟（now 给了就慢慢往上飘）
+  BoardView.prototype.drawBedDamage = function (c, bw, bh, w, a, now) {
+    var g = this.ctx;
+    g.save();
+    g.globalAlpha = a;
+    g.translate(c[0], c[1]);
+    g.fillStyle = 'rgba(210, 50, 40, 0.14)';
+    g.beginPath();
+    if (g.roundRect) g.roundRect(-bw / 2, -bh / 2, bw, bh, w * 0.2); else g.rect(-bw / 2, -bh / 2, bw, bh);
+    g.fill();
+    g.strokeStyle = 'rgba(70, 35, 20, 0.85)';
+    g.lineWidth = Math.max(1, w * 0.05);
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    [[[-0.46, -0.3], [-0.2, -0.05], [-0.28, 0.12], [-0.05, 0.42]], [[0.46, 0.22], [0.24, 0.02], [0.3, -0.16], [0.12, -0.44]]].forEach(function (line) {
+      g.beginPath();
+      line.forEach(function (pt, k) { var x = pt[0] * bw, y = pt[1] * bh; if (k) g.lineTo(x, y); else g.moveTo(x, y); });
+      g.stroke();
+    });
+    var t0 = now ? now / 1400 : 0.35;
+    for (var k = 0; k < 3; k++) {
+      var u = (t0 + k / 3) % 1, x = (k - 1) * bw * 0.22 + Math.sin((t0 + k) * 2.3) * w * 0.08, y = -bh / 2 - u * w * 0.9;
+      g.globalAlpha = a * 0.45 * (1 - u);
+      g.fillStyle = '#6b6b6b';
+      g.beginPath(); g.arc(x, y, w * (0.1 + 0.16 * u), 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
   };
 
   // 黑曜石：方块中间压一块紫黑色的石头（边上留一圈主人的颜色）；挨过一次爆炸裂一道，两次裂两道
@@ -1413,7 +1461,7 @@
   // 上一步的事件各在动画的哪一段演：落子时的（发射、放东西）先演，落地的效果接着演，下一位回合开始时的（爆炸、炮击、坠落）最后演
   var SKY_SLOTS = {
     place: { launch: [0, 0.42], item: [0, 0.4], fire: [0.4, 0.8], egg: [0.4, 0.8], paint: [0.4, 0.75], boom: [0.4, 0.82], bedhit: [0.45, 0.88], bed: [0.45, 0.9], fall: [0.62, 0.95], shield: [0.45, 0.95] },
-    start: { boom: [0.5, 1], shot: [0.5, 0.95], bedhit: [0.58, 1], bed: [0.58, 1], fall: [0.75, 1], shield: [0.55, 1], shieldGone: [0, 0.6] }
+    start: { boom: [0.5, 1], shot: [0.5, 0.95], bedhit: [0.58, 1], bed: [0.58, 1], fall: [0.75, 1], shield: [0.55, 1], shieldGone: [0, 0.6], showdown: [0, 0.8] }
   };
   function skySlot(e, fx) {
     var s = SKY_SLOTS[e.phase === 'start' ? 'start' : 'place'][e.type];
@@ -1451,7 +1499,7 @@
       var t = skySlot(e, fx);
       e.cells.forEach(function (x) { if (t < 1) self.drawCell(L, x.cell, colorOf(x.from), 1 - t); });
     });
-    state.players.forEach(function (pl, p) { if (pl.bed) self.drawBed(L, pl.bedCells, colorOf(p), pl.bedHp, 1); });
+    state.players.forEach(function (pl, p) { if (pl.bed) self.drawBed(L, pl.bedCells, colorOf(p), pl.bedHp, 1, anim ? now : 0); });
     // 🛡️ 护床罩：刚罩上的那一下由动画画出来
     var newShield = {};
     live.forEach(function (e) { if (e.type === 'item' && e.item === IT.SHIELD && skySlot(e, fx) < 1) newShield[e.player] = 1; });
@@ -1561,6 +1609,8 @@
         });
         if (t < 0.25) self.drawShot(L, e.cell, e.how === 'elastic' ? IT.ELASTIC : IT.TNT, colorOf(e.player), 0, 1 - t / 0.25);
         fireAt(g, c[0], c[1], L.k * (0.6 + 1.6 * Math.sqrt(t)), 1 - t);
+        var lost = e.hits.filter(function (h) { return !h.tnt && h.obs == null && h.owner !== e.player; }).length;
+        if (lost) floatText(g, c[0], c[1] - L.k * 0.4, L.k * 0.8, '−' + lost, '#ff6b4a', t);
       } else if (e.type === 'shot') {
         var a = cellCenterPx(L, e.from), b = cellCenterPx(L, e.to);
         if (e.ammo <= 0) self.drawTurret(L, e.from, 0, 1 - t, e.to);
@@ -1596,9 +1646,19 @@
           self.drawBed(L, vic.bedCells, colorOf(e.victim), null, 1 - t);
           g.restore();
           if (t > 0) emojiAt(g, bc[0], bc[1], L.k * (0.9 + 0.8 * t), '💥', 1 - t);
+          if (e.player >= 0 && e.player !== e.victim) {
+            var kc = cellsCenter(L, state.players[e.player].bedCells.length ? state.players[e.player].bedCells : vic.bedCells);
+            floatText(g, kc[0], kc[1] - L.k * 0.8, L.k * 0.9, '+' + Engine.SKY.KILL_POINTS, '#ffd34d', t);
+          }
         } else if (t > 0) {
           emojiAt(g, bc[0], bc[1] - L.k * 0.6 * t, L.k * (0.8 + 0.4 * t), '💔', 1 - t);
+          floatText(g, bc[0] + L.k * 0.9, bc[1] - L.k * 0.3, L.k * 0.75, '−1❤️', '#ff4d5e', t);
         }
+      } else if (e.type === 'showdown') {
+        (e.beds || []).forEach(function (q) {
+          var sc = cellsCenter(L, state.players[q].bedCells);
+          if (state.players[q].bed) floatText(g, sc[0], sc[1] - L.k * 0.5, L.k * 0.75, '−1❤️', '#ff4d5e', t);
+        });
       }
     });
 

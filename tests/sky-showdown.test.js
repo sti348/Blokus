@@ -33,6 +33,7 @@ test('决战从最后 SHOWDOWN 回合开始：进入时发一次 showdown，床�
   const sd = (st.lastMove.sky || []).filter((e) => e.type === 'showdown');
   assert.equal(sd.length, 1);
   assert.deepEqual([sd[0].rounds, sd[0].pay, sd[0].hp], [SKY.SHOWDOWN, SKY.SHOWDOWN_PAY, SKY.SHOWDOWN_HP]);
+  assert.deepEqual(sd[0].beds, [0], '只有蓝方的床是从 2❤️ 掉到 1❤️');
   assert.equal(st.players[0].bedHp, 1);
   assert.equal(st.players[1].bedHp, 1);
   quiet(st); step(st); quiet(st); step(st);

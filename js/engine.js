@@ -1787,8 +1787,9 @@
         sky.round++;
         if (sky.round > sky.rounds) return skyOver(state);
         if (sky.round === sky.rounds - SKY.SHOWDOWN + 1) {
-          state.players.forEach(function (q) { if (q.bed && q.bedHp > SKY.SHOWDOWN_HP) q.bedHp = SKY.SHOWDOWN_HP; });
-          ev.push({ type: 'showdown', rounds: SKY.SHOWDOWN, pay: SKY.SHOWDOWN_PAY, hp: SKY.SHOWDOWN_HP, phase: 'start' });
+          var cut = [];
+          state.players.forEach(function (q, qi) { if (q.bed && q.bedHp > SKY.SHOWDOWN_HP) { q.bedHp = SKY.SHOWDOWN_HP; cut.push(qi); } });
+          ev.push({ type: 'showdown', rounds: SKY.SHOWDOWN, pay: SKY.SHOWDOWN_PAY, hp: SKY.SHOWDOWN_HP, beds: cut, phase: 'start' });
         }
         skyDrop(state, ev);
       }
