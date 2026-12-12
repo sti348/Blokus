@@ -588,6 +588,7 @@
     if (state.wordKind) this.drawBombs(L, state, ov, anim, now, colorOf);
     if (state.sky) this.drawSky(L, state, ov, anim, now, colorOf);
     if (state.sky) this.drawCrate(L, state);
+    if (state.sky && Engine.skyShowdown(state) && !state.over) this.drawShowdownEdge(now, !!ov.anim);
     // 上一步高亮
     // 上一步：用落子方自己的颜色发一圈柔光，再描一道细亮边（不再用黑框）。
     // 新棋子还在空中时，柔光留在上一块已经落定的棋子上；新棋子一落到棋盘上，柔光才移过去
@@ -923,6 +924,18 @@
   };
 
   /* ---------- 空岛床战 ---------- */
+
+  // ⚡ 决战：画面四周一圈暗红色的光（画面有动画时跟着心跳一样明暗，静止时停在中间亮度）
+  BoardView.prototype.drawShowdownEdge = function (now, moving) {
+    var g = this.ctx, w = this.css, beat = REDUCED_MOTION || !moving ? 0.5 : 0.5 + 0.5 * Math.pow(Math.sin(now / 520), 2);
+    var grd = g.createRadialGradient(w / 2, w / 2, w * 0.36, w / 2, w / 2, w * 0.74);
+    grd.addColorStop(0, 'rgba(200, 40, 30, 0)');
+    grd.addColorStop(1, 'rgba(200, 40, 30, ' + (0.16 + 0.14 * beat).toFixed(3) + ')');
+    g.save();
+    g.fillStyle = grd;
+    g.fillRect(0, 0, w, w);
+    g.restore();
+  };
 
   // 大地图只画看得见的一块：底色、地图外框、每格的浅色底
   BoardView.prototype.drawSkyBack = function (L) {
@@ -2913,6 +2926,9 @@
       notes.push(t('sky.out', { name: who(ev.player) }));
     } else if (ev.type === 'pass') {
       notes.push(t('sky.pass', { name: who(ev.player) }));
+    } else if (ev.type === 'showdown') {
+      notes.push(t('sky.showdown', { n: ev.rounds, pay: ev.pay, fly: Engine.SKY.FLY + Engine.SKY.SHOWDOWN_FLY }));
+      sound('alarm');
     } else if (ev.type === 'crate') {
       notes.push(t('sky.crate', { n: ev.coins }));
       sound('select');
@@ -2950,6 +2966,9 @@
       if (!isMine(ev.victim) && !isMine(ev.player)) return;
       skyBanner('🛡️', t(isMine(ev.victim) && solo ? 'sky.bnShieldMe' : 'sky.bnShield', { name: who(ev.player), victim: who(ev.victim) }), isMine(ev.victim) ? 'good' : 'warn');
       skyShake(false);
+    } else if (ev.type === 'showdown') {
+      skyBanner('⚡', t('sky.bnShowdown', { n: ev.rounds }), 'danger');
+      skyShake(true);
     } else if (ev.type === 'crate') {
       skyBanner('📦', t('sky.bnCrate', { n: ev.coins }), 'warn');
     } else if (ev.type === 'loot') {
@@ -2967,7 +2986,8 @@
     if (r === game.skyRound) return;
     game.skyRound = r;
     var left = st.sky.rounds - r + 1;
-    if (left === 3) skyBanner('⏳', t('sky.bnLast', { n: left }), 'warn');
+    if (left === Engine.SKY.SHOWDOWN + 1) skyBanner('⚡', t('sky.bnShowdownSoon'), 'warn');
+    else if (left === 3) skyBanner('⏳', t('sky.bnLast', { n: left }), 'warn');
     else if (left === 1) { skyBanner('⏳', t('sky.bnFinal'), 'warn'); sound('turn'); }
   }
   // 横幅一次一条，排着队播；排太多就丢掉最早没播的
@@ -4024,7 +4044,8 @@
     };
     var top = '<div class="items-top"><span class="mini-slot" title="' + escapeHtml(t('sky.minimap')) + '"></span><div class="items-info">' +
       '<div class="items-bar"><button type="button" class="items-hp" data-jump="bed" title="' + escapeHtml(t(owner.bed ? 'item.bedTitle' : 'item.noBedTitle') + ' · ' + t('sky.jumpBed')) + '">' + bedText(owner) + '</button>' + threatPill(owner.index) +
-      '<span class="res-pill">' + escapeHtml(t('sky.round', { n: st.sky.round, m: st.sky.rounds })) + '</span></div>' +
+      (Engine.skyShowdown(st) ? '<span class="res-pill showdown" title="' + escapeHtml(t('sky.showdownTitle', { pay: Engine.SKY.SHOWDOWN_PAY, fly: Engine.SKY.FLY + Engine.SKY.SHOWDOWN_FLY })) + '">⚡' + escapeHtml(t('sky.round', { n: st.sky.round, m: st.sky.rounds })) + '</span>' :
+        '<span class="res-pill">' + escapeHtml(t('sky.round', { n: st.sky.round, m: st.sky.rounds })) + '</span>') + '</div>' +
       '<div class="items-res">' + pill('gold', 'item.coinsTitle', '🪙', owner.coins || 0, inc.c) + pill('dia', 'item.diaTitle', '💎', owner.dia || 0, inc.d) +
       pill('em', 'item.emTitle', '💚', owner.em || 0, inc.e) + '</div></div></div>';
     var btns = SHOP.map(function (k) {

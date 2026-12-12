@@ -1100,6 +1100,12 @@
   SKY.FIRE_RANGE = 8;
   SKY.EGG_LEN = 4;
   SKY.SHIELD_TURNS = 6;
+  // ⚡ 决战：最后 SHOWDOWN 回合，每回合的金币收入 ×SHOWDOWN_PAY（拖到回合用完的局多一点拆床的火力）
+  SKY.SHOWDOWN = 6;
+  SKY.SHOWDOWN_PAY = 2;
+  SKY.SHOWDOWN_FLY = 3;
+  SKY.SHOWDOWN_REACH = 1;
+  SKY.SHOWDOWN_HP = 1;
   // 空投补给 📦：从第 DROP_EVERY 回合起，每 DROP_EVERY 回合开始时掉一个（场上同时只有一个），拿到给 DROP_COINS🪙；
   // 掉在离每家的方块都至少 DROP_MIN 格、而且几家远近差不多的空陆地上；放 DROP_EVERY 回合没人拿就换地方
   SKY.DROP_EVERY = 5;
@@ -1415,7 +1421,7 @@
       return { k: k, at: at, dir: dir, path: path, turns: [], slide: 0, land: cur, lay: lay };
     }
     var slide = 0, fly = 0;
-    while ((nx = skyStep(topo, cur, dir)) >= 0 && !(state.sky.fuse[nx] > 0) && fly < SKY.FLY) {
+    while ((nx = skyStep(topo, cur, dir)) >= 0 && !(state.sky.fuse[nx] > 0) && fly < SKY.FLY + (skyShowdown(state) ? SKY.SHOWDOWN_FLY : 0)) {
       if (board[nx] >= 0) {
         if (state.sky.obs[nx] && board[nx] !== p) break;     // 别人的黑曜石挡住
         slide++; fly = 0;
@@ -1466,7 +1472,7 @@
   }
   // 在 c 爆炸会伤到哪几家的床（床在 BED_REACH 格以内，即 5×5）
   function skyBedVictims(state, p, c) {
-    var reach = skyArea(state, c, SKY.BED_REACH), out = [];
+    var reach = skyArea(state, c, SKY.BED_REACH + (skyShowdown(state) ? SKY.SHOWDOWN_REACH : 0)), out = [];
     state.players.forEach(function (q, qi) {
       if (qi !== p && q.bed && q.bedCells.some(function (b) { return reach.indexOf(b) >= 0; })) out.push(qi);
     });
@@ -1566,8 +1572,10 @@
     });
   }
   // 每回合的收入：{ c: 金币, d: 钻石, e: 绿宝石 }
+  function skyShowdown(state) { return !!state.sky && state.sky.round > state.sky.rounds - SKY.SHOWDOWN; }
   function skyIncome(state, p) {
     var pl = state.players[p], board = state.board, land = state.sky.land, inc = { c: pl.bed ? SKY.INCOME_BED : SKY.INCOME_NOBED, d: 0, e: 0 };
+    if (skyShowdown(state)) inc.c *= SKY.SHOWDOWN_PAY;
     for (var i = 0; i < board.length; i++) {
       if (board[i] !== p) continue;
       if (land[i] === LAND.DIA) inc.d++;
@@ -1778,6 +1786,10 @@
       if (next <= state.current) {
         sky.round++;
         if (sky.round > sky.rounds) return skyOver(state);
+        if (sky.round === sky.rounds - SKY.SHOWDOWN + 1) {
+          state.players.forEach(function (q) { if (q.bed && q.bedHp > SKY.SHOWDOWN_HP) q.bedHp = SKY.SHOWDOWN_HP; });
+          ev.push({ type: 'showdown', rounds: SKY.SHOWDOWN, pay: SKY.SHOWDOWN_PAY, hp: SKY.SHOWDOWN_HP, phase: 'start' });
+        }
         skyDrop(state, ev);
       }
       state.current = next;
@@ -2382,6 +2394,7 @@
     skyAnchors: skyAnchors,
     skyItemCheck: skyItemCheck,
     skyIncome: skyIncome,
+    skyShowdown: skyShowdown,
     skyScore: skyScore,
     turretTarget: turretTarget,
     skyFlight: skyFlight,

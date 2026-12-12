@@ -1586,6 +1586,9 @@ dialog.tour[open] { animation: fade-in .25s ease-out; }
 .res-pill small { font-size: 10.5px; font-weight: 600; color: #228f4f; margin-left: 2px; }
 .res-pill.gold { border-color: rgba(217, 165, 43, .45); background: rgba(217, 165, 43, .12); }
 .res-pill.dia { border-color: rgba(76, 195, 220, .5); background: rgba(76, 195, 220, .12); }
+.res-pill.showdown { border-color: rgba(230, 70, 50, .7); background: rgba(230, 70, 50, .14); color: #c0392b; font-weight: 700; animation: showdown-pulse 1.4s ease-in-out infinite; }
+@keyframes showdown-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(230, 70, 50, .0); } 50% { box-shadow: 0 0 0 4px rgba(230, 70, 50, .25); } }
+@media (prefers-reduced-motion: reduce) { .res-pill.showdown { animation: none; } }
 .res-pill.em { border-color: rgba(63, 191, 115, .5); background: rgba(63, 191, 115, .12); }
 .items-grp { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .item-btn {
