@@ -1101,6 +1101,10 @@
     KILL_POINTS: 15, BED_HP: 2, BED_RINGS: 2, BED_REACH: 2
   };
   SKY.FIRE_RANGE = 8;
+  // 💠 能量核心：地图中间一块 6×6 的区域（2 人局按左右对称放在中线上、挑岛最多的那几行），
+  // 谁在里面的方块最多（并列就没人）谁就是核心的主人，每回合多收 2🪙
+  SKY.CORE_HALF = 2.5;
+  SKY.CORE_PAY = { c: 2, d: 0, e: 0 };
   SKY.EGG_LEN = 4;
   SKY.SHIELD_TURNS = 6;
   SKY.UPGRADE_RANGE = 0;
@@ -1315,10 +1319,13 @@
       lv: new Int8Array(N),                 // 炮塔等级：2 = 升过级（0 / 1 都是 1 级）
       meteors: [],                          // ☄️ 标好、下回合要砸的落点
       meteorAt: 0,                          // 哪一回合开始时砸
+      core: [],                             // 💠 核心区域的格子（开局算好，不再改）
+      coreOwner: -1,                        // 上次报过的核心主人（只用来发事件）
       round: 1,
       rounds: SKY.ROUNDS[n] || 26,
       isles: !!isl   // 随机群岛
     };
+    sky.core = skyCoreCells(topo, map.land, n);
     state.players.forEach(function (pl, p) {
       var r = p;
       map.homes[r].forEach(function (i) { sky.home[i] = p; });
@@ -1593,9 +1600,48 @@
   function skyRound(state) { return Math.min(state.sky.round, state.sky.rounds); }
   function skyStamp(state, ev) { var r = skyRound(state); ev.forEach(function (e) { if (e.rd == null) e.rd = r; }); }
   function skyShowdown(state) { return !!state.sky && state.sky.round > state.sky.rounds - SKY.SHOWDOWN; }
+
+  // 💠 能量核心区域：横竖都以 (cols-1)/2 为中心、半宽 CORE_HALF；2 人局（左右对称）竖着挪到陆地最多的那几行
+  function skyCoreCells(topo, land, n) {
+    var C = topo.cols, R = topo.rows || C, c = (C - 1) / 2, h = SKY.CORE_HALF, xs = [], x, y, y0, out = [];
+    for (x = 0; x < C; x++) if (Math.abs(x - c) <= h) xs.push(x);
+    var span = xs.length, best = Math.round((R - 1) / 2 - (span - 1) / 2), bestN = -1, cy = (R - 1) / 2;
+    if (n === 2) {
+      for (y0 = 0; y0 + span <= R; y0++) {
+        var cnt = 0;
+        for (y = y0; y < y0 + span; y++) xs.forEach(function (xx) { if (land[y * C + xx]) cnt++; });
+        var dc = Math.abs(y0 + (span - 1) / 2 - cy);
+        if (cnt > bestN || (cnt === bestN && dc < Math.abs(best + (span - 1) / 2 - cy))) { bestN = cnt; best = y0; }
+      }
+    }
+    for (y = best; y < best + span; y++) xs.forEach(function (xx) { out.push(y * C + xx); });
+    return out;
+  }
+  // 核心现在归谁：区域里方块最多的一家（没出局），并列或没人就是 -1
+  function skyCoreCount(state) {
+    var cnt = state.players.map(function () { return 0; }), core = state.sky.core || [], board = state.board;
+    core.forEach(function (i) { var v = board[i]; if (v >= 0 && v < cnt.length && !state.players[v].out) cnt[v]++; });
+    return cnt;
+  }
+  function skyCoreOwner(state) {
+    if (!state.sky || !state.sky.core || !state.sky.core.length) return -1;
+    var cnt = skyCoreCount(state), best = -1, top = 0, tie = false;
+    cnt.forEach(function (k, q) { if (k > top) { top = k; best = q; tie = false; } else if (k === top && k > 0) tie = true; });
+    return tie ? -1 : best;
+  }
+  // 核心换了主人就发一条事件（落子后、每位回合开始后各查一次）
+  function skyCoreCheck(state, ev, phase) {
+    var sky = state.sky, o = skyCoreOwner(state);
+    if (o === sky.coreOwner) return;
+    var e = { type: 'core', player: o, prev: sky.coreOwner };
+    if (phase) e.phase = phase;
+    ev.push(e);
+    sky.coreOwner = o;
+  }
   function skyIncome(state, p) {
     var pl = state.players[p], board = state.board, land = state.sky.land, inc = { c: pl.bed ? SKY.INCOME_BED : SKY.INCOME_NOBED, d: 0, e: 0 };
     if (skyShowdown(state)) inc.c *= SKY.SHOWDOWN_PAY;
+    if (skyCoreOwner(state) === p) { inc.c += SKY.CORE_PAY.c; inc.d += SKY.CORE_PAY.d; inc.e += SKY.CORE_PAY.e; }
     for (var i = 0; i < board.length; i++) {
       if (board[i] !== p) continue;
       if (land[i] === LAND.DIA) inc.d++;
@@ -1855,6 +1901,7 @@
   // 轮到下一位还在场上的玩家（每轮开始回合数 +1）；ev 收集这期间发生的事
   function skyAdvance(state, ev) {
     var n = state.players.length, sky = state.sky;
+    skyCoreCheck(state, ev);
     for (var guard = 0; guard < 10000; guard++) {
       if (skyDecided(state)) return skyOver(state);
       var next = (state.current + 1) % n;
@@ -1878,6 +1925,7 @@
       tev.forEach(function (e) { e.phase = 'start'; ev.push(e); });
       if (skyDecided(state)) return skyOver(state);
       if (pl.out) continue;
+      skyCoreCheck(state, ev, 'start');
       if (hasAnyMove(state, next)) return;
       ev.push({ type: 'pass', player: next });
     }
@@ -2476,6 +2524,8 @@
     skyAnchors: skyAnchors,
     skyItemCheck: skyItemCheck,
     skyIncome: skyIncome,
+    skyCoreOwner: skyCoreOwner,
+    skyCoreCount: skyCoreCount,
     turretRange: turretRange,
     skyShowdown: skyShowdown,
     skyScore: skyScore,

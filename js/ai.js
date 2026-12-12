@@ -571,8 +571,28 @@
     if (minR < 9999) v -= 0.35 * Math.min(minR, 30);
     if (minE < 9999) v -= EM_PULL * Math.min(minE, 30);
     if (minF < 9999) v -= (0.06 + 0.16 * ctx.phase) * Math.min(minF, 40);
-    v += crateValue(state, cells);
+    v += crateValue(state, cells) + coreValue(state, p, cells);
     return v + 0.22 * Math.min(mob, 14);
+  }
+  // 💠 能量核心：落进核心区的每格加一点；这一步把核心抢到手（或者保住被追平的核心）再加；离得不远就往那边靠一点
+  var CORE_W = { cell: 0.2, take: 1, pull: 0.03, far: 16, util: 1.5 };
+  function coreValue(state, p, cells) {
+    var core = state.sky.core;
+    if (!core || !core.length) return 0;
+    var inZone = 0, cols = state.topo.cols, d = 9999, i;
+    var x0 = core[0] % cols, y0 = (core[0] - x0) / cols, x1 = core[core.length - 1] % cols, y1 = (core[core.length - 1] - x1) / cols;
+    for (i = 0; i < cells.length; i++) {
+      var x = cells[i] % cols, y = (cells[i] - x) / cols;
+      var dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0, dy = y < y0 ? y0 - y : y > y1 ? y - y1 : 0, k = Math.max(dx, dy);
+      if (!k) inZone++;
+      if (k < d) d = k;
+    }
+    if (!inZone) return d <= CORE_W.far ? -CORE_W.pull * d : 0;
+    var cnt = Engine.skyCoreCount(state), other = 0;
+    cnt.forEach(function (k, q) { if (q !== p && k > other) other = k; });
+    var v = CORE_W.cell * inZone;
+    if (cnt[p] <= other && cnt[p] + inZone > other) v += CORE_W.take;
+    return v;
   }
   // 📦 空投补给：碰到就拿钱；没碰到就往那边靠一点（自对弈调的）
   var CRATE_W = { take: 4.5, pull: 0.3, far: 22, util: 0.3 };
@@ -773,6 +793,7 @@
       if (pl.bed && Engine.skyBedVictims(state, sky.owner[i], i).indexOf(q) >= 0) u -= pl.shield > 0 ? 2 : 12;
     }
     u -= CRATE_W.util * crateDist(state, q);
+    if (Engine.skyCoreOwner(state) === q) u += CORE_W.util;
     return u;
   }
   // 这家离 📦 最近的方块有几格（没箱子、太远都按 CRATE_W.far 算，免得往天边拽）
@@ -908,6 +929,7 @@
     LEVELS: LEVELS,
     SKY_EXPERT: SKY_EXPERT,
     SKY_HARD_SEARCH: SKY_HARD_SEARCH,
+    CORE_W: CORE_W,
     chooseMove: chooseMove,
     rankMoves: rankMoves,
     ExpertSearch: ExpertSearch,

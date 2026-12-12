@@ -1574,6 +1574,15 @@
     L.topo.cells.forEach(function (i) {
       if (sky.fuse[i] > 0 && !hideTnt[i] && vis[i]) self.drawShot(L, i, sky.elas[i] ? IT.ELASTIC : IT.TNT, colorOf(sky.owner[i]), sky.fuse[i], 1);
     });
+    // 💠 能量核心：区域描一圈（有主人是他的颜色、一明一暗；没人是紫色虚线），左上角一个 💠
+    if (sky.core && sky.core.length) {
+      var co = Engine.skyCoreOwner(state), ccol = co >= 0 ? colorOf(co) : '#8f7bff';
+      self.tint(L, sky.core, ccol, co >= 0 ? 0.09 : 0.05);
+      self.outlineA(L, sky.core, ccol, Math.max(1.6, L.inr * 0.16), co >= 0 ? null : [L.k * 0.22, L.k * 0.14],
+        co >= 0 && anim ? 0.6 + 0.3 * Math.sin(now / 480) : 0.8);
+      var cp = cellCenterPx(L, sky.core[0]), cw = cellW(L, sky.core[0]);
+      emojiAt(self.ctx, cp[0] - cw * 0.45, cp[1] - cw * 0.45, cw * 0.62, '💠', 0.95);
+    }
     // ☄️ 标好的陨石落点（刚标上的那一下由动画淡入）
     var warnT = 1;
     live.forEach(function (e) { if (e.type === 'meteorWarn') warnT = skySlot(e, fx); });
@@ -3115,6 +3124,8 @@
     } else if (ev.type === 'loot') {
       notes.push(t('sky.loot', { name: who(ev.player), n: ev.coins }));
       sound('coin');
+    } else if (ev.type === 'core') {
+      notes.push(ev.player >= 0 ? t('sky.core', { name: who(ev.player) }) : t('sky.coreTie'));
     }
   }
   /* ---------- 空岛床战的大事：横幅、震屏 ---------- */
@@ -3158,6 +3169,9 @@
     } else if (ev.type === 'loot') {
       var mineLoot = isMine(ev.player);
       skyBanner('📦', t(mineLoot && solo ? 'sky.bnLootMe' : 'sky.bnLoot', { name: who(ev.player), n: ev.coins }), mineLoot ? 'good' : 'info');
+    } else if (ev.type === 'core' && solo && (isMine(ev.player) || isMine(ev.prev))) {
+      if (isMine(ev.player)) { skyBanner('💠', t('sky.bnCoreMe', { c: Engine.SKY.CORE_PAY.c }), 'good'); sound('upgrade'); }
+      else skyBanner('💠', ev.player >= 0 ? t('sky.bnCoreLost', { name: who(ev.player) }) : t('sky.bnCoreTie'), 'warn');
     } else if (ev.type === 'out') {
       var me = isMine(ev.player);
       skyBanner('☠️', t(me && solo ? 'sky.bnOutMe' : 'sky.bnOut', { name: who(ev.player) }), me ? 'danger' : 'info');
@@ -4337,6 +4351,15 @@
     return '<button type="button" class="res-pill threat' + (near ? ' near' : '') + '" data-jump="threat" title="' +
       escapeHtml(t('sky.threatTitle', { n: list.length, m: near })) + '">⚠️' + list.length + '</button>';
   }
+  // 💠 能量核心在谁手里：自己的是金色 ✓，别人的带他的颜色，没人是灰的；悬停看双方在核心区里各几格
+  function corePill(st, p) {
+    if (!st.sky.core || !st.sky.core.length) return '';
+    var o = Engine.skyCoreOwner(st), cnt = Engine.skyCoreCount(st), top = 0, pay = Engine.SKY.CORE_PAY;
+    cnt.forEach(function (k, q) { if (q !== p && k > top) top = k; });
+    var title = t('sky.coreTitle', { owner: o >= 0 ? nameOf(st.players[o]) : t('sky.coreNone'), mine: cnt[p] || 0, top: top, c: pay.c, d: pay.d, e: pay.e });
+    return '<span class="res-pill core' + (o === p ? ' mine' : o >= 0 ? ' theirs' : ' none') + '"' + (o >= 0 && o !== p ? ' style="--pc:' + colorVar(st.players[o]) + '"' : '') +
+      ' title="' + escapeHtml(title) + '">💠' + (o === p ? '✓' : (cnt[p] || 0) + ':' + top) + '</span>';
+  }
   function renderShop(owner, active) {
     var box = $('items'), st = game.state;
     box.hidden = !st.sky;
@@ -4348,7 +4371,7 @@
     var top = '<div class="items-top"><span class="mini-slot" title="' + escapeHtml(t('sky.minimap')) + '"></span><div class="items-info">' +
       '<div class="items-bar"><button type="button" class="items-hp" data-jump="bed" title="' + escapeHtml(t(owner.bed ? 'item.bedTitle' : 'item.noBedTitle') + ' · ' + t('sky.jumpBed')) + '">' + bedText(owner) + '</button>' + threatPill(owner.index) +
       (Engine.skyShowdown(st) ? '<span class="res-pill showdown" title="' + escapeHtml(t('sky.showdownTitle', { pay: Engine.SKY.SHOWDOWN_PAY, fly: Engine.SKY.FLY + Engine.SKY.SHOWDOWN_FLY })) + '">⚡' + escapeHtml(t('sky.round', { n: st.sky.round, m: st.sky.rounds })) + '</span>' :
-        '<span class="res-pill">' + escapeHtml(t('sky.round', { n: st.sky.round, m: st.sky.rounds })) + '</span>') + '</div>' +
+        '<span class="res-pill">' + escapeHtml(t('sky.round', { n: st.sky.round, m: st.sky.rounds })) + '</span>') + corePill(st, owner.index) + '</div>' +
       '<div class="items-res">' + pill('gold', 'item.coinsTitle', '🪙', owner.coins || 0, inc.c) + pill('dia', 'item.diaTitle', '💎', owner.dia || 0, inc.d) +
       pill('em', 'item.emTitle', '💚', owner.em || 0, inc.e) + '</div></div></div>';
     var btns = SHOP.map(function (k) {
@@ -4628,6 +4651,14 @@
       g.lineWidth = Math.max(1.2, dpr);
       g.strokeRect((x - 1) * s, (y - 1) * s, s * 3, s * 3);
     });
+    // 💠 能量核心：主人颜色（没人是紫色）的方框
+    if (sky.core && sky.core.length) {
+      var c0 = sky.core[0], c1 = sky.core[sky.core.length - 1], x0 = c0 % size, y0 = (c0 - x0) / size, x1 = c1 % size, y1 = (c1 - x1) / size;
+      var co = Engine.skyCoreOwner(st);
+      g.strokeStyle = co >= 0 ? palette.colors[st.players[co].color] || '#8f7bff' : '#8f7bff';
+      g.lineWidth = Math.max(1.5, dpr * 1.2);
+      g.strokeRect(x0 * s, y0 * s, (x1 - x0 + 1) * s, (y1 - y0 + 1) * s);
+    }
     if (sky.crate >= 0) {
       x = sky.crate % size; y = (sky.crate - x) / size;
       g.fillStyle = '#ffce40';

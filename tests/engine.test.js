@@ -931,8 +931,9 @@ test('空岛床战：下过的棋子床在时过 3 个自己的回合回到手�
   assert.deepEqual(Engine.skyIncome(st, 1), { c: SKY.INCOME_BED, d: 0, e: 0 });
   const dias = [], ems = [];
   st.sky.land.forEach((v, i) => { if (v === LAND.DIA) dias.push(i); else if (v === LAND.EM) ems.push(i); });
-  const [dx, dy] = xyOf(st, dias.find((i) => st.board[i] === Engine.EMPTY));
-  const [ex, ey] = xyOf(st, ems.find((i) => st.board[i] === Engine.EMPTY));
+  const outCore = (i) => st.board[i] === Engine.EMPTY && st.sky.core.indexOf(i) < 0;   // 💠 核心区外，免得多收核心的钱
+  const [dx, dy] = xyOf(st, dias.find(outCore));
+  const [ex, ey] = xyOf(st, ems.find(outCore));
   blk(st, 1, dx, dy);
   blk(st, 1, ex, ey);
   assert.deepEqual(Engine.skyIncome(st, 1), { c: SKY.INCOME_BED, d: 1, e: 1 });

@@ -191,7 +191,7 @@
     1: [{ id: 'items', icon: '🎒', n: 10 }, { id: 'paint', icon: '🎨', n: 8 }, { id: 'crate', icon: '📦', n: 1 },
         { id: 'blocks', icon: '💥', n: 8 }, { id: 'stops', icon: '🗼', n: 1 }],
     2: [{ id: 'blocks', icon: '💥', n: 16 }, { id: 'hits', icon: '🎯', n: 1 }, { id: 'upgrade', icon: '⬆️', n: 1 },
-        { id: 'stops', icon: '🗼', n: 3 }, { id: 'crate', icon: '📦', n: 2 }, { id: 'paint', icon: '🎨', n: 25 }, { id: 'alive', icon: '🏰', n: 1 }],
+        { id: 'stops', icon: '🗼', n: 3 }, { id: 'crate', icon: '📦', n: 2 }, { id: 'paint', icon: '🎨', n: 25 }, { id: 'alive', icon: '🏰', n: 1 }, { id: 'core', icon: '💠', n: 1 }],
     3: [{ id: 'beds', icon: '🛏️', n: 1 }, { id: 'blocks', icon: '💥', n: 25 }, { id: 'fastBed', icon: '⏱️', n: 1, by: 20 }, { id: 'stops', icon: '🗼', n: 6 }]
   };
   function mixHash(a, b) {
@@ -227,6 +227,7 @@
         case 'stops': have = m.stops; break;
         case 'hits': have = m.hits; break;
         case 'beds': have = m.beds; break;
+        case 'core': have = state.events.some(function (e) { return e.type === 'core' && e.player === me; }) ? 1 : 0; break;
         case 'upgrade': have = m.used[Engine.ITEM.UPGRADE || 9] || 0; break;
         case 'alive':
           have = pl.bed ? 1 : 0;
@@ -271,6 +272,7 @@
       case 'shot': return ev.tnt && enemy(ev.owner) ? it('🗼', p, ev.owner, null, 'stop') : null;
       case 'fire': return ev.tnt && enemy(ev.owner) ? it('🔥', p, ev.owner, null, 'stop') : null;
       case 'loot': return it('📦', p, -1, ev.coins, 'loot');
+      case 'core': return ok(p) ? it('💠', p, -1, null, 'core') : null;
       case 'meteor': {
         var k = (ev.hits || []).filter(function (h) { return !h.tnt && h.obs == null; }).length;
         return it('☄️', -1, -1, k ? -k : null, 'meteor');
