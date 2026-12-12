@@ -72,3 +72,27 @@ test('打完一局每个挑战不是完成就是失败；战绩累计星星，�
   const old = { v: 1, games: 3, wins: 1, last: 'x' };
   assert.equal(typeof SS.careerUpdate(old, st, 0).career.stars, 'number');
 });
+
+test('床的样式按挑战星解锁；没解锁或不认识的样式退回经典；跨过门槛那局有解锁纪录', () => {
+  assert.deepEqual(SS.skinsUnlocked(0), ['classic']);
+  assert.deepEqual(SS.skinsUnlocked(25), ['classic', 'gold', 'ice']);
+  assert.equal(SS.skinPick('lava', 49), 'classic');
+  assert.equal(SS.skinPick('lava', 50), 'lava');
+  assert.equal(SS.skinPick('???', 500), 'classic');
+  assert.equal(SS.skinPick(null, 500), 'classic');
+  const st = Engine.createGame(conf(2, 1007));
+  let a = 1007;
+  const rng = () => { a = (a * 1103515245 + 12345) >>> 0; return a / 4294967296; };
+  for (let g = 0; g < 3000 && !st.over; g++) {
+    const m = AI.chooseMove(st, 'normal', { rng });
+    Engine.applyAction(st, m ? Object.assign({ type: 'place' }, m) : { type: 'pass' });
+  }
+  for (const me of [0, 1]) {
+    const got = SS.careerUpdate(null, st, me).stars;
+    if (!got) continue;
+    const r = SS.careerUpdate({ stars: 10 - got, last: 'x' }, st, me);
+    assert.ok(r.records.some((x) => x.id === 'skin' && x.skin === 'gold' && x.n === 10));
+    const r2 = SS.careerUpdate({ stars: 10, last: 'x' }, st, me);
+    assert.ok(!r2.records.some((x) => x.id === 'skin' && x.skin === 'gold'));
+  }
+});

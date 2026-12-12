@@ -127,6 +127,22 @@
     return list;
   }
 
+  // 🛏️ 床的样式：挑战星攒够了就解锁，只改自己这台设备上看到的自己的床
+  var BED_SKINS = [
+    { id: 'classic', icon: '🛏️', stars: 0 },
+    { id: 'gold', icon: '🥇', stars: 10 },
+    { id: 'ice', icon: '❄️', stars: 25 },
+    { id: 'lava', icon: '🌋', stars: 50 },
+    { id: 'galaxy', icon: '🌌', stars: 100 }
+  ];
+  function skinsUnlocked(stars) {
+    return BED_SKINS.filter(function (k) { return (stars || 0) >= k.stars; }).map(function (k) { return k.id; });
+  }
+  // 选了还没解锁的（或者不认识的）就用经典
+  function skinPick(id, stars) {
+    return skinsUnlocked(stars).indexOf(id) >= 0 ? id : 'classic';
+  }
+
   // 🏆 战绩：这台设备上自己打过的空岛局累计起来（局数、胜场、拆床、炸掉的方块、MVP、连胜），破了纪录就列出来。
   // prev 是上次存下的（可以是 null），me 是自己坐的座位；同一局（种子、步数、比分都一样）只算一次
   function careerKey(state) {
@@ -163,6 +179,7 @@
     if (c.streak >= 2 && c.streak > was.bestStreak) rec.push({ id: 'streak', n: c.streak });
     if (win && was.fastWin && rounds < was.fastWin) rec.push({ id: 'fast', n: rounds });
     if (mis.length && mis.every(function (x) { return x.done; })) rec.push({ id: 'allMissions', n: got });
+    BED_SKINS.forEach(function (k) { if (k.stars > 0 && c.stars >= k.stars && c.stars - got < k.stars) rec.push({ id: 'skin', skin: k.id, n: k.stars }); });
     return { career: c, records: rec, mvp: s.mvp === me, win: win, missions: mis, stars: got };
   }
 
@@ -264,5 +281,5 @@
     return null;
   }
 
-  return { missionsFor: missionsFor, missionProgress: missionProgress, MISSIONS: MISSIONS, feedItem: feedItem, skyStats: skyStats, skyMoments: skyMoments, careerUpdate: careerUpdate, MVP_W: MVP_W, MOMENT_MAX: MOMENT_MAX };
+  return { BED_SKINS: BED_SKINS, skinsUnlocked: skinsUnlocked, skinPick: skinPick, missionsFor: missionsFor, missionProgress: missionProgress, MISSIONS: MISSIONS, feedItem: feedItem, skyStats: skyStats, skyMoments: skyMoments, careerUpdate: careerUpdate, MVP_W: MVP_W, MOMENT_MAX: MOMENT_MAX };
 });

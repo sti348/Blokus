@@ -39,6 +39,7 @@
   var STORE_RECORDS = 'blokus.records.v1';
   var STORE_TOURS = 'blokus.tours.v1';
   var STORE_CAREER = 'blokus.skyCareer.v1';
+  var STORE_SKIN = 'blokus.skyBedSkin.v1';
   var Platform = window.BlokusPlatform || {
     gameplay: function () {}, muted: function () { return false; }, locale: function () { return null; },
     endOfGameAd: function () { return Promise.resolve('none'); }, happytime: function () {}, loaded: function () {},
@@ -1125,7 +1126,14 @@
   };
 
   // 床：两格，主人颜色的床框 + 暖白床单 + 🛏️，上方是耐久（❤️）
-  BoardView.prototype.drawBed = function (L, cells, col, hp, alpha, now) {
+  // 🛏️ 床的样式（挑战星解锁）：床垫渐变的两头、光晕颜色、角上的小标记
+  var BED_SKIN_PAINT = {
+    gold: ['#fff4c2', '#e2ac2e', 'rgba(255, 200, 60, 0.75)', '✨'],
+    ice: ['#f1fbff', '#8fd0f2', 'rgba(140, 210, 255, 0.7)', '❄️'],
+    lava: ['#ffd98f', '#df4a22', 'rgba(255, 110, 30, 0.85)', '🔥'],
+    galaxy: ['#4a3a9a', '#120c30', 'rgba(150, 120, 255, 0.8)', '🌟']
+  };
+  BoardView.prototype.drawBed = function (L, cells, col, hp, alpha, now, skin) {
     var g = this.ctx, self = this, a = alpha == null ? 1 : alpha;
     if (a <= 0) return;
     cells.forEach(function (i) { self.drawCell(L, i, col, a); });
@@ -1135,15 +1143,35 @@
     g.save();
     g.globalAlpha = a;
     g.translate(c[0], c[1]);
-    g.fillStyle = '#fff6e6';
+    var sk = skin && BED_SKIN_PAINT[skin];
+    if (sk) {
+      var grd = g.createLinearGradient(-bw / 2, -bh / 2, bw / 2, bh / 2);
+      grd.addColorStop(0, sk[0]);
+      grd.addColorStop(1, sk[1]);
+      g.fillStyle = grd;
+      if (sk[2]) { g.shadowColor = sk[2]; g.shadowBlur = w * (0.35 + (now ? 0.15 * Math.sin(now / 420) : 0)); }
+    } else g.fillStyle = '#fff6e6';
     g.beginPath();
     if (g.roundRect) g.roundRect(-bw / 2, -bh / 2, bw, bh, w * 0.2); else g.rect(-bw / 2, -bh / 2, bw, bh);
     g.fill();
+    g.shadowBlur = 0;
+    if (skin === 'galaxy') {
+      g.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      for (var d = 0; d < 9; d++) {
+        var tw = now ? 0.55 + 0.45 * Math.sin(now / 300 + d * 1.7) : 1;
+        g.globalAlpha = a * tw;
+        g.beginPath();
+        g.arc(((d * 37 % 19) / 19 - 0.5) * bw * 0.86, ((d * 53 % 23) / 23 - 0.5) * bh * 0.82, w * (d % 3 ? 0.025 : 0.045), 0, Math.PI * 2);
+        g.fill();
+      }
+      g.globalAlpha = a;
+    }
     g.lineWidth = Math.max(1.5, w * 0.08);
     g.strokeStyle = col;
     g.stroke();
     g.restore();
     emojiAt(g, c[0], c[1], w * 0.64, '🛏️', a);
+    if (sk && sk[3]) emojiAt(g, c[0] + bw / 2 - w * 0.12, c[1] + bh / 2 - w * 0.12, w * 0.3, sk[3], a);
     if (hp != null && hp > 0 && hp < Engine.SKY.BED_HP) this.drawBedDamage(c, bw, bh, w, a, now);
     if (hp == null) return;
     var hearts = '';
@@ -1519,7 +1547,7 @@
       var t = skySlot(e, fx);
       e.cells.forEach(function (x) { if (t < 1) self.drawCell(L, x.cell, colorOf(x.from), 1 - t); });
     });
-    state.players.forEach(function (pl, p) { if (pl.bed) self.drawBed(L, pl.bedCells, colorOf(p), pl.bedHp, 1, anim ? now : 0); });
+    state.players.forEach(function (pl, p) { if (pl.bed) self.drawBed(L, pl.bedCells, colorOf(p), pl.bedHp, 1, anim ? now : 0, state === game.state ? bedSkinOf(p) : null); });
     // 🛡️ 护床罩：刚罩上的那一下由动画画出来
     var newShield = {};
     live.forEach(function (e) { if (e.type === 'item' && e.item === IT.SHIELD && skySlot(e, fx) < 1) newShield[e.player] = 1; });
@@ -3153,6 +3181,14 @@
     if (!st || !st.sky || isReplay()) return -1;
     mine = skyMine();
     return mine.length === 1 ? mine[0] : -1;
+  }
+  // 自己的床用哪种样式（只改自己看到的自己的床）；读一次存一下，换样式或战绩变了再读
+  var skinCache = null;
+  function bedSkinOf(p) {
+    var SS = window.BlokusSkyStats;
+    if (!SS || !SS.skinPick || p !== missionSeat()) return null;
+    if (skinCache === null) skinCache = SS.skinPick(load(STORE_SKIN), (load(STORE_CAREER) || {}).stars || 0);
+    return skinCache === 'classic' ? null : skinCache;
   }
   function missionText(m) {
     return t('sky.m.' + m.id, { n: m.id === 'fastBed' ? m.by : m.n });
@@ -5163,7 +5199,7 @@
   }
 
   // 🏆 我的空岛战绩：只有一个真人（或联机时自己）时才记；同一局只算一次，再打开结算框时照上次的画
-  var CAREER_REC = { firstWin: ['🎉', 'end.recFirstWin'], beds: ['🛏️', 'end.recBeds'], blocks: ['💣', 'end.recBlocks'], streak: ['🔥', 'end.recStreak'], fast: ['⚡', 'end.recFast'], allMissions: ['🎯', 'end.recAllMissions'] };
+  var CAREER_REC = { firstWin: ['🎉', 'end.recFirstWin'], beds: ['🛏️', 'end.recBeds'], blocks: ['💣', 'end.recBlocks'], streak: ['🔥', 'end.recStreak'], fast: ['⚡', 'end.recFast'], allMissions: ['🎯', 'end.recAllMissions'], skin: ['🎨', 'end.recSkin'] };
   function renderCareer(st, reopen, mine) {
     var box = $('end-career'), SS = window.BlokusSkyStats;
     if (!box) return;
@@ -5187,7 +5223,7 @@
     if (res.records.length) {
       html += '<ul class="ec-rec">' + res.records.map(function (r, i) {
         var d = CAREER_REC[r.id] || ['🏅', ''];
-        return '<li style="--i:' + i + '"><span aria-hidden="true">' + d[0] + '</span>' + th(d[1], { n: r.n || 0 }) + '</li>';
+        return '<li style="--i:' + i + '"><span aria-hidden="true">' + d[0] + '</span>' + th(d[1], { n: r.n || 0, s: r.skin ? t('sky.skin.' + r.skin) : '' }) + '</li>';
       }).join('') + '</ul>';
     }
     if (res.missions && res.missions.length) {
@@ -5196,8 +5232,28 @@
           '<small>' + (m.done ? '✓ ' : '✗ ') + '★'.repeat(m.stars) + '</small></li>';
       }).join('') + '</ul></div>';
     }
+    skinCache = null;
+    var cur = SS.skinPick(load(STORE_SKIN), c.stars || 0);
+    html += '<div class="ec-skins" role="group" aria-label="' + escapeHtml(t('sky.skins')) + '"><span class="ec-skins-head">' + th('sky.skins') + '</span>' + SS.BED_SKINS.map(function (k) {
+      var open = (c.stars || 0) >= k.stars, on = k.id === cur;
+      return '<button type="button" class="ec-skin' + (on ? ' on' : '') + '" data-skin="' + k.id + '"' + (open ? '' : ' disabled') + ' aria-pressed="' + on + '" title="' +
+        escapeHtml(t('sky.skin.' + k.id) + (open ? '' : ' · ' + t('sky.skinLocked', { n: k.stars }))) + '"><span aria-hidden="true">' + (open ? k.icon : '🔒') + '</span>' +
+        escapeHtml(t('sky.skin.' + k.id)) + (open ? '' : '<small>' + k.stars + '★</small>') + '</button>';
+    }).join('') + '</div>';
     html += '<p class="ec-sum">' + th('end.careerSum', { g: c.games, w: c.wins, p: pct, b: c.beds, m: c.mvps, s: c.streak }) + (c.stars ? t('list.sep') + th('end.careerStars', { n: c.stars }) : '') + '</p>';
     box.innerHTML = html;
+    if (!box.dataset.wired) {
+      box.dataset.wired = '1';
+      box.addEventListener('click', function (e) {
+        var b = e.target.closest && e.target.closest('.ec-skin');
+        if (!b || b.disabled) return;
+        save(STORE_SKIN, b.dataset.skin);
+        skinCache = null;
+        box.querySelectorAll('.ec-skin').forEach(function (x) { var on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); });
+        sound('select');
+        drawBoard();
+      });
+    }
   }
 
   // 彩纸：从结算框上方撒下，主色是赢家的颜色，约 2.5 秒后自动收掉

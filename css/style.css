@@ -1637,6 +1637,18 @@ button.items-hp:hover, button.items-hp:focus-visible { background: color-mix(in 
 .im-chip.done b { color: #2f9a5c; }
 .im-chip.failed { opacity: .5; text-decoration: line-through; }
 @media (max-width: 600px) { .im-chip .im-txt { max-width: 8em; } }
+.ec-skins { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; }
+.ec-skins-head { font-weight: 700; margin-right: 2px; }
+.ec-skin {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 3px 8px; border-radius: 999px; font: inherit; cursor: pointer;
+  background: var(--surface-2, rgba(0, 0, 0, .04)); color: inherit;
+  border: 1px solid rgba(0, 0, 0, .12);
+}
+.ec-skin.on { border-color: #d69c18; background: rgba(240, 190, 60, .22); font-weight: 700; }
+.ec-skin:disabled { cursor: default; opacity: .55; }
+.ec-skin small { color: var(--ink-soft); font-size: 10px; }
+.ec-skin:focus-visible { outline: 2px solid var(--turn, #4a7); outline-offset: 1px; }
 .ec-mis { display: grid; gap: 3px; font-size: 12.5px; }
 .ec-mis-head { font-weight: 700; }
 .ec-mis-head b { color: #c8901a; }
