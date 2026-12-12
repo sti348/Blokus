@@ -944,6 +944,20 @@
   /* ---------- 空岛床战 ---------- */
 
   // ⚡ 决战：画面四周一圈暗红色的光（画面有动画时跟着心跳一样明暗，静止时停在中间亮度）
+  // ☄️ 陨石落点的预警：3×3 淡红、红色虚线框，中间一个靶心和 ☄️，框随时间一胀一缩
+  BoardView.prototype.drawMeteorWarn = function (L, state, m, a, now) {
+    if (!L.vis[m] && !Engine.skyArea(state, m, 1).some(function (x) { return L.vis[x]; })) return;
+    var g = this.ctx, area = Engine.skyArea(state, m, 1), c = cellCenterPx(L, m), pulse = now && !REDUCED_MOTION ? 0.5 + 0.5 * Math.sin(now / 240) : 0.5;
+    this.tint(L, area, '#ff3b30', (0.1 + 0.08 * pulse) * a);
+    this.outlineA(L, area, '#ff3b30', Math.max(1.8, L.inr * 0.2), [L.k * 0.22, L.k * 0.14], 0.9 * a);
+    g.save();
+    g.globalAlpha = 0.85 * a;
+    g.strokeStyle = '#ff3b30';
+    g.lineWidth = Math.max(1.5, L.k * 0.08);
+    [0.55, 0.95].forEach(function (r) { g.beginPath(); g.arc(c[0], c[1], L.k * r * (1 + 0.08 * pulse), 0, Math.PI * 2); g.stroke(); });
+    g.restore();
+    emojiAt(g, c[0] + L.k * 0.5, c[1] - L.k * 0.55, L.k * 0.62, '☄️', a);
+  };
   BoardView.prototype.drawShowdownEdge = function (now, moving) {
     var g = this.ctx, w = this.css, beat = REDUCED_MOTION || !moving ? 0.5 : 0.5 + 0.5 * Math.pow(Math.sin(now / 520), 2);
     var grd = g.createRadialGradient(w / 2, w / 2, w * 0.36, w / 2, w / 2, w * 0.74);
@@ -1466,7 +1480,7 @@
   // 上一步的事件各在动画的哪一段演：落子时的（发射、放东西）先演，落地的效果接着演，下一位回合开始时的（爆炸、炮击、坠落）最后演
   var SKY_SLOTS = {
     place: { launch: [0, 0.42], item: [0, 0.4], fire: [0.4, 0.8], egg: [0.4, 0.8], paint: [0.4, 0.75], boom: [0.4, 0.82], bedhit: [0.45, 0.88], bed: [0.45, 0.9], fall: [0.62, 0.95], shield: [0.45, 0.95] },
-    start: { boom: [0.5, 1], shot: [0.5, 0.95], bedhit: [0.58, 1], bed: [0.58, 1], fall: [0.75, 1], shield: [0.55, 1], shieldGone: [0, 0.6], showdown: [0, 0.8] }
+    start: { boom: [0.5, 1], shot: [0.5, 0.95], bedhit: [0.58, 1], bed: [0.58, 1], fall: [0.75, 1], shield: [0.55, 1], shieldGone: [0, 0.6], showdown: [0, 0.8], meteorWarn: [0, 0.7], meteor: [0.05, 0.75] }
   };
   function skySlot(e, fx) {
     var s = SKY_SLOTS[e.phase === 'start' ? 'start' : 'place'][e.type];
@@ -1531,6 +1545,10 @@
     L.topo.cells.forEach(function (i) {
       if (sky.fuse[i] > 0 && !hideTnt[i] && vis[i]) self.drawShot(L, i, sky.elas[i] ? IT.ELASTIC : IT.TNT, colorOf(sky.owner[i]), sky.fuse[i], 1);
     });
+    // ☄️ 标好的陨石落点（刚标上的那一下由动画淡入）
+    var warnT = 1;
+    live.forEach(function (e) { if (e.type === 'meteorWarn') warnT = skySlot(e, fx); });
+    (sky.meteors || []).forEach(function (m) { self.drawMeteorWarn(L, state, m, warnT, anim ? now : 0); });
 
     // 上一步的动画
     var gone = function (cell, own, tt, item, obs) {
@@ -1678,6 +1696,40 @@
           emojiAt(g, bc[0], bc[1] - L.k * 0.6 * t, L.k * (0.8 + 0.4 * t), '💔', 1 - t);
           floatText(g, bc[0] + L.k * 0.9, bc[1] - L.k * 0.3, L.k * 0.75, '−1❤️', '#ff4d5e', t);
         }
+      } else if (e.type === 'meteor') {
+        // 陨石从右上方斜着砸下来（前 40%），落地一闪、冲击波、方块碎掉
+        var fall = clamp(t / 0.4, 0, 1), hitT = clamp((t - 0.4) / 0.6, 0, 1);
+        e.hits.forEach(function (h) {
+          if (h.tnt) self.drawShot(L, h.cell, h.elastic ? IT.ELASTIC : IT.TNT, colorOf(h.owner), 0, 1 - hitT);
+          else if (h.obs != null) { if (hitT > 0) { var oc = cellCenterPx(L, h.cell); emojiAt(g, oc[0], oc[1], cellW(L, h.cell) * 0.5, '🛡️', 1 - hitT); } }
+          else gone(h.cell, h.owner, hitT, h.item, h.wasObs);
+        });
+        e.cells.forEach(function (m, mi) {
+          var mc = cellCenterPx(L, m), lag = mi * 0.08, ft = clamp(fall * (1 + lag) - lag, 0, 1);
+          if (fall < 1) {
+            self.drawMeteorWarn(L, state, m, 1, now);
+            var sx = mc[0] + L.k * 7 * (1 - ft), sy = mc[1] - L.k * 9 * (1 - ft);
+            g.save();
+            g.globalAlpha = 0.5 * ft;
+            g.strokeStyle = '#ffb347';
+            g.lineWidth = L.k * 0.5;
+            g.lineCap = 'round';
+            g.beginPath(); g.moveTo(sx + L.k * 2.2, sy - L.k * 2.8); g.lineTo(sx, sy); g.stroke();
+            g.restore();
+            emojiAt(g, sx, sy, L.k * (0.9 + 0.6 * ft), '☄️', 1);
+          } else {
+            self.tint(L, Engine.skyArea(state, m, 1), '#ff5a1f', 0.45 * (1 - hitT));
+            fireAt(g, mc[0], mc[1], L.k * (0.9 + 2.2 * Math.sqrt(hitT)), 1 - hitT);
+            g.save();
+            g.globalAlpha = 0.8 * (1 - hitT);
+            g.strokeStyle = '#ffe2b0';
+            g.lineWidth = Math.max(2, L.k * 0.25 * (1 - hitT));
+            g.beginPath(); g.arc(mc[0], mc[1], L.k * (0.6 + 3.2 * hitT), 0, Math.PI * 2); g.stroke();
+            g.restore();
+          }
+        });
+        var lostM = e.hits.filter(function (h) { return !h.tnt && h.obs == null; }).length;
+        if (lostM && hitT > 0) { var mc0 = cellCenterPx(L, e.cells[0]); floatText(g, mc0[0], mc0[1] - L.k * 0.6, L.k * 0.85, '−' + lostM, '#ff6b4a', hitT); }
       } else if (e.type === 'showdown') {
         (e.beds || []).forEach(function (q) {
           var sc = cellsCenter(L, state.players[q].bedCells);
@@ -1817,8 +1869,10 @@
     else if (kind === 'upgrade') { [523, 659, 784, 1047, 1319].forEach(function (f, i) { tone(f, i * 0.06, 0.16, 'triangle', 0.045); }); }
     else if (kind === 'shatter') { [2637, 2093, 1760, 1319].forEach(function (f, i) { tone(f, i * 0.04, 0.12, 'square', 0.025); }); }
     else if (kind === 'cannon') { tone(160, 0, 0.12, 'square', 0.05); tone(80, 0.02, 0.28, 'triangle', 0.1); }
+    else if (kind === 'meteor') { tone(1200, 0, 0.5, 'sine', 0.03); tone(900, 0.1, 0.5, 'sine', 0.03); tone(55, 0.45, 0.7, 'sawtooth', 0.07); tone(40, 0.5, 0.8, 'square', 0.05); }
     else if (kind === 'alarm') { [0, 0.18, 0.36].forEach(function (s) { tone(880, s, 0.08, 'square', 0.03); tone(660, s + 0.09, 0.08, 'square', 0.03); }); }
     if (kind === 'cannon') noise(0, 0.22, 0.1, 1400);
+    if (kind === 'meteor') { noise(0, 0.5, 0.03, 4000); noise(0.45, 0.8, 0.16, 700); }
     if (kind === 'shatter') noise(0, 0.25, 0.06, 3000);
     if (kind === 'boom' || kind === 'bedbreak') noise(kind === 'boom' ? 0 : 0.26, kind === 'boom' ? 0.45 : 0.7, kind === 'boom' ? 0.12 : 0.16, kind === 'boom' ? 900 : 600);
     // 一团往下沉的噪声：爆炸的「轰」
@@ -3018,6 +3072,12 @@
     } else if (ev.type === 'showdown') {
       notes.push(t('sky.showdown', { n: ev.rounds, pay: ev.pay, fly: Engine.SKY.FLY + Engine.SKY.SHOWDOWN_FLY }));
       sound('alarm');
+    } else if (ev.type === 'meteorWarn') {
+      notes.push(t('sky.meteorWarn', { n: ev.cells.length }));
+      sound('alarm');
+    } else if (ev.type === 'meteor') {
+      notes.push(t('sky.meteor', { n: ev.hits.filter(function (h) { return !h.tnt && h.obs == null; }).length }));
+      sound('meteor');
     } else if (ev.type === 'crate') {
       notes.push(t('sky.crate', { n: ev.coins }));
       sound('select');
@@ -3057,6 +3117,12 @@
       skyShake(false);
     } else if (ev.type === 'showdown') {
       skyBanner('⚡', t('sky.bnShowdown', { n: ev.rounds }), 'danger');
+      skyShake(true);
+    } else if (ev.type === 'meteorWarn') {
+      skyBanner('☄️', t('sky.bnMeteorWarn', { n: ev.cells.length }), 'warn');
+    } else if (ev.type === 'meteor') {
+      var mineHit = ev.hits.filter(function (h) { return !h.tnt && h.obs == null && isMine(h.owner); }).length;
+      skyBanner('☄️', t(mineHit && solo ? 'sky.bnMeteorMe' : 'sky.bnMeteor', { n: mineHit || ev.hits.filter(function (h) { return !h.tnt && h.obs == null; }).length }), mineHit ? 'danger' : 'info');
       skyShake(true);
     } else if (ev.type === 'crate') {
       skyBanner('📦', t('sky.bnCrate', { n: ev.coins }), 'warn');
@@ -4415,6 +4481,13 @@
       x = i % size; y = (i - x) / size;
       g.beginPath(); g.arc((x + 0.5) * s, (y + 0.5) * s, Math.max(1.5, s * 0.9), 0, Math.PI * 2); g.fill();
     }
+    // ☄️ 标好的陨石落点：3×3 的红框
+    (sky.meteors || []).forEach(function (m) {
+      x = m % size; y = (m - x) / size;
+      g.strokeStyle = '#ff3b30';
+      g.lineWidth = Math.max(1.2, dpr);
+      g.strokeRect((x - 1) * s, (y - 1) * s, s * 3, s * 3);
+    });
     if (sky.crate >= 0) {
       x = sky.crate % size; y = (sky.crate - x) / size;
       g.fillStyle = '#ffce40';
@@ -5034,7 +5107,7 @@
   // 空岛床战的结算：MVP、几个奖项、一行全局数字，展开能看每个人的数据
   var SKY_AWARD = { beds: ['🛏️', 'end.aBeds', 'end.sBeds'], blocks: ['💣', 'end.aBlocks', 'end.sBlocks'], stops: ['🛡️', 'end.aStops', 'end.sStops'],
     items: ['🎒', 'end.aItems', 'end.sItems'], iron: ['🏰', 'end.aIron', 'end.sHp'] };
-  var SKY_MOMENT = { bed: '🛏️', firstHit: '🎯', shield: '🛡️', showdown: '⚡', out: '☠️' };
+  var SKY_MOMENT = { bed: '🛏️', firstHit: '🎯', shield: '🛡️', showdown: '⚡', out: '☠️', meteor: '☄️' };
   var SKY_COLS = [['beds', '🛏️', 'end.sBeds'], ['hits', '💥', 'end.sHits'], ['blocks', '💣', 'end.sBlocks'], ['stops', '🛡️', 'end.sStops'], ['items', '🎒', 'end.sItems'], ['crates', '📦', 'end.sCrates']];
   function renderSkyStats(st) {
     var box = $('end-sky');

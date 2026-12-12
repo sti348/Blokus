@@ -484,6 +484,7 @@
     return d;
   }
 
+  var METEOR_DANGER = 0.8;
   // 这一手的背景：没占的资源格、敌人在哪、哪里会被炸 / 被射、床边一圈
   function skyContext(state, p) {
     var pl = state.players[p], topo = state.topo, n = topo.n, board = state.board, sky = state.sky, i;
@@ -499,6 +500,8 @@
       }
       if (sky.item[i] === IT.TURRET && v >= 0 && v !== p) Engine.skyArea(state, i, Engine.turretRange(state, i)).forEach(function (x) { tur[x]++; });
     }
+    // ☄️ 标好的陨石落点：下回合开始时 3×3 都会被砸掉（基地岛除外），别往那里放东西
+    (sky.meteors || []).forEach(function (m) { Engine.skyArea(state, m, 1).forEach(function (x) { if (sky.home[x] < 0) danger[x] = Math.max(danger[x], METEOR_DANGER); }); });
     state.players.forEach(function (q, qi) { if (qi !== p && q.bed) q.bedCells.forEach(function (b) { foe.push(b); }); });
     if (pl.bed) pl.bedCells.forEach(function (b) { Engine.skyArea(state, b, 1).forEach(function (x) { if (board[x] === Engine.EMPTY) ring[x] = 1; }); });
     // 发射线：从自己的床出发、一直往前能碰到敌方床的那几条直线（铺满路，TNT 就能滑过去）

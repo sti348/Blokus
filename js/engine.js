@@ -1118,6 +1118,11 @@
   SKY.DROP_COINS = 5;
   SKY.DROP_MIN = 7;
   SKY.DROP_GAP = 1;   // 最近的两家远近最多差几格
+  // ☄️ 陨石雨：每 METEOR_EVERY 回合开始时，在方块最密的地方标出几个落点（人数 + 1 个，彼此隔开 METEOR_GAP 格），
+  // 下一回合开始时砸下来：落点周围 3×3 的方块（谁的都算，黑曜石掉一层）和 TNT 都没了，断了的桥接着掉下去。基地岛上不砸
+  SKY.METEOR_EVERY = 8;
+  SKY.METEOR_GAP = 4;
+  SKY.METEOR_MIN = 3;   // 3×3 里至少有几格方块才值得砸
   var DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];   // 上、右、下、左（向右转 = 下一个）
   DIRS.push([1, -1], [1, 1], [-1, 1], [-1, -1]);    // 4..7：右上、右下、左下、左上（炮塔打 TNT 才用斜的；向右转同样是下一个）
 
@@ -1308,6 +1313,8 @@
       elas: new Int8Array(N),               // 1：这颗是停下来的弹性 TNT
       obs: new Int8Array(N),                // 黑曜石：> 0 是黑曜石，再挨 obs - 1 次爆炸还在
       lv: new Int8Array(N),                 // 炮塔等级：2 = 升过级（0 / 1 都是 1 级）
+      meteors: [],                          // ☄️ 标好、下回合要砸的落点
+      meteorAt: 0,                          // 哪一回合开始时砸
       round: 1,
       rounds: SKY.ROUNDS[n] || 26,
       isles: !!isl   // 随机群岛
@@ -1774,6 +1781,58 @@
     sky.crateAt = sky.round;
     ev.push({ type: 'crate', cell: best, coins: SKY.DROP_COINS, phase: 'start' });
   }
+  // ☄️ 陨石雨：先砸上回合标好的，再看这回合要不要标新的
+  function skyMeteor(state, ev) {
+    var sky = state.sky, board = state.board, N = state.topo.n;
+    if (sky.meteors && sky.meteors.length && sky.round >= sky.meteorAt) {
+      var hits = [], seen = new Uint8Array(N);
+      sky.meteors.forEach(function (c) {
+        skyArea(state, c, 1).forEach(function (x) {
+          if (seen[x] || sky.home[x] >= 0) return;
+          seen[x] = 1;
+          if (sky.fuse[x] > 0) { hits.push({ cell: x, owner: sky.owner[x], tnt: true, elastic: sky.elas[x] === 1 }); clearTnt(state, x); }
+          var v = board[x];
+          if (v < 0) return;
+          if (sky.obs[x] > 1) { sky.obs[x]--; hits.push({ cell: x, owner: v, obs: sky.obs[x] }); return; }
+          hits.push({ cell: x, owner: v, item: sky.item[x], wasObs: sky.obs[x] > 0 });
+          skyDestroy(state, x);
+        });
+      });
+      ev.push({ type: 'meteor', cells: sky.meteors.slice(), hits: hits, phase: 'start' });
+      sky.meteors = [];
+      skyCollapse(state, ev);
+      skyCheckOut(state, ev);
+    }
+    if (sky.round % SKY.METEOR_EVERY || sky.round >= sky.rounds) return;
+    var picks = skyMeteorTargets(state);
+    if (!picks.length) return;
+    sky.meteors = picks;
+    sky.meteorAt = sky.round + 1;
+    ev.push({ type: 'meteorWarn', cells: picks.slice(), phase: 'start' });
+  }
+  // 落点：3×3 里（不算基地岛）方块最多的格子，TNT 也算半格；一样多按种子和回合数定
+  function skyMeteorTargets(state) {
+    var sky = state.sky, board = state.board, topo = state.topo, N = topo.n, cols = topo.cols, want = state.players.length + 1;
+    var salt = ((state.seed || 0) * 131 + sky.round * 104729) >>> 0, cand = [];
+    for (var c = 0; c < N; c++) {
+      if (!topo.valid[c] || sky.home[c] >= 0) continue;
+      var v = 0;
+      skyArea(state, c, 1).forEach(function (x) {
+        if (sky.home[x] >= 0) return;
+        if (board[x] >= 0) v++;
+        if (sky.fuse[x] > 0) v += 0.5;
+      });
+      if (v >= SKY.METEOR_MIN) cand.push({ c: c, v: v, k: Math.imul((c + 1) ^ salt, 2654435761) >>> 0 });
+    }
+    cand.sort(function (a, b) { return b.v - a.v || a.k - b.k; });
+    var out = [];
+    for (var i = 0; i < cand.length && out.length < want; i++) {
+      var x = cand[i].c % cols, y = (cand[i].c - x) / cols;
+      if (out.some(function (o) { var ox = o % cols; return Math.max(Math.abs(ox - x), Math.abs((o - ox) / cols - y)) < SKY.METEOR_GAP; })) continue;
+      out.push(cand[i].c);
+    }
+    return out;
+  }
   // 这一步的方块盖住箱子或贴着它的边：箱子归这家
   function skyLoot(state, p, idxs, ev) {
     var sky = state.sky, c = sky.crate;
@@ -1809,6 +1868,8 @@
           ev.push({ type: 'showdown', rounds: SKY.SHOWDOWN, pay: SKY.SHOWDOWN_PAY, hp: SKY.SHOWDOWN_HP, beds: cut, phase: 'start' });
         }
         skyDrop(state, ev);
+        skyMeteor(state, ev);
+        if (skyDecided(state)) return skyOver(state);
       }
       state.current = next;
       var pl = state.players[next];

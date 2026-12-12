@@ -88,10 +88,10 @@
     return { players: out, mvp: mvp ? mvp.player : -1, awards: awards, sum: sum };
   }
 
-  // 精彩回顾：按时间排的几个关键时刻（第一次打中床、拆床、护床罩挡炸、决战、出局）
+  // 精彩回顾：按时间排的几个关键时刻（第一次打中床、拆床、护床罩挡炸、陨石、决战、出局）
   // 太多时先丢护床罩，再丢第一次打床；拆床、出局、决战都留着
   var MOMENT_MAX = 8;
-  var MOMENT_KEEP = { bed: 3, out: 3, showdown: 3, firstHit: 2, shield: 1 };
+  var MOMENT_KEEP = { bed: 3, out: 3, showdown: 3, firstHit: 2, meteor: 2, shield: 1 };
   function skyMoments(state) {
     if (!state || !state.sky) return [];
     var n = state.players.length, list = [], hit = false;
@@ -108,6 +108,9 @@
         m = { kind: 'shield', player: ok(ev.player) ? ev.player : -1, victim: ev.victim };
       } else if (ev.type === 'showdown') {
         m = { kind: 'showdown', player: -1, victim: -1, beds: (ev.beds || []).length };
+      } else if (ev.type === 'meteor') {
+        var lost = (ev.hits || []).filter(function (h) { return !h.tnt && h.obs == null; }).length;
+        if (lost) m = { kind: 'meteor', player: -1, victim: -1, beds: lost };
       } else if (ev.type === 'out' && ok(ev.player)) {
         m = { kind: 'out', player: ev.player, victim: -1 };
       }
