@@ -162,5 +162,42 @@
     return { career: c, records: rec, mvp: s.mvp === me, win: win };
   }
 
-  return { skyStats: skyStats, skyMoments: skyMoments, careerUpdate: careerUpdate, MVP_W: MVP_W, MOMENT_MAX: MOMENT_MAX };
+
+  // 战报：一条事件变成棋盘右上角滚动战报里的一行（谁 → 图标 → 谁，加一个数）。
+  // 只挑值得一眼看到的：打床、拆床、护床罩挡下、炸掉敌方方块、拦下 TNT、抢到补给、陨石、出局、决战。
+  // 返回 { icon, a, b, n, kind }，a / b 是玩家序号（没有就是 -1），n 是带符号的数（没有就是 null）；不值得上战报就返回 null。
+  function feedItem(ev, nPlayers) {
+    if (!ev) return null;
+    var n = nPlayers || 99, p = ev.player;
+    var ok = function (q) { return q != null && q >= 0 && q < n; };
+    var enemy = function (q) { return ok(p) && ok(q) && q !== p; };
+    var it = function (icon, a, b, num, kind) { return { icon: icon, a: ok(a) ? a : -1, b: ok(b) ? b : -1, n: num == null ? null : num, kind: kind }; };
+    switch (ev.type) {
+      case 'bed': return it('🛏️💥', p, ev.victim, null, 'bed');
+      case 'bedhit': return it('🎯', p, ev.victim, ev.hp, 'hit');
+      case 'shield': return it('🛡️', p, ev.victim, null, 'shield');
+      case 'boom': {
+        var by = {}, total = 0, top = -1;
+        (ev.hits || []).forEach(function (h) {
+          if (h.tnt || h.obs != null || !enemy(h.owner)) return;
+          by[h.owner] = (by[h.owner] || 0) + 1;
+          total++;
+          if (top < 0 || by[h.owner] > by[top]) top = h.owner;
+        });
+        return total ? it(ev.how === 'elastic' ? '🌀' : '💥', p, top, -total, 'boom') : null;
+      }
+      case 'shot': return ev.tnt && enemy(ev.owner) ? it('🗼', p, ev.owner, null, 'stop') : null;
+      case 'fire': return ev.tnt && enemy(ev.owner) ? it('🔥', p, ev.owner, null, 'stop') : null;
+      case 'loot': return it('📦', p, -1, ev.coins, 'loot');
+      case 'meteor': {
+        var k = (ev.hits || []).filter(function (h) { return !h.tnt && h.obs == null; }).length;
+        return it('☄️', -1, -1, k ? -k : null, 'meteor');
+      }
+      case 'out': return it('☠️', p, -1, null, 'out');
+      case 'showdown': return it('⚡', -1, -1, null, 'showdown');
+    }
+    return null;
+  }
+
+  return { feedItem: feedItem, skyStats: skyStats, skyMoments: skyMoments, careerUpdate: careerUpdate, MVP_W: MVP_W, MOMENT_MAX: MOMENT_MAX };
 });

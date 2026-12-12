@@ -2989,7 +2989,7 @@
       if (ev.type === 'blocked') notes.push(t('toast.blocked', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'resign') notes.push(t('toast.stopped', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'bomb') { notes.push(bombNote(st, ev)); sound('boom'); }
-      else if (st.sky) { skyNote(st, ev, notes); skyFx(st, ev); }
+      else if (st.sky) { skyNote(st, ev, notes); skyFx(st, ev); skyFeed(st, ev); }
     }
     if (st.sky) skyRoundFx(st);
     return notes;
@@ -3147,6 +3147,64 @@
     else if (left === 1) { skyBanner('⏳', t('sky.bnFinal'), 'warn'); sound('turn'); }
   }
   // 横幅一次一条，排着队播；排太多就丢掉最早没播的
+  /* ---------- 空岛床战：右上角的滚动战报（像射击游戏的击杀栏） ---------- */
+  var FEED_MAX = 5, FEED_LIFE = 9000;
+  function skyFeed(st, ev) {
+    var SS = window.BlokusSkyStats;
+    if (!SS || !SS.feedItem) return;
+    var f = SS.feedItem(ev, st.players.length);
+    if (!f) return;
+    var box = $('sky-feed');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'sky-feed';
+      box.className = 'sky-feed';
+      box.setAttribute('role', 'log');
+      box.setAttribute('aria-live', 'off');
+      $('board-wrap').appendChild(box);
+    }
+    box.setAttribute('aria-label', t('sky.feed'));
+    var mine = skyMine(), solo = mine.length === 1;
+    var row = document.createElement('div');
+    row.className = 'sf-row k-' + f.kind;
+    if (f.b >= 0 && mine.indexOf(f.b) >= 0) row.classList.add('bad');
+    else if (f.a >= 0 && mine.indexOf(f.a) >= 0) row.classList.add('good');
+    var chip = function (q) {
+      var c = document.createElement('span');
+      c.className = 'sf-name';
+      c.style.setProperty('--pc', colorVar(st.players[q]));
+      c.textContent = solo && mine[0] === q ? t('sky.feedYou') : nameOf(st.players[q]);
+      return c;
+    };
+    if (f.a >= 0) row.appendChild(chip(f.a));
+    var ic = document.createElement('span');
+    ic.className = 'sf-icon';
+    ic.textContent = f.icon;
+    row.appendChild(ic);
+    if (f.kind === 'showdown') {
+      var sd = document.createElement('span');
+      sd.className = 'sf-text';
+      sd.textContent = t('sky.feedShowdown');
+      row.appendChild(sd);
+    }
+    if (f.b >= 0) row.appendChild(chip(f.b));
+    if (f.n != null) {
+      var num = document.createElement('span');
+      num.className = 'sf-num';
+      num.textContent = f.kind === 'hit' ? '❤️' + f.n : f.n > 0 ? '+' + f.n : String(f.n);
+      row.appendChild(num);
+    }
+    box.appendChild(row);
+    while (box.children.length > FEED_MAX) box.removeChild(box.firstChild);
+    setTimeout(function () {
+      row.classList.add('gone');
+      setTimeout(function () { if (row.parentNode) row.parentNode.removeChild(row); }, 700);
+    }, FEED_LIFE);
+  }
+  function feedClear() {
+    var box = $('sky-feed');
+    if (box) box.textContent = '';
+  }
   var banner = { q: [], timer: 0 };
   function skyBanner(icon, text, kind) {
     if (banner.q.length >= 3) banner.q.shift();
@@ -3175,6 +3233,7 @@
     banner.timer = setTimeout(bannerNext, 1900);
   }
   function bannerClear() {
+    feedClear();
     banner.q = [];
     clearTimeout(banner.timer);
     banner.timer = 0;
@@ -4566,6 +4625,7 @@
     closeDialog('end-dialog');
     game.state = replayWithNotes(game.config, st.actions.slice(0, i));
     game.eventCursor = game.state.events.length;
+    feedClear();
     game.anim = null;
     saveGame();
     onTurnStart(true);

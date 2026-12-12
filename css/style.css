@@ -1683,6 +1683,66 @@ button.items-hp:hover, button.items-hp:focus-visible { background: color-mix(in 
 }
 @keyframes sky-banner-fade { 0% { opacity: 0; } 8%, 88% { opacity: 1; } 100% { opacity: 0; } }
 
+/* 空岛床战：右上角的滚动战报 */
+.sky-feed {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: min(46%, 300px);
+  pointer-events: none;
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+.sf-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: rgba(18, 22, 34, .72);
+  color: #fff;
+  box-shadow: 0 4px 12px -6px rgba(0, 0, 0, .5);
+  border: 1px solid rgba(255, 255, 255, .08);
+  animation: sf-in .35s cubic-bezier(.2, .8, .2, 1) both;
+  transition: opacity .6s ease, transform .6s ease;
+}
+.sf-row.good { border-color: rgba(80, 220, 150, .75); }
+.sf-row.bad { border-color: rgba(255, 90, 100, .85); background: rgba(90, 14, 26, .78); }
+.sf-row.k-bed { background: linear-gradient(135deg, rgba(120, 26, 40, .86), rgba(40, 10, 20, .86)); font-weight: 700; }
+.sf-row.k-showdown, .sf-row.k-meteor { background: rgba(120, 66, 8, .8); }
+.sf-row.gone { opacity: 0; transform: translateX(14px); }
+.sf-name {
+  max-width: 7.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--pc, #fff) 70%, #fff);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .6);
+}
+.sf-name::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-radius: 2px;
+  background: var(--pc, #fff);
+  vertical-align: 1px;
+}
+.sf-icon { font-size: 1.15em; }
+.sf-text { font-weight: 700; }
+.sf-num { font-variant-numeric: tabular-nums; font-weight: 700; color: #ffd27a; }
+@keyframes sf-in { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
+@media (max-width: 600px) { .sky-feed { font-size: 11px; max-width: 58%; } .sf-name { max-width: 5.5em; } }
+@media (prefers-reduced-motion: reduce) { .sf-row { animation: none; transition: opacity .6s linear; } .sf-row.gone { transform: none; } }
+
 /* 空岛床战的结算：MVP、奖项、全局数字、每人数据 */
 .end-sky { margin-top: 14px; display: grid; gap: 10px; }
 .es-mvp {
