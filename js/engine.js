@@ -1481,13 +1481,13 @@
     ev.push({ type: 'paint', player: p, cell: c, cells: cells });
   }
   // 连不到陆地的方块掉进虚空（方块之间不分颜色，八个方向都算连着）
-  // 火球打中 c：敌方 TNT 拆掉；黑曜石掉一层；其余敌方方块打掉（上面的炮塔一起没了）
+  // 火球打中 c：敌方 TNT 晚一回合爆炸；黑曜石掉一层；其余敌方方块打掉（上面的炮塔一起没了）
   function skyFire(state, p, c, ev) {
     var sky = state.sky, board = state.board;
     if (c < 0) { ev.push({ type: 'fire', player: p, cell: -1 }); return; }
     if (sky.fuse[c] > 0 && sky.owner[c] !== p) {
-      ev.push({ type: 'fire', player: p, cell: c, owner: sky.owner[c], tnt: true });
-      clearTnt(state, c);
+      if (sky.fuse[c] <= SKY.FUSE) sky.fuse[c]++;                // 引信拨回一回合（最多拨到刚落地时再多一回合）
+      ev.push({ type: 'fire', player: p, cell: c, owner: sky.owner[c], tnt: true, fuse: sky.fuse[c] });
     } else if (sky.obs[c] > 1) {
       sky.obs[c]--;
       ev.push({ type: 'fire', player: p, cell: c, owner: board[c], obs: sky.obs[c] });

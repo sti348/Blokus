@@ -57,7 +57,7 @@ test('火球：价钱 3💎，能从床或基地岛上自己的方块发射；�
   assert.equal(fire[0].owner, 1);
 });
 
-test('火球：穿过自己的方块；打掉炮塔所在的方块、黑曜石掉一层、敌方 TNT 当场拆掉', () => {
+test('火球：穿过自己的方块；打掉炮塔所在的方块、黑曜石掉一层、敌方 TNT 晚一回合爆炸', () => {
   let st = game();
   blk(st, 0, 9, 7, { ground: true });
   const tur = blk(st, 1, 11, 7, { turret: true, ground: true });
@@ -77,9 +77,17 @@ test('火球：穿过自己的方块；打掉炮塔所在的方块、黑曜石�
   const tnt = sq(st, 10, 7);
   st.board[tnt] = Engine.BLOCKED; st.sky.fuse[tnt] = SKY.FUSE; st.sky.owner[tnt] = 1;
   const ev2 = fireMove(st, { k: I.FIRE, at: FROM(st), dir: RIGHT });
-  assert.equal(st.sky.fuse[tnt], 0, 'TNT 拆掉了');
-  assert.equal(st.board[tnt], Engine.EMPTY);
-  assert.ok(ev2.find((e) => e.type === 'fire').tnt);
+  assert.equal(ev2.find((e) => e.type === 'fire').fuse, SKY.FUSE + 1, '引信拨回一回合');
+  // 接着轮到黄方，他的 TNT 倒数一次：不打是 FUSE - 1，现在还是 FUSE
+  assert.equal(st.sky.fuse[tnt], SKY.FUSE, '晚一回合');
+  assert.equal(st.board[tnt], Engine.BLOCKED, 'TNT 还在');
+  assert.equal(st.sky.owner[tnt], 1);
+  // 已经拨到头（比刚落地多一回合）：再打中也不会更晚
+  st = game();
+  st.board[tnt] = Engine.BLOCKED; st.sky.fuse[tnt] = SKY.FUSE + 1; st.sky.owner[tnt] = 1;
+  const ev3 = fireMove(st, { k: I.FIRE, at: FROM(st), dir: RIGHT });
+  assert.equal(ev3.find((e) => e.type === 'fire').fuse, SKY.FUSE + 1);
+  assert.equal(st.sky.fuse[tnt], SKY.FUSE);
 });
 
 test('火球：最远 8 格；碰到床只停下不伤床；自己的 TNT 挡在前面就停；床没了不能发射', () => {
@@ -130,7 +138,7 @@ test('火球：打断别人的桥，连不到陆地的方块掉下去', () => {
   assert.ok(ev.some((e) => e.type === 'fall'));
 });
 
-test('火球：电脑会用火球拆掉落在自己床边的 TNT', () => {
+test('火球：床边的 TNT 有自己的炮塔够得着时，电脑会用火球给它拖一回合', () => {
   const st = game();
   // 测试用：把蓝方的床挪到基地岛右边 (8,8)(8,9)，黄方的 TNT 落在床右边 (9,8)，下一回合就炸
   const pl = st.players[0];
@@ -139,6 +147,10 @@ test('火球：电脑会用火球拆掉落在自己床边的 TNT', () => {
   pl.bedCells.forEach((x) => { st.board[x] = Engine.BLOCKED; });
   const tnt = sq(st, 9, 8);
   st.board[tnt] = Engine.BLOCKED; st.sky.fuse[tnt] = 1; st.sky.owner[tnt] = 1;
+  // 自己的炮塔够得着这颗 TNT
+  for (let i = 0; i < st.board.length; i++) if (st.sky.item[i] === I.TURRET) st.sky.item[i] = 0;
+  const tur = sq(st, 7, 10);
+  st.board[tur] = 0; st.sky.land[tur] = 1; st.sky.item[tur] = I.TURRET; st.sky.ammo[tur] = SKY.TURRET_AMMO; st.sky.cool[tur] = 1;
   pl.dia = 6;
   const m = AI.chooseMove(st, 'normal', { rng: () => 0.5 });
   assert.ok(m && m.item, '带了东西');

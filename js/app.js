@@ -1270,11 +1270,10 @@
         if (e.cell < 0) return;
         c = cellCenterPx(L, e.cell);
         if (t <= 0) {
-          if (e.tnt) self.drawShot(L, e.cell, IT.TNT, colorOf(e.owner), 1, 1);
-          else if (e.obs == null) gone(e.cell, e.owner, 0, e.item, e.wasObs);
+          if (!e.tnt && e.obs == null) gone(e.cell, e.owner, 0, e.item, e.wasObs);
           return;
         }
-        if (e.tnt) self.drawShot(L, e.cell, IT.TNT, colorOf(e.owner), 0, 1 - t);
+        if (e.tnt) emojiAt(g, c[0], c[1] - cellW(L, e.cell) * 0.6 * t, cellW(L, e.cell) * 0.5, '⏳', 1 - t);   // TNT 还在，只是晚一回合
         else if (e.obs != null) emojiAt(g, c[0], c[1], cellW(L, e.cell) * 0.5, '🛡️', 1 - t);
         else gone(e.cell, e.owner, t, e.item, e.wasObs);
         fireAt(g, c[0], c[1], L.k * (0.4 + 0.9 * Math.sqrt(t)), 1 - t);
@@ -3540,7 +3539,7 @@
     if (it && isLaunch(it.k)) {
       var aim = aimNow(st), pv = aim ? flightPreview(st, { k: it.k, at: aim.at, dir: aim.dir }, cells) : null;
       if (pv && it.k === IT.PAINT) parts.push(t('sky.pvPaint', { n: pv.paint.length }));
-      else if (pv && it.k === IT.FIRE) parts.push(t(pv.tnts.length ? 'sky.pvFireTnt' : !pv.hits.length ? 'sky.pvFireMiss' : pv.hits[0].obs ? 'sky.pvFireObs' : 'sky.pvFire', { n: Engine.SKY.FIRE_RANGE }));
+      else if (pv && it.k === IT.FIRE) parts.push(t(pv.tnts.length ? (game.state.sky.fuse[pv.tnts[0]] > Engine.SKY.FUSE ? 'sky.pvFireTntMax' : 'sky.pvFireTnt') : !pv.hits.length ? 'sky.pvFireMiss' : pv.hits[0].obs ? 'sky.pvFireObs' : 'sky.pvFire', { n: Engine.SKY.FIRE_RANGE }));
       else if (pv) {
         var key = it.k === IT.TNT ? 'sky.pvTnt' : 'sky.pvElastic';
         parts.push(pv.bedVictims.length ? t(key + 'Bed', { victim: joinNames(pv.bedVictims.map(who)), n: pv.hits.length, f: Engine.SKY.FUSE }) : t(key, { n: pv.hits.length, f: Engine.SKY.FUSE }));

@@ -599,12 +599,12 @@
     if (c < 0) return 0;
     var board = state.board, sky = state.sky, pl = state.players[p], v = 0, o = board[c];
     if (sky.fuse[c] > 0 && sky.owner[c] !== p) {
-      v = 0.8;
-      Engine.skyArea(state, c, 1).forEach(function (x) {
-        if (board[x] === p && sky.obs[x] <= 1) v += 0.7;
-        if (pl.bed && pl.bedCells.indexOf(x) >= 0) v = Math.max(v, 0) + (pl.bedHp <= 1 ? 30 : 12);
-      });
-      return v;
+      // 打中敌方 TNT 只是晚一回合爆炸：自己有炮塔够得着（多一回合就能射掉）才值钱
+      if (sky.fuse[c] > Engine.SKY.FUSE) return 0;
+      Engine.skyArea(state, c, 1).forEach(function (x) { if (board[x] === p && sky.obs[x] <= 1) v += 0.7; });
+      if (Engine.skyBedVictims(state, sky.owner[c], c).indexOf(p) >= 0) v += pl.bedHp <= 1 ? 30 : 12;
+      var cover = Engine.skyArea(state, c, Engine.SKY.TURRET_RANGE).some(function (x) { return board[x] === p && sky.item[x] === IT.TURRET; });
+      return v * (cover ? 0.85 : 0.2);
     }
     if (o < 0 || o === p) return 0;
     var nearBed = state.players.some(function (q, qi) { return qi !== p && q.bed && q.bedCells.some(function (b) { return Engine.skyArea(state, b, 2).indexOf(c) >= 0; }); });
