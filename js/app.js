@@ -1237,6 +1237,78 @@
     if (lc.origins && lc.origins.length === 1) ring(lc.origins[0], false);
     if (lc.hoverOrigin >= 0) ring(lc.hoverOrigin, true);
   };
+  // 🛡️ 护床罩：床上一个半透明的泡泡（主人的颜色描边，表面有六角格和一道流光）；
+  //   alpha 透明度，now 让流光转起来，crack > 0 时画出裂纹和迸出去的碎片，scale 放大（罩上来、碎掉时用）
+  BoardView.prototype.drawShield = function (L, cells, col, alpha, now, crack, scale) {
+    var g = this.ctx, a = alpha == null ? 1 : alpha;
+    if (a <= 0 || !cells || !cells.length) return;
+    var c = cellsCenter(L, cells), w = cellW(L, cells[0]), r = w * 1.25 * (scale || 1), k;
+    g.save();
+    g.globalAlpha = a;
+    var grad = g.createRadialGradient(c[0] - r * 0.3, c[1] - r * 0.35, r * 0.1, c[0], c[1], r);
+    grad.addColorStop(0, 'rgba(255,255,255,0.55)');
+    grad.addColorStop(0.55, 'rgba(140,215,255,0.22)');
+    grad.addColorStop(1, 'rgba(90,170,255,0.38)');
+    g.beginPath();
+    g.arc(c[0], c[1], r, 0, Math.PI * 2);
+    g.fillStyle = grad;
+    g.fill();
+    // 六角格：只在泡泡里面
+    g.save();
+    g.clip();
+    g.strokeStyle = 'rgba(255,255,255,0.28)';
+    g.lineWidth = Math.max(0.8, w * 0.03);
+    var hs = w * 0.32;
+    for (var hy = -r; hy <= r; hy += hs * 1.5) {
+      for (var hx = -r; hx <= r; hx += hs * 1.732) {
+        var ox = c[0] + hx + (Math.round(hy / (hs * 1.5)) % 2 ? hs * 0.866 : 0), oy = c[1] + hy;
+        g.beginPath();
+        for (k = 0; k < 6; k++) {
+          var ha = Math.PI / 6 + k * Math.PI / 3;
+          if (k) g.lineTo(ox + Math.cos(ha) * hs * 0.5, oy + Math.sin(ha) * hs * 0.5); else g.moveTo(ox + Math.cos(ha) * hs * 0.5, oy + Math.sin(ha) * hs * 0.5);
+        }
+        g.closePath();
+        g.stroke();
+      }
+    }
+    // 一道慢慢转的流光
+    var sweep = ((now || 0) / 1800) % (Math.PI * 2);
+    g.strokeStyle = 'rgba(255,255,255,0.7)';
+    g.lineWidth = Math.max(1.5, w * 0.08);
+    g.beginPath();
+    g.arc(c[0], c[1], r * 0.82, sweep, sweep + 0.7);
+    g.stroke();
+    g.restore();
+    // 外圈：白边 + 主人的颜色
+    g.lineWidth = Math.max(2, w * 0.1);
+    g.strokeStyle = 'rgba(255,255,255,0.9)';
+    g.beginPath(); g.arc(c[0], c[1], r, 0, Math.PI * 2); g.stroke();
+    g.lineWidth = Math.max(1.2, w * 0.05);
+    g.strokeStyle = col;
+    g.stroke();
+    if (crack > 0) {
+      // 裂纹 + 往外飞的碎片
+      g.strokeStyle = '#fff';
+      g.lineWidth = Math.max(1.2, w * 0.05);
+      for (k = 0; k < 7; k++) {
+        var ca = k * 0.9 + 0.3, len = r * (0.5 + 0.5 * ((k * 37) % 10) / 10);
+        g.beginPath();
+        g.moveTo(c[0], c[1]);
+        g.lineTo(c[0] + Math.cos(ca) * len * 0.5 + Math.sin(ca) * w * 0.1, c[1] + Math.sin(ca) * len * 0.5);
+        g.lineTo(c[0] + Math.cos(ca) * len, c[1] + Math.sin(ca) * len);
+        g.stroke();
+        var fd = r * (1 + crack * 1.2), fs = w * 0.14 * (1 - crack * 0.5);
+        g.fillStyle = 'rgba(190,230,255,0.9)';
+        g.beginPath();
+        g.moveTo(c[0] + Math.cos(ca) * fd, c[1] + Math.sin(ca) * fd - fs);
+        g.lineTo(c[0] + Math.cos(ca) * fd + fs, c[1] + Math.sin(ca) * fd + fs * 0.6);
+        g.lineTo(c[0] + Math.cos(ca) * fd - fs, c[1] + Math.sin(ca) * fd + fs * 0.6);
+        g.closePath();
+        g.fill();
+      }
+    }
+    g.restore();
+  };
   // 炮塔打 TNT 的炮口火光：一团往外炸开的黄光 + 散开的烟圈（u：0 → 1）
   BoardView.prototype.drawMuzzle = function (L, from, to, u) {
     var g = this.ctx, c = cellCenterPx(L, from), n = cellCenterPx(L, to), w = cellW(L, from);
@@ -1327,8 +1399,8 @@
 
   // 上一步的事件各在动画的哪一段演：落子时的（发射、放东西）先演，落地的效果接着演，下一位回合开始时的（爆炸、炮击、坠落）最后演
   var SKY_SLOTS = {
-    place: { launch: [0, 0.42], item: [0, 0.4], fire: [0.4, 0.8], egg: [0.4, 0.8], paint: [0.4, 0.75], boom: [0.4, 0.82], bedhit: [0.45, 0.88], bed: [0.45, 0.9], fall: [0.62, 0.95] },
-    start: { boom: [0.5, 1], shot: [0.5, 0.95], bedhit: [0.58, 1], bed: [0.58, 1], fall: [0.75, 1] }
+    place: { launch: [0, 0.42], item: [0, 0.4], fire: [0.4, 0.8], egg: [0.4, 0.8], paint: [0.4, 0.75], boom: [0.4, 0.82], bedhit: [0.45, 0.88], bed: [0.45, 0.9], fall: [0.62, 0.95], shield: [0.45, 0.95] },
+    start: { boom: [0.5, 1], shot: [0.5, 0.95], bedhit: [0.58, 1], bed: [0.58, 1], fall: [0.75, 1], shield: [0.55, 1], shieldGone: [0, 0.6] }
   };
   function skySlot(e, fx) {
     var s = SKY_SLOTS[e.phase === 'start' ? 'start' : 'place'][e.type];
@@ -1367,6 +1439,10 @@
       e.cells.forEach(function (x) { if (t < 1) self.drawCell(L, x.cell, colorOf(x.from), 1 - t); });
     });
     state.players.forEach(function (pl, p) { if (pl.bed) self.drawBed(L, pl.bedCells, colorOf(p), pl.bedHp, 1); });
+    // 🛡️ 护床罩：刚罩上的那一下由动画画出来
+    var newShield = {};
+    live.forEach(function (e) { if (e.type === 'item' && e.item === IT.SHIELD && skySlot(e, fx) < 1) newShield[e.player] = 1; });
+    state.players.forEach(function (pl, p) { if (pl.bed && pl.shield > 0 && !newShield[p]) self.drawShield(L, pl.bedCells, colorOf(p), 1, now, 0); });
     // 炮塔打 TNT：瞄准时、刚打出去时，炮管转向发射的方向
     var aimAt = {}, sel = ov && ov.launch && ov.launch.sel;
     if (sel && sky.item[sel.at] === IT.TURRET) aimAt[sel.at] = Engine.skyStep(state.topo, sel.at, sel.dir);
@@ -1413,6 +1489,13 @@
         g.stroke();
         g.restore();
         self.drawShot(L, e.land, e.item, col, 0, 1, head);
+      } else if (e.type === 'item' && e.item === IT.SHIELD) {
+        var sp = state.players[e.player];
+        if (t > 0) self.drawShield(L, sp.bedCells, colorOf(e.player), t, now, 0, 0.4 + 0.6 * t);
+      } else if (e.type === 'shield' || e.type === 'shieldGone') {
+        // 罩子碎了（挡下一次爆炸）/ 时间到散掉：往外胀、变淡，碎的时候迸出几片
+        var vp = state.players[e.type === 'shield' ? e.victim : e.player];
+        if (vp.bedCells.length) self.drawShield(L, vp.bedCells, colorOf(e.type === 'shield' ? e.victim : e.player), 1 - t, now, e.type === 'shield' && t > 0 ? t : 0, 1 + 0.35 * t);
       } else if (e.type === 'item') {
         c = cellCenterPx(L, e.cell); w = cellW(L, e.cell);
         if (e.item === IT.TURRET) {
@@ -1536,6 +1619,7 @@
       var ia = ov.itemAt;
       if (ia.reach) this.drawReach(L, ia.reach, ov.skyColor);
       if (ia.k === IT.TURRET) this.drawTurret(L, ia.at, Engine.SKY.TURRET_AMMO, ia.hover ? 0.6 : 0.9, ia.reach ? ia.reach.target : -1);
+      else if (ia.k === IT.SHIELD) this.drawShield(L, game.state.players[game.state.current].bedCells, ov.skyColor, 0.6, performance.now(), 0);
       else this.drawObsidian(L, ia.at, Engine.SKY.OBSIDIAN_LIFE, ia.hover ? 0.6 : 0.9);
     }
   };
@@ -1631,9 +1715,12 @@
     // 空岛床战：拆床（往下掉的三声 + 一团闷响）、自己的床挨打（短促的警报）
     else if (kind === 'bedbreak') { tone(196, 0, 0.16, 'square', 0.045); tone(147, 0.12, 0.2, 'square', 0.045); tone(98, 0.26, 0.5, 'sawtooth', 0.06); tone(55, 0.3, 0.6, 'triangle', 0.09); }
     else if (kind === 'coin') { tone(988, 0, 0.07, 'square', 0.035); tone(1319, 0.07, 0.22, 'square', 0.035); }
+    else if (kind === 'shield') { tone(1568, 0, 0.12, 'sine', 0.05); tone(2093, 0.05, 0.3, 'sine', 0.04); tone(784, 0, 0.4, 'triangle', 0.04); }
+    else if (kind === 'shatter') { [2637, 2093, 1760, 1319].forEach(function (f, i) { tone(f, i * 0.04, 0.12, 'square', 0.025); }); }
     else if (kind === 'cannon') { tone(160, 0, 0.12, 'square', 0.05); tone(80, 0.02, 0.28, 'triangle', 0.1); }
     else if (kind === 'alarm') { [0, 0.18, 0.36].forEach(function (s) { tone(880, s, 0.08, 'square', 0.03); tone(660, s + 0.09, 0.08, 'square', 0.03); }); }
     if (kind === 'cannon') noise(0, 0.22, 0.1, 1400);
+    if (kind === 'shatter') noise(0, 0.25, 0.06, 3000);
     if (kind === 'boom' || kind === 'bedbreak') noise(kind === 'boom' ? 0 : 0.26, kind === 'boom' ? 0.45 : 0.7, kind === 'boom' ? 0.12 : 0.16, kind === 'boom' ? 900 : 600);
     // 一团往下沉的噪声：爆炸的「轰」
     function noise(start, dur, gain, freq) {
@@ -1750,7 +1837,7 @@
   var SKY_TILE = {};
   SKY_TILE[Engine.LAND.DIA] = ['#4cc3dc', '💎'];
   SKY_TILE[Engine.LAND.EM] = ['#3fbf73', '💚'];
-  var SHOP = [Engine.ITEM.TNT, Engine.ITEM.OBSIDIAN, Engine.ITEM.TURRET, Engine.ITEM.ELASTIC, Engine.ITEM.PAINT, Engine.ITEM.FIRE, Engine.ITEM.EGG];
+  var SHOP = [Engine.ITEM.TNT, Engine.ITEM.OBSIDIAN, Engine.ITEM.TURRET, Engine.ITEM.ELASTIC, Engine.ITEM.PAINT, Engine.ITEM.FIRE, Engine.ITEM.EGG, Engine.ITEM.SHIELD];
   var ITEM_ICON = {}, ITEM_KEY = {};
   ITEM_ICON[Engine.ITEM.TNT] = '🧨';
   ITEM_ICON[Engine.ITEM.OBSIDIAN] = '⬛';
@@ -1766,6 +1853,8 @@
   ITEM_KEY[Engine.ITEM.FIRE] = 'fire';
   ITEM_ICON[Engine.ITEM.EGG] = '🥚';
   ITEM_KEY[Engine.ITEM.EGG] = 'egg';
+  ITEM_ICON[Engine.ITEM.SHIELD] = '🛡️';
+  ITEM_KEY[Engine.ITEM.SHIELD] = 'shield';
   // 价钱写成 🪙3 / 💎2 / 💚2
   function costText(cost) {
     var s = '';
@@ -2785,6 +2874,12 @@
       sound(lit ? 'cannon' : 'select');
     } else if (ev.type === 'item') {
       notes.push(t('sky.item', { name: who(ev.player), item: itemLabel(ev.item) }));
+      if (ev.item === Engine.ITEM.SHIELD) sound('shield');
+    } else if (ev.type === 'shield') {
+      notes.push(t('sky.shield', { name: who(ev.player), victim: who(ev.victim) }));
+      sound('shatter');
+    } else if (ev.type === 'shieldGone') {
+      notes.push(t('sky.shieldGone', { name: who(ev.player) }));
     } else if (ev.type === 'boom') {
       var n = 0, cracked = 0, tnts = 0;
       ev.hits.forEach(function (h) { if (h.tnt) tnts++; else if (h.obs != null) cracked++; else n++; });
@@ -2851,6 +2946,10 @@
       var lost = isMine(ev.victim), won = !lost && isMine(ev.player);
       skyBanner(lost ? '💔' : '🛏️💥', t(lost && solo ? 'sky.bnBedLost' : won && solo ? 'sky.bnBedWin' : 'sky.bnBed', { name: who(ev.player), victim: who(ev.victim) }), lost ? 'danger' : won ? 'good' : 'info');
       skyShake(true);
+    } else if (ev.type === 'shield') {
+      if (!isMine(ev.victim) && !isMine(ev.player)) return;
+      skyBanner('🛡️', t(isMine(ev.victim) && solo ? 'sky.bnShieldMe' : 'sky.bnShield', { name: who(ev.player), victim: who(ev.victim) }), isMine(ev.victim) ? 'good' : 'warn');
+      skyShake(false);
     } else if (ev.type === 'crate') {
       skyBanner('📦', t('sky.bnCrate', { n: ev.coins }), 'warn');
     } else if (ev.type === 'loot') {
@@ -3630,6 +3729,13 @@
       sound('bad');
       return;
     }
+    if (k === Engine.ITEM.SHIELD) {
+      game.item = { k: k, at: null, from: null };
+      camEnsure(pl.bedCells, 2);
+      placeItemAt(pl.bedCells[0]);
+      if (game.item && game.item.k === k && game.item.at == null) game.item = null;
+      return;
+    }
     game.item = { k: k, at: null, from: null };
     toast(t(Engine.skyTntKind(k) ? 'item.aimTurret' : isLaunch(k) ? 'item.aim' : game.pending ? 'item.pickCell' : 'item.where', { item: itemLabel(k) }));
     if (isLaunch(k)) camEnsure(homeOrigins(st, k), 3);
@@ -3897,6 +4003,7 @@
     if (!pl.bed) return '💔';
     var s = '🛏️';
     for (var k = 0; k < Engine.SKY.BED_HP; k++) s += k < pl.bedHp ? '❤️' : '🖤';
+    if (pl.shield > 0) s += '🛡️' + pl.shield;
     return s;
   }
   // 床旁边那颗 ⚠️：别人点着几颗 TNT（离床近的变红）；点它一处一处看
@@ -3924,10 +4031,11 @@
       var on = !!game.item && game.item.k === k, cost = Engine.ITEM_COST[k], poor = !Engine.canPay(owner, cost) || (isLaunch(k) && !owner.bed);
       var full = k === Engine.ITEM.TURRET && Engine.turretsOf(st, owner.index) >= Engine.SKY.TURRET_MAX;
       var noTur = Engine.skyTntKind(k) && !Engine.turretsOf(st, owner.index);
-      if (full || noTur) poor = true;
+      var shielded = k === Engine.ITEM.SHIELD && (owner.shield > 0 || !owner.bed);
+      if (full || noTur || shielded) poor = true;
       return '<button type="button" class="item-btn' + (on ? ' on' : '') + (poor ? ' poor' : '') + '" data-k="' + k + '"' +
         (active && (!poor || on) ? '' : ' disabled') +
-        ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[k]) + (full ? t('list.sep') + t('reason.turretMax') : noTur ? t('list.sep') + t('reason.noTurret') : '')) + '" aria-pressed="' + on + '">' +
+        ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[k]) + (full ? t('list.sep') + t('reason.turretMax') : noTur ? t('list.sep') + t('reason.noTurret') : shielded && owner.bed ? t('list.sep') + t('reason.shieldMax') : '')) + '" aria-pressed="' + on + '">' +
         '<kbd aria-hidden="true">' + (SHOP.indexOf(k) + 1) + '</kbd><i aria-hidden="true">' + ITEM_ICON[k] + '</i><span>' + escapeHtml(itemName(k)) + '</span><b>' + costText(cost) + '</b></button>';
     }).join('');
     var html = top + '<div class="items-grp">' + btns + '</div><div class="items-desc">' + escapeHtml(itemDescDefault()) + '</div>';

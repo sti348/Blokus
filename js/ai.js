@@ -522,8 +522,11 @@
         if (f && Engine.skyBedVictims(state, qi, f.land).indexOf(p) >= 0) { threatened = true; lands.push(f.land); }
       });
     });
+    // 已经落在地上、会炸到我床的敌方 TNT
+    var incoming = false;
+    if (pl.bed) for (i = 0; i < n; i++) if (sky.fuse[i] > 0 && sky.owner[i] !== p && Engine.skyBedVictims(state, sky.owner[i], i).indexOf(p) >= 0) incoming = true;
     return {
-      p: p, phase: sky.round / sky.rounds, guard: guard, threatened: threatened, lands: lands,
+      p: p, phase: sky.round / sky.rounds, guard: guard, threatened: threatened, lands: lands, incoming: incoming,
       dRes: res.length ? skyField(state, res) : null,
       dEm: ems.length ? skyField(state, ems) : null,
       dFoe: foe.length ? skyField(state, foe) : null,
@@ -576,6 +579,9 @@
     return d <= CRATE_W.far ? -CRATE_W.pull * d : 0;
   }
 
+  // 🛡️ 护床罩：打碎别人的罩子值多少（pop）；敌人的 TNT 已经落在床边（incoming）、敌人打得到床边（threat）时自己买罩子值多少；
+  //   罩着时局面估值加多少（util）
+  var SHIELD_W = { pop: 5, incoming: 11, incomingLast: 20, threat: 0, threatLast: 2, util: 4 };
   // 往 💚 格那边走的力度（自对弈调的：再大就都去抢绿宝石、不修通往敌床的路了）
   var EM_PULL = 0.04;
   // 东西的价钱折算成分
@@ -594,7 +600,8 @@
       if (sky.obs[x] > 1) { v += 0.4; return; }
       v += 1 + (sky.item[x] === IT.TURRET ? 3 : 0) + (sky.land[x] === LAND.DIA || sky.land[x] === LAND.EM ? 2 : 0);
     });
-    Engine.skyBedVictims(state, p, c).forEach(function (qi) { v += state.players[qi].bedHp <= 1 ? 40 : 16; });
+    // 罩着 🛡️ 的床：这一下只是把罩子打碎
+    Engine.skyBedVictims(state, p, c).forEach(function (qi) { var q = state.players[qi]; v += q.shield > 0 ? SHIELD_W.pop : q.bedHp <= 1 ? 40 : 16; });
     return v;
   }
   // 在 c 染色（3×3）对 p 值多少：敌方方块一进一出，资源格、炮塔另算
@@ -672,6 +679,12 @@
   function skyStaticItem(state, p, ctx, rng) {
     var pl = state.players[p], board = state.board, sky = state.sky, n = state.topo.n, best = { item: null, value: 0 }, i;
     var canObs = Engine.canPay(pl, Engine.ITEM_COST[IT.OBSIDIAN]), canTur = Engine.canPay(pl, Engine.ITEM_COST[IT.TURRET]) && Engine.turretsOf(state, p) < SKY.TURRET_MAX;
+    if (pl.bed && !(pl.shield > 0) && Engine.canPay(pl, Engine.ITEM_COST[IT.SHIELD])) {
+      var last = pl.bedHp <= 1;
+      var sv = ctx.incoming ? (last ? SHIELD_W.incomingLast : SHIELD_W.incoming) : ctx.threatened ? (last ? SHIELD_W.threatLast : SHIELD_W.threat) * (0.5 + ctx.phase) : 0;
+      sv -= costOf(IT.SHIELD);
+      if (sv > best.value) best = { item: { k: IT.SHIELD, at: pl.bedCells[0] }, value: sv };
+    }
     if (!canObs && !canTur) return best;
     var bedD = pl.bed ? skyField(state, pl.bedCells) : null, threat = 0.35 + 0.65 * ctx.phase;
     for (i = 0; i < n; i++) {
@@ -718,12 +731,12 @@
     var pl = state.players[q];
     if (pl.out) return -60 + pl.kills * 15;
     var inc = Engine.skyIncome(state, q), board = state.board, sky = state.sky, u = 0, n = state.topo.n, i;
-    u += Engine.blocksOf(state, q) + pl.kills * 15 + (pl.bed ? 22 + 7 * pl.bedHp : 0);
+    u += Engine.blocksOf(state, q) + pl.kills * 15 + (pl.bed ? 22 + 7 * pl.bedHp + (pl.shield > 0 ? SHIELD_W.util : 0) : 0);
     u += 3.5 * (inc.d + inc.e) + 0.2 * pl.coins + 0.5 * pl.dia + 0.6 * pl.em;
     for (i = 0; i < n; i++) {
       if (!(sky.fuse[i] > 0) || sky.owner[i] === q) continue;
       Engine.skyArea(state, i, 1).forEach(function (x) { if (board[x] === q && sky.obs[x] <= 1) u -= 0.6; });
-      if (pl.bed && Engine.skyBedVictims(state, sky.owner[i], i).indexOf(q) >= 0) u -= 12;
+      if (pl.bed && Engine.skyBedVictims(state, sky.owner[i], i).indexOf(q) >= 0) u -= pl.shield > 0 ? 2 : 12;
     }
     u -= CRATE_W.util * crateDist(state, q);
     return u;

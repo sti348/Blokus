@@ -44,6 +44,9 @@
         if (p >= 0 && p < n) out[p].crates++;
       } else if (ev.type === 'paint') {
         if (p >= 0 && p < n) out[p].painted += (ev.cells || []).length;
+      } else if (ev.type === 'shield') {
+        // 护床罩挡下一次炸床，算罩子主人的一次拦截
+        if (enemy(p, ev.victim)) out[ev.victim].stops++;
       } else if (ev.type === 'bedhit') {
         if (enemy(p, ev.victim)) out[p].hits++;
         if (ev.victim >= 0 && ev.victim < n) out[ev.victim].taken++;

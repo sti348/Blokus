@@ -1083,6 +1083,10 @@
   ITEM.EGG = 7;
   ITEM_COST[ITEM.EGG] = { c: 5 };
   LAUNCH[ITEM.EGG] = true;
+  // 🛡️ 护床罩（5🪙）：罩在自己的床上，挡掉下一次炸到床的爆炸（床不掉❤️）；挡一次就碎，没挨炸的话 SHIELD_TURNS 个自己的回合后散掉；
+  //   同时只能罩一层，床没了就跟着没了
+  ITEM.SHIELD = 8;
+  ITEM_COST[ITEM.SHIELD] = { c: 7 };
   var LAND = { VOID: 0, LAND: 1, DIA: 2, EM: 3 };
   var SKY = {
     ROUNDS: { 2: 32, 4: 26 },
@@ -1095,6 +1099,7 @@
   };
   SKY.FIRE_RANGE = 8;
   SKY.EGG_LEN = 4;
+  SKY.SHIELD_TURNS = 6;
   // 空投补给 📦：从第 DROP_EVERY 回合起，每 DROP_EVERY 回合开始时掉一个（场上同时只有一个），拿到给 DROP_COINS🪙；
   // 掉在离每家的方块都至少 DROP_MIN 格、而且几家远近差不多的空陆地上；放 DROP_EVERY 回合没人拿就换地方
   SKY.DROP_EVERY = 5;
@@ -1308,6 +1313,7 @@
       sky.ammo[map.turrets[r]] = SKY.TURRET_AMMO;
       pl.bed = true;
       pl.bedHp = SKY.BED_HP;
+      pl.shield = 0;
       pl.coins = SKY.COIN_START;
       pl.dia = SKY.DIA_START;
       pl.em = 0;
@@ -1452,6 +1458,7 @@
     var q = state.players[victim];
     if (!q.bed) return;
     q.bedHp = 0;
+    q.shield = 0;
     q.bed = false;
     q.bedCells.forEach(function (i) { state.board[i] = EMPTY; });
     if (by >= 0) state.players[by].kills++;
@@ -1501,6 +1508,7 @@
     ev.push({ type: 'boom', player: p, how: how, cell: c, blast: blast, hits: hits });
     skyBedVictims(state, p, c).forEach(function (qi) {
       var q = state.players[qi];
+      if (q.shield > 0) { q.shield = 0; ev.push({ type: 'shield', player: p, victim: qi, cell: c }); return; }
       if (--q.bedHp > 0) ev.push({ type: 'bedhit', player: p, victim: qi, hp: q.bedHp });
       else breakBed(state, qi, p, how, ev);
     });
@@ -1577,6 +1585,7 @@
     pl.coins = Math.min(SKY.COIN_CAP, pl.coins + inc.c);
     pl.dia = Math.min(SKY.GEM_CAP, pl.dia + inc.d);
     pl.em = Math.min(SKY.GEM_CAP, pl.em + inc.e);
+    if (pl.shield > 0 && --pl.shield === 0) ev.push({ type: 'shieldGone', player: p });
     if (pl.bed) {
       pl.cooldown.forEach(function (cd, pi) {
         if (cd <= 0) return;
@@ -1633,7 +1642,8 @@
       if (skyTntKind(item.k) && !turretsOf(state, p)) bad = 'noTurret';
       else if (!skyOrigin(state, p, at, item.k) || !Number.isInteger(item.dir)) bad = 'item';
       else if (!skyFlight(state, p, item.k, at, item.dir)) bad = 'launch';
-    } else if (board[at] !== p) bad = 'itemCell';
+    } else if (item.k === ITEM.SHIELD) bad = !pl.bed || pl.bedCells.indexOf(at) < 0 ? 'itemCell' : pl.shield > 0 ? 'shieldMax' : null;
+    else if (board[at] !== p) bad = 'itemCell';
     else if (item.k === ITEM.OBSIDIAN && state.sky.home[at] !== p) bad = 'obsIsland';
     else if (item.k === ITEM.OBSIDIAN && state.sky.obs[at]) bad = 'itemCell';
     else if (item.k === ITEM.TURRET && state.sky.item[at]) bad = 'itemCell';
@@ -1671,7 +1681,8 @@
           sky.elas[f.land] = 1;
         }
       } else {
-        if (item.k === ITEM.OBSIDIAN) sky.obs[item.at] = SKY.OBSIDIAN_LIFE;
+        if (item.k === ITEM.SHIELD) pl.shield = SKY.SHIELD_TURNS;
+        else if (item.k === ITEM.OBSIDIAN) sky.obs[item.at] = SKY.OBSIDIAN_LIFE;
         else { sky.item[item.at] = ITEM.TURRET; sky.ammo[item.at] = SKY.TURRET_AMMO; sky.cool[item.at] = 0; }
         ev.push({ type: 'item', player: p, item: item.k, cell: item.at });
       }
