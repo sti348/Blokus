@@ -1679,3 +1679,47 @@ button.items-hp:hover, button.items-hp:focus-visible { background: color-mix(in 
   .shake, .shake-big { animation: none; }
 }
 @keyframes sky-banner-fade { 0% { opacity: 0; } 8%, 88% { opacity: 1; } 100% { opacity: 0; } }
+
+/* 空岛床战的结算：MVP、奖项、全局数字、每人数据 */
+.end-sky { margin-top: 14px; display: grid; gap: 10px; }
+.es-mvp {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--c) 22%, transparent), color-mix(in srgb, var(--c) 6%, transparent));
+  border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+  animation: fade-up .45s ease-out both .35s;
+}
+.es-crown { font-size: 30px; line-height: 1; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .25)); animation: es-crown 1.2s ease-out both .5s; }
+@keyframes es-crown { 0% { transform: translateY(-14px) rotate(-18deg) scale(.6); opacity: 0; } 55% { transform: translateY(2px) rotate(6deg) scale(1.1); opacity: 1; } 100% { transform: none; } }
+.es-mvp-body { display: grid; gap: 2px; min-width: 0; }
+.es-mvp-body .who { font-size: 17px; font-weight: 700; }
+.es-mvp-body small, .es-aw small { color: var(--ink-soft); font-size: 12px; }
+.es-tag { justify-self: start; padding: 1px 8px; border-radius: 999px; background: var(--c); color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .08em; }
+.es-awards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.es-awards li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--c);
+  animation: fade-up .38s ease-out both;
+  animation-delay: calc(var(--i, 0) * 70ms + 500ms);
+}
+.es-ico { font-size: 22px; line-height: 1; }
+.es-aw { display: grid; gap: 1px; min-width: 0; font-size: 13px; }
+.es-aw b { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-soft); }
+.end-sky .who { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.end-sky .who i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
+.end-sky .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.es-sum { margin: 0; color: var(--ink-soft); font-size: 13px; text-align: center; }
+.es-more summary { cursor: pointer; color: var(--ink-soft); font-size: 13px; }
+.es-table { width: 100%; margin-top: 6px; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+.es-table th, .es-table td { padding: 6px 6px; border-bottom: 1px solid var(--line); }
+.es-table .num { text-align: right; }
+@media (prefers-reduced-motion: reduce) { .es-mvp, .es-awards li, .es-crown { animation: none; } }

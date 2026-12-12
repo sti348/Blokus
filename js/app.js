@@ -4321,6 +4321,7 @@
 
   function renderPlayers() {
     var st = game.state;
+    renderSkyStats(st);
     var onlineMode = isOnlineGame();
     var amHost = onlineMode && online.room && online.room.host === myId();
     var total = st.set.total;
@@ -4638,6 +4639,47 @@
       if (t < 1 && host.open) requestAnimationFrame(frame);
       else cv.remove();
     })(t0);
+  }
+
+  // 空岛床战的结算：MVP、几个奖项、一行全局数字，展开能看每个人的数据
+  var SKY_AWARD = { beds: ['🛏️', 'end.aBeds', 'end.sBeds'], blocks: ['💣', 'end.aBlocks', 'end.sBlocks'], stops: ['🛡️', 'end.aStops', 'end.sStops'],
+    items: ['🎒', 'end.aItems', 'end.sItems'], iron: ['🏰', 'end.aIron', 'end.sHp'] };
+  var SKY_COLS = [['beds', '🛏️', 'end.sBeds'], ['hits', '💥', 'end.sHits'], ['blocks', '💣', 'end.sBlocks'], ['stops', '🛡️', 'end.sStops'], ['items', '🎒', 'end.sItems']];
+  function renderSkyStats(st) {
+    var box = $('end-sky');
+    if (!box) return;
+    var s = st.sky && window.BlokusSkyStats ? window.BlokusSkyStats.skyStats(st) : null;
+    box.hidden = !s;
+    if (!s) { box.innerHTML = ''; return; }
+    var who = function (q) {
+      return '<span class="who" style="--c:' + colorVar(st.players[q]) + '"><i></i><span>' + escapeHtml(nameOf(st.players[q])) + '</span></span>';
+    };
+    var html = '';
+    if (s.mvp >= 0) {
+      var m = s.players[s.mvp], why = [];
+      [['beds', 'end.sBeds'], ['hits', 'end.sHits'], ['blocks', 'end.sBlocks'], ['stops', 'end.sStops'], ['painted', 'end.sPaint']].forEach(function (k) {
+        if (m[k[0]] > 0 && why.length < 3) why.push(th(k[1], { n: m[k[0]] }));
+      });
+      html += '<div class="es-mvp" style="--c:' + colorVar(st.players[s.mvp]) + '"><span class="es-crown" aria-hidden="true">👑</span>' +
+        '<div class="es-mvp-body"><span class="es-tag">' + th('end.mvp') + '</span>' + who(s.mvp) +
+        (why.length ? '<small>' + why.join(' · ') + '</small>' : '') + '</div></div>';
+    }
+    var aw = s.awards.filter(function (w) { return SKY_AWARD[w.id]; });
+    if (aw.length) {
+      html += '<ul class="es-awards">' + aw.map(function (w, i) {
+        var a = SKY_AWARD[w.id];
+        return '<li style="--i:' + i + ';--c:' + colorVar(st.players[w.player]) + '"><span class="es-ico" aria-hidden="true">' + a[0] + '</span>' +
+          '<span class="es-aw"><b>' + th(a[1]) + '</b>' + who(w.player) + '<small>' + th(a[2], { n: w.value }) + '</small></span></li>';
+      }).join('') + '</ul>';
+    }
+    html += '<p class="es-sum">' + th('end.skySum', { r: s.sum.rounds, b: s.sum.booms, d: s.sum.beds }) + '</p>';
+    var rows = s.players.slice().sort(function (a, b) { return a.rank - b.rank || a.player - b.player; });
+    html += '<details class="es-more"><summary>' + th('end.skyMore') + '</summary><table class="es-table"><thead><tr><th></th>' +
+      SKY_COLS.map(function (c) { return '<th class="num" title="' + escapeHtml(t(c[2], { n: '' }).replace(/\s*[:：]?\s*$/, '')) + '">' + c[1] + '</th>'; }).join('') +
+      '</tr></thead><tbody>' + rows.map(function (p) {
+        return '<tr><td>' + who(p.player) + '</td>' + SKY_COLS.map(function (c) { return '<td class="num">' + p[c[0]] + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</tbody></table></details>';
+    box.innerHTML = html;
   }
 
   /* ================= 对局记录与回放 ================= */
