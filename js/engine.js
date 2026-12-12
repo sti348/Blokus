@@ -1121,6 +1121,9 @@
   // ⚡ 决战：最后 SHOWDOWN 回合，每回合的金币收入 ×SHOWDOWN_PAY（拖到回合用完的局多一点拆床的火力）
   SKY.SHOWDOWN = 6;
   SKY.SHOWDOWN_PAY = 2;
+  // ⚖️ 打完这一回合：床的胜负分出来后，这一回合还没走的人照样走完（先手拆掉最后一张床，后手还有一次还手）；
+  //   只剩一家（一队）活着时马上结束
+  SKY.FINISH_ROUND = true;
   SKY.SHOWDOWN_FLY = 3;
   SKY.SHOWDOWN_REACH = 1;
   SKY.SHOWDOWN_HP = 1;
@@ -1329,6 +1332,7 @@
       meteorAt: 0,                          // 哪一回合开始时砸
       core: [],                             // 💠 核心区域的格子（开局算好，不再改）
       sale: null,                           // 🏷️ 限时特价 { k, from }（换新的时整个换掉）
+      lastCall: 0,                          // ⚖️ 床的胜负分出来后，这一回合剩下的人还有一步（发过提醒就是 1）
       coreOwner: -1,                        // 上次报过的核心主人（只用来发事件）
       round: 1,
       rounds: SKY.ROUNDS[n] || 26,
@@ -1934,6 +1938,17 @@
   }
   function skyAlive(state) { return state.players.filter(function (pl) { return !pl.out; }).length; }
   // 结束了吗：只剩一家，或者床只剩一张（剩下那张床的主人赢定了）
+  // 现在就结束吗：只剩一家 / 一队活着就马上结束；床分出胜负的话，要等这一回合走完（roundEnd）
+  function skyEndNow(state, roundEnd) {
+    if (!skyDecided(state)) return false;
+    if (!SKY.FINISH_ROUND || roundEnd) return true;
+    if (state.teams) {
+      var alive = {};
+      state.players.forEach(function (pl, q) { if (!pl.out) alive[state.teams[q]] = 1; });
+      return Object.keys(alive).length <= 1;
+    }
+    return skyAlive(state) <= 1;
+  }
   function skyDecided(state) {
     if (state.teams) {
       // 2v2：只剩一队还有人，或者只剩一队还有床
@@ -1953,8 +1968,15 @@
     var n = state.players.length, sky = state.sky;
     skyCoreCheck(state, ev);
     for (var guard = 0; guard < 10000; guard++) {
-      if (skyDecided(state)) return skyOver(state);
       var next = (state.current + 1) % n;
+      if (skyEndNow(state, next <= state.current)) return skyOver(state);
+      if (SKY.FINISH_ROUND && !sky.lastCall && skyDecided(state) && next > state.current) {
+        // ⚖️ 床的胜负刚分出来：这一回合还没走的人还有一步
+        var left = [];
+        for (var q = next; q < n; q++) if (!state.players[q].out) left.push(q);
+        sky.lastCall = 1;
+        ev.push({ type: 'lastCall', players: left });
+      }
       if (next <= state.current) {
         skyStamp(state, ev);
         sky.round++;
@@ -1967,14 +1989,14 @@
         skyDrop(state, ev);
         skyMeteor(state, ev);
         skySale(state, ev);
-        if (skyDecided(state)) return skyOver(state);
+        if (skyEndNow(state, true)) return skyOver(state);
       }
       state.current = next;
       var pl = state.players[next];
       if (pl.out) continue;
       var tev = skyTurnStart(state, next);
       tev.forEach(function (e) { e.phase = 'start'; ev.push(e); });
-      if (skyDecided(state)) return skyOver(state);
+      if (skyEndNow(state, false)) return skyOver(state);
       if (pl.out) continue;
       skyCoreCheck(state, ev, 'start');
       if (hasAnyMove(state, next)) return;

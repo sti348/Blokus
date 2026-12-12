@@ -3190,6 +3190,8 @@
       notes.push(ev.player >= 0 ? t('sky.core', { name: who(ev.player) }) : t('sky.coreTie'));
     } else if (ev.type === 'sale') {
       notes.push(t('sky.sale', { item: itemLabel(ev.item), s: costText(ev.cost), n: ev.rounds }));
+    } else if (ev.type === 'lastCall' && ev.players.length) {
+      notes.push(t('sky.lastCall', { names: joinNames(ev.players.map(who)) }));
     }
   }
   /* ---------- 空岛床战的大事：横幅、震屏 ---------- */
@@ -3239,6 +3241,11 @@
     } else if (ev.type === 'sale') {
       skyBanner('🏷️', t('sky.bnSale', { item: itemLabel(ev.item), s: costText(ev.cost), n: ev.rounds }), 'info');
       sound('coin');
+    } else if (ev.type === 'lastCall' && ev.players.length) {
+      // ⚖️ 床的胜负分出来了，这一回合剩下的人还有一步
+      var mineLast = solo && ev.players.some(function (q) { return isMine(st.players[q]); });
+      skyBanner('⚖️', mineLast ? t('sky.bnLastCallMe') : t('sky.bnLastCall', { names: joinNames(ev.players.map(who)) }), mineLast ? 'danger' : 'warn');
+      sound('alarm');
     } else if (ev.type === 'out') {
       var me = isMine(ev.player);
       skyBanner('☠️', t(me && solo ? 'sky.bnOutMe' : 'sky.bnOut', { name: who(ev.player) }), me ? 'danger' : 'info');

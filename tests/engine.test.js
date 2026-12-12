@@ -1122,7 +1122,16 @@ test('空岛床战：TNT 落地 2 回合后（自己的回合开始）爆炸，3
   assert.equal(yellow.bedHp, 0);
   assert.equal(blue.kills, 1);
   yellow.bedCells.forEach((c) => assert.equal(st.board[c], Engine.EMPTY));
-  assert.ok(st.over, '床只剩一张：结束');
+  // ⚖️ 打完这一回合：床的胜负分出来后，这一回合后面的人还能走一步（还手）
+  assert.ok(!st.over, '这一回合还没走完');
+  skyMove(st, 0, home0);
+  assert.ok(!st.over, '黄方还有一次还手');
+  assert.equal(st.current, 1);
+  const calls = st.events.filter((e) => e.type === 'lastCall');
+  assert.equal(calls.length, 1, '只提醒一次');
+  assert.deepEqual(calls[0].players, [1], '提醒的是还没走的黄方');
+  Engine.applyAction(st, Engine.legalMoves(st, 1)[0] ? Object.assign({ type: 'place' }, Engine.legalMoves(st, 1)[0]) : { type: 'resign' });
+  assert.ok(st.over, '床只剩一张：这一回合走完就结束');
   assert.equal(Engine.standings(st)[0].index, 0);
 });
 
