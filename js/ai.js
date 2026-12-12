@@ -516,6 +516,11 @@
         lands.push(f.land);
         f.path.forEach(function (x) { if (board[x] === p && !sky.obs[x]) guard[x] = 1; });
       });
+      // 弹性 TNT 绕得过黑曜石，只能靠炮塔拦：落点也记上
+      if (Engine.canPay(q, Engine.ITEM_COST[IT.ELASTIC]) || q.emInc > 0) Engine.skyLaunches(state, qi).forEach(function (L) {
+        var f = Engine.skyFlight(state, qi, IT.ELASTIC, L.at, L.dir);
+        if (f && Engine.skyBedVictims(state, qi, f.land).indexOf(p) >= 0) { threatened = true; lands.push(f.land); }
+      });
     });
     return {
       p: p, phase: sky.round / sky.rounds, guard: guard, threatened: threatened, lands: lands,
@@ -600,7 +605,7 @@
     var board = state.board, sky = state.sky, pl = state.players[p], v = 0, o = board[c];
     if (sky.fuse[c] > 0 && sky.owner[c] !== p) {
       // 打中敌方 TNT 只是晚一回合爆炸：自己有炮塔够得着（多一回合就能射掉）才值钱
-      if (sky.fuse[c] > Engine.SKY.FUSE) return 0;
+      if (sky.fuse[c] > (sky.elas[c] ? Engine.SKY.ELASTIC_FUSE : Engine.SKY.FUSE)) return 0;
       Engine.skyArea(state, c, 1).forEach(function (x) { if (board[x] === p && sky.obs[x] <= 1) v += 0.7; });
       if (Engine.skyBedVictims(state, sky.owner[c], c).indexOf(p) >= 0) v += pl.bedHp <= 1 ? 30 : 12;
       var cover = Engine.skyArea(state, c, Engine.SKY.TURRET_RANGE).some(function (x) { return board[x] === p && sky.item[x] === IT.TURRET; });
@@ -623,7 +628,8 @@
         if (!Engine.canPay(pl, Engine.ITEM_COST[k])) return;
         var f = Engine.skyFlight(state, p, k, L.at, L.dir);
         if (!f) return;
-        var raw = k === IT.FIRE ? fireValue(state, p, f.hit) : k === IT.PAINT ? paintValue(state, p, f.land) : boomValue(state, p, f.land) * (k === IT.TNT ? 0.75 * tntSurvive(state, p, f.land) : 1);
+        // TNT 引信 2 回合、弹性 TNT 1 回合：中间都可能被炮塔打掉（弹性 TNT 少等一轮，折得少一点）
+        var raw = k === IT.FIRE ? fireValue(state, p, f.hit) : k === IT.PAINT ? paintValue(state, p, f.land) : boomValue(state, p, f.land) * (k === IT.TNT ? 0.75 : 0.9) * tntSurvive(state, p, f.land);
         if (raw < 1.5) return;
         var v = raw - costOf(k) + (rng ? rng() * 0.05 : 0);     // 同样好的几个发射：随机挑，免得总挑编号小（偏某个方位）的那个
         if (v > best.value) best = { item: { k: k, at: L.at, dir: L.dir }, value: v };

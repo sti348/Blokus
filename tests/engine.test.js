@@ -831,6 +831,12 @@ test('空岛床战：大地图（2 人 40×40 左右对称、4 人 48×48 转 90
     assert.ok(b0.some((a) => b1.some((b) => rowOf(a) === rowOf(b))), '蓝、黄的床在同一行上，TNT 可以一路滑过去');
     if (n === 2) assert.deepEqual(b0.map((c) => xyOf(st, c)), [[4, 7], [4, 8]]);
     else assert.ok(b0.some((a) => st.players[3].bedCells.some((b) => colOf(a) === colOf(b))), '蓝、绿的床在同一列上');
+    // 每家基地附近（离床 ≤ 10 格）都有一格 💎 和一格 💚，开局几步就够得着
+    st.players.forEach((pl) => {
+      const near = (v) => [...land].some((x, i) => x === v && pl.bedCells.some((b) => { const [x0, y0] = xyOf(st, b), [x1, y1] = xyOf(st, i); return Math.max(Math.abs(x0 - x1), Math.abs(y0 - y1)) <= 10; }));
+      assert.ok(near(LAND.DIA), n + ' 人局：基地附近有 💎');
+      assert.ok(near(LAND.EM) || n === 2, n + ' 人局：基地附近有 💚');
+    });
   }
 });
 
@@ -1147,7 +1153,7 @@ test('空岛床战：TNT 在床 2 格以内（5×5）爆炸就伤到床；炮塔
   assert.equal(yellow.bedHp, 1, '床在 2 格以内：掉 1❤️');
 });
 
-test('空岛床战：弹性 TNT 穿过空格和自己的方块，碰到东西就向右转，第三次停下当场爆炸；黑曜石扛 2 次，第 3 次才碎', () => {
+test('空岛床战：弹性 TNT 穿过空格和自己的方块，碰到东西就向右转，第三次停下的地方点着、下次轮到自己时爆炸（中间炮塔打得到）；黑曜石扛 2 次，第 3 次才碎', () => {
   const { st } = skyGame(2); bare(st);
   const blue = st.players[0], bed = sq(st, 4, 7);
   // 一路畅通：往上到边、向右到边、向下到边
@@ -1162,7 +1168,7 @@ test('空岛床战：弹性 TNT 穿过空格和自己的方块，碰到东西就
   assert.equal(f.turns[0], sq(st, 4, 2));
   blk(st, 1, 3, 7);
   assert.equal(Engine.skyFlight(st, 0, I.ELASTIC, bed, 3), null, '第一步就挡住：发不出去');
-  // 小口袋：向右一格碰到黑曜石，向下是敌方方块，向左是自己的床——原地爆炸
+  // 小口袋：向右一格碰到黑曜石，向下是敌方方块，向左是自己的床——停在原地
   const obs = blk(st, 1, 6, 7, { obs: SKY.OBSIDIAN_LIFE });
   blk(st, 1, 5, 8);
   f = Engine.skyFlight(st, 0, I.ELASTIC, bed, RIGHT);
@@ -1175,16 +1181,34 @@ test('空岛床战：弹性 TNT 穿过空格和自己的方块，碰到东西就
     blue.em = 2;
     blk(st, 1, 5, 8);
     skyMove(st, 0, home0, { item: { k: I.ELASTIC, at: bed, dir: RIGHT } });
-    const boom = placeEvents(st, 'boom')[0];
-    assert.ok(boom, '当场爆炸');
-    assert.deepEqual([boom.how, boom.cell], ['elastic', sq(st, 5, 7)]);
+    assert.equal(placeEvents(st, 'boom').length, 0, '不当场爆炸');
+    const lit = sq(st, 5, 7);
+    assert.deepEqual([st.sky.fuse[lit], st.sky.owner[lit], st.sky.elas[lit]], [SKY.ELASTIC_FUSE, 0, 1], '停下的地方点着');
+    assert.equal(SKY.ELASTIC_FUSE, 1);
+    skyMove(st, 1, home1);
+    const boom = (st.lastMove.sky || []).find((e) => e.phase === 'start' && e.type === 'boom');
+    assert.ok(boom, '下次轮到蓝方时爆炸');
+    assert.deepEqual([boom.how, boom.cell], ['elastic', lit]);
+    assert.deepEqual([st.sky.fuse[lit], st.sky.elas[lit]], [0, 0]);
     assert.equal(st.board[sq(st, 5, 8)], Engine.EMPTY);
     assert.equal(blue.bed, true, '自己的床不伤');
     lives.push([st.board[obs], st.sky.obs[obs]]);
     if (r === 2) assert.ok(boom.hits.some((h) => h.cell === obs && h.wasObs));
-    skyMove(st, 1, home1);
+    if (r < 2) skyMove(st, 0, home0);
+    if (r < 2) skyMove(st, 1, home1);
   }
   assert.deepEqual(lives, [[1, 2], [1, 1], [Engine.EMPTY, 0]]);
+
+  // 中间轮到黄方：黄方的炮塔打得到就先把它打掉
+  const tur = sq(st, 7, 9);
+  st.board[tur] = 1; st.sky.item[tur] = I.TURRET; st.sky.ammo[tur] = SKY.TURRET_AMMO; st.sky.cool[tur] = 0;
+  blue.em = 2;
+  blk(st, 1, 5, 8);
+  blk(st, 1, 6, 7);
+  skyMove(st, 0, home0, { item: { k: I.ELASTIC, at: bed, dir: RIGHT } });
+  const shot = (st.lastMove.sky || []).find((e) => e.phase === 'start' && e.type === 'shot');
+  assert.ok(shot && shot.tnt && shot.elastic && shot.to === sq(st, 5, 7), '黄方回合开始，炮塔先打弹性 TNT');
+  assert.equal(st.sky.fuse[sq(st, 5, 7)], 0);
 });
 
 test('空岛床战：黑曜石把自己的一格换掉；染色炸弹和 TNT 一样飞出去，当场把 3×3 的敌方方块（黑曜石除外，连同炮塔）染成自己的', () => {

@@ -60,16 +60,19 @@ test('随机群岛：对称、基地和床和经典图一样、岛之间隔开�
           if (land[i]) assert.ok(home.has(i), '基地岛边上没有贴着的岛');
         }
       }));
-      // 每家离床 11 格以内有 💎
+      // 每家离床 12 格以内有 💎；4 人局还有 💚
       st.players.forEach((pl) => {
         const b = pl.bedCells[0], bx = b % size, by = (b - bx) / size;
-        let near = false;
-        for (let i = 0; i < land.length && !near; i++) {
-          if (land[i] !== LAND.DIA) continue;
-          const x = i % size, y = (i - x) / size;
-          near = Math.max(Math.abs(x - bx), Math.abs(y - by)) <= 12;
-        }
-        assert.ok(near, '床附近有 💎 岛');
+        const near = (kind) => {
+          for (let i = 0; i < land.length; i++) {
+            if (land[i] !== kind) continue;
+            const x = i % size, y = (i - x) / size;
+            if (Math.max(Math.abs(x - bx), Math.abs(y - by)) <= 12) return true;
+          }
+          return false;
+        };
+        assert.ok(near(LAND.DIA), '床附近有 💎 岛');
+        if (n === 4) assert.ok(near(LAND.EM), '4 人局床附近有 💚 岛');
       });
     }
   }
