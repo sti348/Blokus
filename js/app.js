@@ -1504,6 +1504,23 @@
     else if (kind === 'boom') { tone(110, 0, 0.32, 'sawtooth', 0.06); tone(70, 0.03, 0.4, 'square', 0.04); }
     else if (kind === 'hit') { tone(440, 0, 0.1, 'square', 0.04); tone(220, 0.08, 0.2, 'sawtooth', 0.04); }
     else if (kind === 'win') { [523, 659, 784, 1047].forEach(function (f, i) { tone(f, i * 0.11, 0.3, 'triangle', 0.07); }); }
+    // 空岛床战：拆床（往下掉的三声 + 一团闷响）、自己的床挨打（短促的警报）
+    else if (kind === 'bedbreak') { tone(196, 0, 0.16, 'square', 0.045); tone(147, 0.12, 0.2, 'square', 0.045); tone(98, 0.26, 0.5, 'sawtooth', 0.06); tone(55, 0.3, 0.6, 'triangle', 0.09); }
+    else if (kind === 'alarm') { [0, 0.18, 0.36].forEach(function (s) { tone(880, s, 0.08, 'square', 0.03); tone(660, s + 0.09, 0.08, 'square', 0.03); }); }
+    if (kind === 'boom' || kind === 'bedbreak') noise(kind === 'boom' ? 0 : 0.26, kind === 'boom' ? 0.45 : 0.7, kind === 'boom' ? 0.12 : 0.16, kind === 'boom' ? 900 : 600);
+    // 一团往下沉的噪声：爆炸的「轰」
+    function noise(start, dur, gain, freq) {
+      var len = Math.max(1, Math.floor(audio.sampleRate * dur)), buf = audio.createBuffer(1, len, audio.sampleRate), d = buf.getChannelData(0);
+      for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
+      var src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+      src.buffer = buf;
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(freq, t + start);
+      f.frequency.exponentialRampToValueAtTime(80, t + start + dur);
+      g.gain.setValueAtTime(gain * k, t + start);
+      src.connect(f); f.connect(g); g.connect(audio.destination);
+      src.start(t + start);
+    }
   }
 
   /* ================= 设置 ================= */
@@ -2600,8 +2617,9 @@
       if (ev.type === 'blocked') notes.push(t('toast.blocked', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'resign') notes.push(t('toast.stopped', { name: nameOf(st.players[ev.player]) }));
       else if (ev.type === 'bomb') { notes.push(bombNote(st, ev)); sound('boom'); }
-      else if (st.sky) skyNote(st, ev, notes);
+      else if (st.sky) { skyNote(st, ev, notes); skyFx(st, ev); }
     }
+    if (st.sky) skyRoundFx(st);
     return notes;
   }
 
@@ -2663,10 +2681,10 @@
       sound('hit');
     } else if (ev.type === 'bedhit') {
       notes.push(t('sky.bedhit', { name: who(ev.player), victim: who(ev.victim), n: ev.hp }));
-      sound('hit');
+      sound(skyMine().indexOf(ev.victim) >= 0 ? 'alarm' : 'hit');
     } else if (ev.type === 'bed') {
       notes.push(t('sky.bed', { name: who(ev.player), victim: who(ev.victim) }));
-      sound('boom');
+      sound('bedbreak');
     } else if (ev.type === 'fall') {
       notes.push(t('sky.fall', { n: ev.drops.length }));
     } else if (ev.type === 'out') {
@@ -2675,6 +2693,104 @@
       notes.push(t('sky.pass', { name: who(ev.player) }));
     }
   }
+  /* ---------- 空岛床战的大事：横幅、震屏 ---------- */
+  // 「自己人」：联机时是我的座位，本地是所有真人。只有一个时横幅用「你」，几个真人轮流坐时用名字
+  function skyMine() {
+    var st = game.state, out = [];
+    if (isOnlineGame()) st.players.forEach(function (p, i) { if (p.owner && p.owner === myId()) out.push(i); });
+    else st.players.forEach(function (p, i) { if (p.type === 'human') out.push(i); });
+    return out;
+  }
+  function skyFx(st, ev) {
+    var mine = skyMine(), solo = mine.length === 1;
+    var who = function (q) { return nameOf(st.players[q]); };
+    var isMine = function (q) { return mine.indexOf(q) >= 0; };
+    if (ev.type === 'boom') {
+      if (ev.hits.length) skyShake(false);
+    } else if (ev.type === 'bedhit') {
+      if (!isMine(ev.victim)) return;
+      skyBanner('🚨', t(solo ? 'sky.bnBedHit' : 'sky.bnBedHitOf', { name: who(ev.player), victim: who(ev.victim), n: ev.hp }), 'danger');
+      skyShake(false);
+      camShow(st.players[ev.victim].bedCells);
+    } else if (ev.type === 'bed') {
+      var lost = isMine(ev.victim), won = !lost && isMine(ev.player);
+      skyBanner(lost ? '💔' : '🛏️💥', t(lost && solo ? 'sky.bnBedLost' : won && solo ? 'sky.bnBedWin' : 'sky.bnBed', { name: who(ev.player), victim: who(ev.victim) }), lost ? 'danger' : won ? 'good' : 'info');
+      skyShake(true);
+    } else if (ev.type === 'out') {
+      var me = isMine(ev.player);
+      skyBanner('☠️', t(me && solo ? 'sky.bnOutMe' : 'sky.bnOut', { name: who(ev.player) }), me ? 'danger' : 'info');
+    }
+  }
+  // 换了一轮：剩最后三轮、最后一轮时提醒一下
+  function skyRoundFx(st) {
+    var r = st.sky.round;
+    if (game.skyRound == null || st.over) { game.skyRound = r; return; }
+    if (r === game.skyRound) return;
+    game.skyRound = r;
+    var left = st.sky.rounds - r + 1;
+    if (left === 3) skyBanner('⏳', t('sky.bnLast', { n: left }), 'warn');
+    else if (left === 1) { skyBanner('⏳', t('sky.bnFinal'), 'warn'); sound('turn'); }
+  }
+  // 横幅一次一条，排着队播；排太多就丢掉最早没播的
+  var banner = { q: [], timer: 0 };
+  function skyBanner(icon, text, kind) {
+    if (banner.q.length >= 3) banner.q.shift();
+    banner.q.push({ icon: icon, text: text, kind: kind || 'info' });
+    if (!banner.timer) bannerNext();
+  }
+  function bannerNext() {
+    var el = $('sky-banner'), b = banner.q.shift();
+    if (!b) { banner.timer = 0; if (el) el.hidden = true; return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'sky-banner';
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'assertive');
+      $('board-wrap').appendChild(el);
+    }
+    el.textContent = '';
+    var ic = document.createElement('span'), tx = document.createElement('span');
+    ic.className = 'sb-icon'; ic.textContent = b.icon;
+    tx.className = 'sb-text'; tx.textContent = b.text;
+    el.appendChild(ic); el.appendChild(tx);
+    el.className = 'sky-banner ' + b.kind;
+    el.hidden = false;
+    void el.offsetWidth;
+    el.classList.add('show');
+    banner.timer = setTimeout(bannerNext, 1900);
+  }
+  function bannerClear() {
+    banner.q = [];
+    clearTimeout(banner.timer);
+    banner.timer = 0;
+    var el = $('sky-banner');
+    if (el) el.hidden = true;
+  }
+  // 震一下棋盘（三维牌桌就震整张桌子）；系统设了「减少动态效果」就不震
+  var shakeTimer = 0;
+  function skyShake(big) {
+    if (REDUCED_MOTION) return;
+    var g = $('game'), el = g && g.classList.contains('table-mode') ? $('table-root') : $('board');
+    if (!el) return;
+    if (!big && el.classList.contains('shake-big')) return;
+    el.classList.remove('shake', 'shake-big');
+    void el.offsetWidth;
+    el.classList.add(big ? 'shake-big' : 'shake');
+    clearTimeout(shakeTimer);
+    shakeTimer = setTimeout(function () { el.classList.remove('shake', 'shake-big'); }, 800);
+  }
+  // 这几格不在视口里就慢慢移过去
+  function camShow(cells) {
+    var cam = skyCam(), st = game.state;
+    if (!cam || !cells || !cells.length) return;
+    var cols = st.topo.cols;
+    var seen = cells.every(function (i) {
+      var x = i % cols, y = Math.floor(i / cols);
+      return x >= cam.x && x < cam.x + cam.n && y >= cam.y && y < cam.y + cam.n;
+    });
+    if (!seen) camCenterOn(cells, true);
+  }
+
   // 没在试放时，提示栏说明这种玩法：机关阵的炸弹（场上几颗、点着几颗、还能补几颗）、空岛床战的回合
   function modeStatus() {
     var st = game.state;
@@ -3684,6 +3800,8 @@
     if (!v) return;
     game.camTo = null;
     game.edge = null;
+    game.skyRound = null;
+    bannerClear();
     game.pan = null;
     game.threatAt = null;
     if (!st || !st.sky) { v.camera = null; return; }

@@ -1623,3 +1623,59 @@ button.items-hp:hover, button.items-hp:focus-visible { background: color-mix(in 
   position: absolute; right: 2px; bottom: 1px;
   font-size: 10.5px; font-weight: 700; color: var(--ink-soft);
 }
+
+/* 空岛床战：大事横幅（自己的床挨打、拆床、出局、最后几轮）和震屏 */
+.sky-banner {
+  position: absolute;
+  left: 50%;
+  top: 24%;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  padding: 10px 20px 10px 14px;
+  border-radius: 16px;
+  background: rgba(22, 26, 38, .88);
+  color: #fff;
+  font-weight: 700;
+  font-size: clamp(15px, 2.6vw, 22px);
+  line-height: 1.25;
+  text-align: center;
+  box-shadow: 0 14px 34px -10px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .18);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+}
+.sky-banner .sb-icon { font-size: 1.45em; line-height: 1; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .35)); }
+.sky-banner.danger { background: linear-gradient(135deg, rgba(204, 36, 52, .94), rgba(122, 14, 32, .94)); }
+.sky-banner.good { background: linear-gradient(135deg, rgba(30, 150, 96, .94), rgba(12, 92, 62, .94)); }
+.sky-banner.warn { background: linear-gradient(135deg, rgba(222, 140, 24, .95), rgba(156, 82, 10, .95)); }
+.sky-banner.show { animation: sky-banner 1.9s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes sky-banner {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.55); }
+  12% { opacity: 1; transform: translate(-50%, -50%) scale(1.07); }
+  20% { transform: translate(-50%, -50%) scale(1); }
+  84% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -62%) scale(.97); }
+}
+.board-wrap.cube .sky-banner { top: 18%; }
+.shake { animation: sky-shake .42s cubic-bezier(.36, .07, .19, .97) both; }
+.shake-big { animation: sky-shake-big .7s cubic-bezier(.36, .07, .19, .97) both; }
+@keyframes sky-shake {
+  10%, 90% { translate: -1px 0; }
+  20%, 80% { translate: 2px 1px; }
+  30%, 50%, 70% { translate: -3px -1px; }
+  40%, 60% { translate: 3px 1px; }
+}
+@keyframes sky-shake-big {
+  8%, 92% { translate: -2px 1px; }
+  16%, 84% { translate: 5px -2px; }
+  24%, 48%, 72% { translate: -7px 3px; }
+  36%, 60% { translate: 7px -3px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sky-banner.show { animation: sky-banner-fade 1.9s linear both; }
+  .shake, .shake-big { animation: none; }
+}
+@keyframes sky-banner-fade { 0% { opacity: 0; } 8%, 88% { opacity: 1; } 100% { opacity: 0; } }
