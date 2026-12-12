@@ -605,6 +605,15 @@
       // 换了一局（那些格子已经不是同一种颜色的棋子）就不画
       if (glow && !(glow.length && glow.every(function (i) { return state.board[i] >= 0 && state.board[i] === state.board[glow[0]] && !animSet[i]; }))) glow = null;
     }
+    // 空岛床战：上一回合以来别人下的其他几块，用各自的颜色描一道虚边（轮回自己时一眼看到这一圈的变化）
+    if (ov.recent && ov.recent.length && landed) {
+      var self0 = this;
+      ov.recent.forEach(function (m) {
+        var keep = m.cells.filter(function (i) { return state.board[i] === m.player; });
+        if (!keep.length) return;
+        self0.outlineA(L, keep, colorOf(m.player), Math.max(1.5, L.inr * 0.12), [Math.max(3, L.inr * 0.35), Math.max(2, L.inr * 0.2)], 0.7);
+      });
+    }
     if (glow && glow.length) {
       var owner = state.board[glow[0]];
       var lc = owner >= 0 ? colorOf(owner) : palette.ink;
@@ -3196,6 +3205,21 @@
   }
   /* ---------- 空岛床战的大事：横幅、震屏 ---------- */
   // 「自己人」：联机时是我的座位，本地是所有真人。只有一个时横幅用「你」，几个真人轮流坐时用名字
+  // 自己上一次落子以来，别人下的棋子（不含最后一步，它已经有柔光）；最多往回看 8 步
+  function skyRecentMoves(st) {
+    var mine = skyMine();
+    if (!mine.length) return null;
+    var out = [], acts = st.actions, seenLast = false;
+    for (var k = acts.length - 1, n = 0; k >= 0 && n < 8; k--, n++) {
+      var a = acts[k];
+      if (a.type !== 'place') continue;
+      if (mine.indexOf(a.player) >= 0) break;
+      if (!seenLast) { seenLast = true; continue; }
+      out.push({ player: a.player, cells: cellsToIdx(st, Engine.placementCells(st, a.piece, a.orient, a.x, a.y, a.z)) });
+    }
+    return out;
+  }
+
   function skyMine() {
     var st = game.state, out = [];
     if (isOnlineGame()) st.players.forEach(function (p, i) { if (p.owner && p.owner === myId()) out.push(i); });
@@ -3802,6 +3826,7 @@
   function gameOverlay() {
     var st = game.state;
     var ov = { lastMove: st.lastMove ? cellsToIdx(st, st.lastMove.cells) : null, anim: game.anim };
+    if (st.sky && !st.over && !isReplay()) ov.recent = skyRecentMoves(st);
     var topo = st.topo;
     var cube = topo.dims === 3;
     if (cube && game.view) {
