@@ -1720,9 +1720,31 @@ button.items-hp:hover, button.items-hp:focus-visible { background: color-mix(in 
 .end-sky .who { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .end-sky .who i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
 .end-sky .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 精彩回顾：一条竖着的时间线，每个关键时刻一行 */
+.es-moments h4 { margin: 2px 0 6px; font-size: 13px; color: var(--ink-soft); font-weight: 700; letter-spacing: .04em; }
+.es-moments ol { list-style: none; margin: 0; padding: 0 0 0 4px; display: grid; gap: 4px; position: relative; }
+.es-moments ol::before { content: ''; position: absolute; left: 61px; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--line); }
+.es-moments li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px 28px 1fr;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  animation: fade-up .34s ease-out both;
+  animation-delay: calc(var(--i, 0) * 90ms + 700ms);
+}
+.es-moments .es-ico { justify-self: center; font-size: 16px; text-align: center; position: relative; z-index: 1; width: 24px; height: 24px; line-height: 24px; border-radius: 50%;
+  background: var(--surface); border: 1.5px solid var(--c, var(--line)); }
+.es-rd { font-size: 11px; font-weight: 800; color: var(--ink-soft); font-variant-numeric: tabular-nums; text-align: right; }
+.es-mt { min-width: 0; line-height: 1.5; }
+.es-mt .who { display: inline-flex; vertical-align: -1px; max-width: 12em; font-weight: 700; }
+.es-moments .m-bed .es-mt, .es-moments .m-showdown .es-mt { font-weight: 600; }
+.es-moments .m-showdown .es-ico { border-color: #e5484d; box-shadow: 0 0 0 3px color-mix(in srgb, #e5484d 22%, transparent); }
+.es-moments .m-out { opacity: .8; }
 .es-sum { margin: 0; color: var(--ink-soft); font-size: 13px; text-align: center; }
 .es-more summary { cursor: pointer; color: var(--ink-soft); font-size: 13px; }
 .es-table { width: 100%; margin-top: 6px; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
 .es-table th, .es-table td { padding: 6px 6px; border-bottom: 1px solid var(--line); }
 .es-table .num { text-align: right; }
-@media (prefers-reduced-motion: reduce) { .es-mvp, .es-awards li, .es-crown { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .es-mvp, .es-awards li, .es-moments li, .es-crown { animation: none; } }

@@ -88,5 +88,41 @@
     return { players: out, mvp: mvp ? mvp.player : -1, awards: awards, sum: sum };
   }
 
-  return { skyStats: skyStats, MVP_W: MVP_W };
+  // 精彩回顾：按时间排的几个关键时刻（第一次打中床、拆床、护床罩挡炸、决战、出局）
+  // 太多时先丢护床罩，再丢第一次打床；拆床、出局、决战都留着
+  var MOMENT_MAX = 8;
+  var MOMENT_KEEP = { bed: 3, out: 3, showdown: 3, firstHit: 2, shield: 1 };
+  function skyMoments(state) {
+    if (!state || !state.sky) return [];
+    var n = state.players.length, list = [], hit = false;
+    var ok = function (q) { return q >= 0 && q < n; };
+    state.events.forEach(function (ev, i) {
+      var m = null;
+      if (ev.type === 'bed' && ok(ev.victim)) {
+        m = { kind: 'bed', player: ok(ev.player) && ev.player !== ev.victim ? ev.player : -1, victim: ev.victim };
+        hit = true;
+      } else if (ev.type === 'bedhit' && ok(ev.victim) && !hit) {
+        hit = true;
+        if (ok(ev.player) && ev.player !== ev.victim) m = { kind: 'firstHit', player: ev.player, victim: ev.victim };
+      } else if (ev.type === 'shield' && ok(ev.victim)) {
+        m = { kind: 'shield', player: ok(ev.player) ? ev.player : -1, victim: ev.victim };
+      } else if (ev.type === 'showdown') {
+        m = { kind: 'showdown', player: -1, victim: -1, beds: (ev.beds || []).length };
+      } else if (ev.type === 'out' && ok(ev.player)) {
+        m = { kind: 'out', player: ev.player, victim: -1 };
+      }
+      if (m) { m.rd = ev.rd > 0 ? ev.rd : 0; m.i = i; list.push(m); }
+    });
+    // 超过上限时，按重要程度从低到高丢
+    while (list.length > MOMENT_MAX) {
+      var worst = -1;
+      for (var k = list.length - 1; k >= 0; k--) {
+        if (worst < 0 || MOMENT_KEEP[list[k].kind] < MOMENT_KEEP[list[worst].kind]) worst = k;
+      }
+      list.splice(worst, 1);
+    }
+    return list;
+  }
+
+  return { skyStats: skyStats, skyMoments: skyMoments, MVP_W: MVP_W, MOMENT_MAX: MOMENT_MAX };
 });

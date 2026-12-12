@@ -1582,6 +1582,9 @@
     });
   }
   // 每回合的收入：{ c: 金币, d: 钻石, e: 绿宝石 }
+  // 事件发生在第几回合（结算的精彩回顾用）：落子时的事件记落子那回合，之后的记新回合
+  function skyRound(state) { return Math.min(state.sky.round, state.sky.rounds); }
+  function skyStamp(state, ev) { var r = skyRound(state); ev.forEach(function (e) { if (e.rd == null) e.rd = r; }); }
   function skyShowdown(state) { return !!state.sky && state.sky.round > state.sky.rounds - SKY.SHOWDOWN; }
   function skyIncome(state, p) {
     var pl = state.players[p], board = state.board, land = state.sky.land, inc = { c: pl.bed ? SKY.INCOME_BED : SKY.INCOME_NOBED, d: 0, e: 0 };
@@ -1797,6 +1800,7 @@
       if (skyDecided(state)) return skyOver(state);
       var next = (state.current + 1) % n;
       if (next <= state.current) {
+        skyStamp(state, ev);
         sky.round++;
         if (sky.round > sky.rounds) return skyOver(state);
         if (sky.round === sky.rounds - SKY.SHOWDOWN + 1) {
@@ -1944,7 +1948,7 @@
       if (config.skyMap === 1) state.skyMap = 1;
       skySetup(state);
       var ev0 = skyTurnStart(state, 0);
-      ev0.forEach(function (e) { e.at = 0; e.phase = 'start'; state.events.push(e); });
+      ev0.forEach(function (e) { e.at = 0; e.phase = 'start'; e.rd = 1; state.events.push(e); });
       return state;
     }
     settle(state);
@@ -2264,6 +2268,7 @@
         player.out = state.actions.length;
         var rev = [];
         skyAdvance(state, rev);
+        skyStamp(state, rev);
         rev.forEach(function (e) { e.at = state.actions.length; state.events.push(e); });
       } else advance(state);
       return null;
@@ -2292,8 +2297,10 @@
     if (state.sky) {
       var ev = [];
       skyAfterPlace(state, p, action.piece, idxs, action.item != null ? cleanItem(action.item) : null, ev);
-      ev.forEach(function (e) { e.phase = 'place'; });
+      var rd0 = skyRound(state);
+      ev.forEach(function (e) { e.phase = 'place'; e.rd = rd0; });
       skyAdvance(state, ev);
+      skyStamp(state, ev);
       ev.forEach(function (e) { e.at = state.actions.length; state.events.push(e); });
       state.lastMove.sky = ev;
       return null;

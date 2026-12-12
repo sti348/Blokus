@@ -5034,6 +5034,7 @@
   // 空岛床战的结算：MVP、几个奖项、一行全局数字，展开能看每个人的数据
   var SKY_AWARD = { beds: ['🛏️', 'end.aBeds', 'end.sBeds'], blocks: ['💣', 'end.aBlocks', 'end.sBlocks'], stops: ['🛡️', 'end.aStops', 'end.sStops'],
     items: ['🎒', 'end.aItems', 'end.sItems'], iron: ['🏰', 'end.aIron', 'end.sHp'] };
+  var SKY_MOMENT = { bed: '🛏️', firstHit: '🎯', shield: '🛡️', showdown: '⚡', out: '☠️' };
   var SKY_COLS = [['beds', '🛏️', 'end.sBeds'], ['hits', '💥', 'end.sHits'], ['blocks', '💣', 'end.sBlocks'], ['stops', '🛡️', 'end.sStops'], ['items', '🎒', 'end.sItems'], ['crates', '📦', 'end.sCrates']];
   function renderSkyStats(st) {
     var box = $('end-sky');
@@ -5061,6 +5062,21 @@
         return '<li style="--i:' + i + ';--c:' + colorVar(st.players[w.player]) + '"><span class="es-ico" aria-hidden="true">' + a[0] + '</span>' +
           '<span class="es-aw"><b>' + th(a[1]) + '</b>' + who(w.player) + '<small>' + th(a[2], { n: w.value }) + '</small></span></li>';
       }).join('') + '</ul>';
+    }
+    var mo = window.BlokusSkyStats.skyMoments ? window.BlokusSkyStats.skyMoments(st) : [];
+    if (mo.length) {
+      // 名字是带色块的 HTML，先用占位符翻译再换进去
+      var fill = function (txt, m) {
+        return txt.replace('@@A@@', m.player >= 0 ? who(m.player) : '').replace('@@B@@', m.victim >= 0 ? who(m.victim) : '');
+      };
+      html += '<div class="es-moments"><h4>' + th('end.moments') + '</h4><ol>' + mo.map(function (m, i) {
+        var ic = SKY_MOMENT[m.kind] || '•';
+        var key = m.kind === 'bed' && m.player < 0 ? 'end.mBedSelf' : m.kind === 'shield' && m.player < 0 ? 'end.mShieldAny' : 'end.m' + m.kind.charAt(0).toUpperCase() + m.kind.slice(1);
+        var c = m.kind === 'out' ? m.player : m.victim >= 0 ? m.victim : -1;
+        return '<li class="m-' + m.kind + '" style="--i:' + i + (c >= 0 ? ';--c:' + colorVar(st.players[c]) : '') + '">' +
+          '<span class="es-rd">' + (m.rd ? th('end.mRound', { r: m.rd }) : '') + '</span><span class="es-ico" aria-hidden="true">' + ic + '</span>' +
+          '<span class="es-mt">' + fill(th(key, { a: '@@A@@', b: '@@B@@', n: m.beds || 0 }), m) + '</span></li>';
+      }).join('') + '</ol></div>';
     }
     html += '<p class="es-sum">' + th('end.skySum', { r: s.sum.rounds, b: s.sum.booms, d: s.sum.beds }) + '</p>';
     var rows = s.players.slice().sort(function (a, b) { return a.rank - b.rank || a.player - b.player; });
