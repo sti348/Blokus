@@ -2416,6 +2416,7 @@
     $('rot-cw').title = t(cube ? 'ctl.turnRight' : 'ctl.rotRight');
     $('flip-btn').title = t(isCube() ? 'ctl.tipForward' : cube ? 'ctl.flipOver' : 'ctl.flip');
     $('keys-help').textContent = t(cube ? (isCube() ? 'keys.cube' : 'keys.prism') : game.state.sky ? 'keys.sky' : 'keys.flat');
+    if (!cube && game.state.sky) $('keys-help').textContent += ' · ' + t('keys.skyJump');
   }
 
   function resetSelection() {
@@ -3570,6 +3571,14 @@
     for (var k = 0; k < Engine.SKY.BED_HP; k++) s += k < pl.bedHp ? '❤️' : '🖤';
     return s;
   }
+  // 床旁边那颗 ⚠️：别人点着几颗 TNT（离床近的变红）；点它一处一处看
+  function threatPill(p) {
+    var list = skyThreats(p);
+    if (!list.length) return '';
+    var near = list.filter(function (x) { return x.d <= THREAT_NEAR; }).length;
+    return '<button type="button" class="res-pill threat' + (near ? ' near' : '') + '" data-jump="threat" title="' +
+      escapeHtml(t('sky.threatTitle', { n: list.length, m: near })) + '">⚠️' + list.length + '</button>';
+  }
   function renderShop(owner, active) {
     var box = $('items'), st = game.state;
     box.hidden = !st.sky;
@@ -3579,7 +3588,7 @@
       return '<span class="res-pill ' + cls + '" title="' + escapeHtml(t(title)) + '">' + icon + n + '<small>+' + plus + '</small></span>';
     };
     var top = '<div class="items-top"><span class="mini-slot" title="' + escapeHtml(t('sky.minimap')) + '"></span><div class="items-info">' +
-      '<div class="items-bar"><span class="items-hp" title="' + escapeHtml(t(owner.bed ? 'item.bedTitle' : 'item.noBedTitle')) + '">' + bedText(owner) + '</span>' +
+      '<div class="items-bar"><button type="button" class="items-hp" data-jump="bed" title="' + escapeHtml(t(owner.bed ? 'item.bedTitle' : 'item.noBedTitle') + ' · ' + t('sky.jumpBed')) + '">' + bedText(owner) + '</button>' + threatPill(owner.index) +
       '<span class="res-pill">' + escapeHtml(t('sky.round', { n: st.sky.round, m: st.sky.rounds })) + '</span></div>' +
       '<div class="items-res">' + pill('gold', 'item.coinsTitle', '🪙', owner.coins || 0, inc.c) + pill('dia', 'item.diaTitle', '💎', owner.dia || 0, inc.d) +
       pill('em', 'item.emTitle', '💚', owner.em || 0, inc.e) + '</div></div></div>';
@@ -3588,7 +3597,7 @@
       return '<button type="button" class="item-btn' + (on ? ' on' : '') + (poor ? ' poor' : '') + '" data-k="' + k + '"' +
         (active && (!poor || on) ? '' : ' disabled') +
         ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[k])) + '" aria-pressed="' + on + '">' +
-        '<i aria-hidden="true">' + ITEM_ICON[k] + '</i><span>' + escapeHtml(itemName(k)) + '</span><b>' + costText(cost) + '</b></button>';
+        '<kbd aria-hidden="true">' + (SHOP.indexOf(k) + 1) + '</kbd><i aria-hidden="true">' + ITEM_ICON[k] + '</i><span>' + escapeHtml(itemName(k)) + '</span><b>' + costText(cost) + '</b></button>';
     }).join('');
     var html = top + '<div class="items-grp">' + btns + '</div><div class="items-desc">' + escapeHtml(itemDescDefault()) + '</div>';
     if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
@@ -3612,6 +3621,7 @@
     game.camTo = null;
     game.edge = null;
     game.pan = null;
+    game.threatAt = null;
     if (!st || !st.sky) { v.camera = null; return; }
     v.camera = { x: 0, y: 0, n: camCells(v.css || 600, st.topo.cols), css: v.css };
     var own = ownPlayers(), p = own.length ? own[0] : st.current;
@@ -3624,6 +3634,37 @@
     if (pl.bed) return pl.bedCells;
     for (var i = 0; i < st.board.length; i++) if (st.board[i] === p) out.push(i);
     return out.length ? out : pl.bedCells;
+  }
+  // 威胁：别人点着的 TNT，离这家的床（床没了就按他的方块）由近到远
+  function skyThreats(p) {
+    var st = game.state, sky = st.sky, cols = st.topo.cols, base = camFocusCells(p), out = [];
+    if (!sky) return out;
+    for (var i = 0; i < st.topo.n; i++) {
+      if (!(sky.fuse[i] > 0) || sky.owner[i] === p) continue;
+      var x = i % cols, y = (i - x) / cols, d = Infinity;
+      base.forEach(function (b) { var bx = b % cols; d = Math.min(d, Math.max(Math.abs(bx - x), Math.abs((b - bx) / cols - y))); });
+      out.push({ cell: i, d: d });
+    }
+    return out.sort(function (a, b) { return a.d - b.d || a.cell - b.cell; });
+  }
+  var THREAT_NEAR = 6;   // 离床这么近（格）的 TNT 算紧急
+  function skyMe() {
+    var own = ownPlayers();
+    return own.length ? own[0] : game.state.current;
+  }
+  // 看自己的床（B 键 / 点床的血量）
+  function camToBed() {
+    if (!skyCam()) return;
+    camCenterOn(camFocusCells(skyMe()), true);
+  }
+  // 一处一处看别人点着的 TNT，最近的先看（T 键 / 点 ⚠️）
+  function camToThreat() {
+    if (!skyCam()) return;
+    var list = skyThreats(skyMe());
+    if (!list.length) { toast(t('sky.noThreat')); return; }
+    var n = game.threatAt = ((game.threatAt == null ? -1 : game.threatAt) + 1) % list.length;
+    camCenterOn([list[n].cell], true);
+    toast(t('sky.threatAt', { i: n + 1, n: list.length, d: list[n].d }));
   }
   function camCenterOn(cells, smooth) {
     var cam = skyCam(), st = game.state;
@@ -5985,6 +6026,12 @@
         }
         if (!cube) return;
       }
+      // 空岛床战：1–6 挑道具，B 看自己的床，T 一处一处看别人的 TNT
+      if (game.state.sky && !cube && !isReplay()) {
+        if (/^[1-9]$/.test(k) && SHOP[+k - 1] != null) { e.preventDefault(); pickItem(SHOP[+k - 1]); return; }
+        if (k === 'b') { camToBed(); return; }
+        if (k === 't') { camToThreat(); return; }
+      }
       if (k === 'r') { rotate(e.shiftKey ? -1 : 1); return; }
       if (k === 'f') { flip(); return; }
       if (k === 'h') { giveHint(); return; }
@@ -6137,6 +6184,8 @@
       joinRoom(b.dataset.join).then(function () { setOnlineBusy(false); });
     });
     $('items').addEventListener('click', function (e) {
+      var j = e.target.closest('[data-jump]');
+      if (j) { if (j.dataset.jump === 'bed') camToBed(); else camToThreat(); return; }
       var b = e.target.closest('.item-btn');
       if (b && !b.disabled) pickItem(+b.dataset.k);
     });

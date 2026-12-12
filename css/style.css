@@ -1596,6 +1596,15 @@ dialog.tour[open] { animation: fade-in .25s ease-out; }
   font: inherit; font-size: 11px; font-weight: 600; line-height: 1.15; cursor: pointer;
   transition: background-color .15s, border-color .15s, transform .15s, box-shadow .15s;
 }
+.item-btn { position: relative; }
+.item-btn kbd { position: absolute; top: 2px; left: 4px; font: 600 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink-soft); opacity: .7; }
+@media (hover: none) { .item-btn kbd { display: none; } }
+button.items-hp { border: 0; background: none; padding: 2px 4px; margin: -2px -4px; border-radius: 6px; cursor: pointer; font-family: inherit; }
+button.items-hp:hover, button.items-hp:focus-visible { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.res-pill.threat { cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; color: var(--ink); border-color: rgba(224, 150, 43, .55); background: rgba(224, 150, 43, .14); }
+.res-pill.threat.near { border-color: rgba(224, 69, 43, .7); background: rgba(224, 69, 43, .16); animation: threat-pulse 1.4s ease-in-out infinite; }
+@keyframes threat-pulse { 50% { box-shadow: 0 0 0 3px rgba(224, 69, 43, .22); } }
+@media (prefers-reduced-motion: reduce) { .res-pill.threat.near { animation: none; } }
 .item-btn span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-btn i { font-style: normal; font-size: 16px; line-height: 1; }
 .item-btn:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--c, var(--ink)); }
