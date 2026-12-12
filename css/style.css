@@ -1720,6 +1720,18 @@ button.items-hp:hover, button.items-hp:focus-visible { background: color-mix(in 
 .end-sky .who { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .end-sky .who i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
 .end-sky .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 🏆 我的空岛战绩：新纪录一条条弹出来，下面一行累计 */
+.end-career { margin-top: 10px; padding: 10px 12px; border-radius: 14px; display: grid; gap: 6px;
+  background: linear-gradient(135deg, color-mix(in srgb, #ffc940 16%, transparent), color-mix(in srgb, #ffc940 4%, transparent));
+  border: 1px solid color-mix(in srgb, #e0a800 40%, transparent); animation: fade-up .4s ease-out both .9s; }
+.ec-head { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.ec-mvp { margin-left: auto; padding: 1px 8px; border-radius: 999px; background: #e0a800; color: #fff; font-size: 11px; font-weight: 800; }
+.ec-rec { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.ec-rec li { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13px;
+  animation: ec-pop .5s cubic-bezier(.2, 1.6, .4, 1) both; animation-delay: calc(var(--i, 0) * 160ms + 1.1s); }
+@keyframes ec-pop { 0% { transform: scale(.6); opacity: 0; } 100% { transform: none; opacity: 1; } }
+.ec-sum { margin: 0; color: var(--ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .end-career, .ec-rec li { animation: none; } }
 /* 精彩回顾：一条竖着的时间线，每个关键时刻一行 */
 .es-moments h4 { margin: 2px 0 6px; font-size: 13px; color: var(--ink-soft); font-weight: 700; letter-spacing: .04em; }
 .es-moments ol { list-style: none; margin: 0; padding: 0 0 0 4px; display: grid; gap: 4px; position: relative; }

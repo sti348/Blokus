@@ -127,5 +127,40 @@
     return list;
   }
 
-  return { skyStats: skyStats, skyMoments: skyMoments, MVP_W: MVP_W, MOMENT_MAX: MOMENT_MAX };
+  // 🏆 战绩：这台设备上自己打过的空岛局累计起来（局数、胜场、拆床、炸掉的方块、MVP、连胜），破了纪录就列出来。
+  // prev 是上次存下的（可以是 null），me 是自己坐的座位；同一局（种子、步数、比分都一样）只算一次
+  function careerKey(state) {
+    var sc = [];
+    Engine.standings(state).forEach(function (r) { sc[r.index] = r.score; });
+    return [state.seed || 0, state.actions.length, sc.join(',')].join('|');
+  }
+  function careerUpdate(prev, state, me) {
+    var s = skyStats(state);
+    if (!s || !state.over || !(me >= 0 && me < state.players.length)) return null;
+    var c = {}, k;
+    var base = { v: 1, games: 0, wins: 0, beds: 0, blocks: 0, mvps: 0, streak: 0, bestStreak: 0, bestBeds: 0, bestBlocks: 0, fastWin: 0, last: '' };
+    for (k in base) c[k] = prev && typeof prev[k] === typeof base[k] ? prev[k] : base[k];
+    var key = careerKey(state);
+    if (c.last === key) return { career: c, records: [], dup: true };
+    var m = s.players[me], win = m.rank === 1, rounds = s.sum.rounds, rec = [];
+    var was = { wins: c.wins, bestBeds: c.bestBeds, bestBlocks: c.bestBlocks, bestStreak: c.bestStreak, fastWin: c.fastWin, games: c.games };
+    c.games++;
+    c.beds += m.beds;
+    c.blocks += m.blocks;
+    if (s.mvp === me) c.mvps++;
+    if (win) { c.wins++; c.streak++; } else c.streak = 0;
+    c.bestStreak = Math.max(c.bestStreak, c.streak);
+    c.bestBeds = Math.max(c.bestBeds, m.beds);
+    c.bestBlocks = Math.max(c.bestBlocks, m.blocks);
+    if (win && (!c.fastWin || rounds < c.fastWin)) c.fastWin = rounds;
+    c.last = key;
+    if (win && was.wins === 0) rec.push({ id: 'firstWin' });
+    if (m.beds > was.bestBeds && was.games > 0) rec.push({ id: 'beds', n: m.beds });
+    if (m.blocks > was.bestBlocks && was.games > 0) rec.push({ id: 'blocks', n: m.blocks });
+    if (c.streak >= 2 && c.streak > was.bestStreak) rec.push({ id: 'streak', n: c.streak });
+    if (win && was.fastWin && rounds < was.fastWin) rec.push({ id: 'fast', n: rounds });
+    return { career: c, records: rec, mvp: s.mvp === me, win: win };
+  }
+
+  return { skyStats: skyStats, skyMoments: skyMoments, careerUpdate: careerUpdate, MVP_W: MVP_W, MOMENT_MAX: MOMENT_MAX };
 });

@@ -38,6 +38,7 @@
   var STORE_LLM = 'blokus.llm.v1';
   var STORE_RECORDS = 'blokus.records.v1';
   var STORE_TOURS = 'blokus.tours.v1';
+  var STORE_CAREER = 'blokus.skyCareer.v1';
   var Platform = window.BlokusPlatform || {
     gameplay: function () {}, muted: function () { return false; }, locale: function () { return null; },
     endOfGameAd: function () { return Promise.resolve('none'); }, happytime: function () {}, loaded: function () {},
@@ -5046,6 +5047,7 @@
     $('end-record-note').textContent = '';
     renderRecordButtons();
     renderGame();
+    renderCareer(st, reopen, mine);
     openDialog('end-dialog');
     if (!reopen) {
       sound('win');
@@ -5053,6 +5055,38 @@
       if (myWin) setTimeout(function () { confetti(colorVar(mine[0].player)); }, 280);
       if (myWin) Platform.happytime();
     }
+  }
+
+  // 🏆 我的空岛战绩：只有一个真人（或联机时自己）时才记；同一局只算一次，再打开结算框时照上次的画
+  var CAREER_REC = { firstWin: ['🎉', 'end.recFirstWin'], beds: ['🛏️', 'end.recBeds'], blocks: ['💣', 'end.recBlocks'], streak: ['🔥', 'end.recStreak'], fast: ['⚡', 'end.recFast'] };
+  function renderCareer(st, reopen, mine) {
+    var box = $('end-career'), SS = window.BlokusSkyStats;
+    if (!box) return;
+    var solo = mine.length === 1 && (isOnlineGame() || humanCount() === 1);
+    var res = null;
+    if (st.sky && solo && !isReplay() && SS && SS.careerUpdate) {
+      if (reopen && game.careerRes && game.careerRes.state === st) res = game.careerRes;
+      else {
+        res = SS.careerUpdate(load(STORE_CAREER), st, mine[0].index);
+        if (res && !res.dup) {
+          try { storeFor(STORE_CAREER).setItem(STORE_CAREER, JSON.stringify(res.career)); } catch (e) { /* 存不下就只显示这次 */ }
+          res.state = st;
+          game.careerRes = res;
+        } else if (res && game.careerRes && game.careerRes.state === st) res = game.careerRes;
+      }
+    }
+    box.hidden = !res;
+    if (!res) { box.innerHTML = ''; return; }
+    var c = res.career, pct = c.games ? Math.round(100 * c.wins / c.games) : 0;
+    var html = '<div class="ec-head"><span aria-hidden="true">🏆</span><b>' + th('end.career') + '</b>' + (res.mvp ? '<span class="ec-mvp">' + th('end.recMvp') + '</span>' : '') + '</div>';
+    if (res.records.length) {
+      html += '<ul class="ec-rec">' + res.records.map(function (r, i) {
+        var d = CAREER_REC[r.id] || ['🏅', ''];
+        return '<li style="--i:' + i + '"><span aria-hidden="true">' + d[0] + '</span>' + th(d[1], { n: r.n || 0 }) + '</li>';
+      }).join('') + '</ul>';
+    }
+    html += '<p class="ec-sum">' + th('end.careerSum', { g: c.games, w: c.wins, p: pct, b: c.beds, m: c.mvps, s: c.streak }) + '</p>';
+    box.innerHTML = html;
   }
 
   // 彩纸：从结算框上方撒下，主色是赢家的颜色，约 2.5 秒后自动收掉
