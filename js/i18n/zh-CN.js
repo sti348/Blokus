@@ -733,6 +733,8 @@
   'sky.paint': "🎨 {name} 染走了 🧱×{n}",
   'sky.shotTnt': "🗼 {name} 的炮塔打掉了 {victim} 的 TNT",
   'sky.minimap': "小地图：点击或拖动去看那里",
+  'sky.komiTag': "⚖️ 后手 +{n}",
+  'rules.siegeKomiHtml': "<b>⚖️ 后手贴分</b>：2 人的空岛床战里，后走的一方结算时加 7 分，补回先手的优势。",
   'sky.bnLastCallMe': "最后一张床被拆：你还有一步可以还手！",
   'sky.bnLastCall': "最后一张床被拆：{names} 这一回合还能走一步",
   'sky.lastCall': "⚖️ 床的胜负分出来了，{names} 这一回合还能走一步",

@@ -746,6 +746,8 @@
   'sky.paint': "🎨 {name} pinta 🧱×{n}",
   'sky.shotTnt': "🗼 La torreta de {name} derriba la TNT de {victim}",
   'sky.minimap': "Minimapa: haz clic o arrastra para mirar allí",
+  'sky.komiTag': "⚖️ +{n} segundo turno",
+  'rules.siegeKomiHtml': "<b>⚖️ Bonus del segundo jugador</b>: en Camas del Cielo a 2, quien juega segundo suma 7 puntos en el recuento final, para compensar la ventaja de salir primero.",
   'sky.bnLastCallMe': "Última cama rota: ¡te queda una jugada para responder!",
   'sky.bnLastCall': "Última cama rota: {names} aún juegan esta ronda",
   'sky.lastCall': "⚖️ Las camas ya están decididas; {names} aún juegan una vez esta ronda",

@@ -1124,6 +1124,8 @@
   // ⚖️ 打完这一回合：床的胜负分出来后，这一回合还没走的人照样走完（先手拆掉最后一张床，后手还有一次还手）；
   //   只剩一家（一队）活着时马上结束
   SKY.FINISH_ROUND = true;
+  // ⚖️ 后手贴分：2 人局后走的一方结算时加 KOMI 分（自对弈群岛 2 人：贴 5 分先手赢 57.5%，贴 7 分 55.0%，贴 8 分 54.4%）
+  SKY.KOMI = 7;
   SKY.SHOWDOWN_FLY = 3;
   SKY.SHOWDOWN_REACH = 1;
   SKY.SHOWDOWN_HP = 1;
@@ -2035,9 +2037,13 @@
     rows.forEach(function (r) { r.rank = tie || r.team === rows[0].team ? 1 : 3; });
     return rows;
   }
+  function skyKomi(state, p) {
+    return state.sky && !state.teams && state.players.length === 2 && p === 1 ? SKY.KOMI : 0;
+  }
+
   function skyScore(state, p) {
     var pl = state.players[p];
-    return blocksOf(state, p) + SKY.KILL_POINTS * pl.kills;
+    return blocksOf(state, p) + SKY.KILL_POINTS * pl.kills + skyKomi(state, p);
   }
 
   // 联机、记录里收到的道具字段：只留整数的 k（1..5）、at，发射的再加 dir（0..7，斜的只有炮塔打 TNT 能用）
@@ -2562,6 +2568,7 @@
         var pl = r.player;
         r.territory = blocksOf(state, r.index);
         r.score = skyScore(state, r.index);
+        r.komi = skyKomi(state, r.index);
         r.kills = pl.kills;
         r.bed = !!pl.bed;
         r.out = pl.out;
@@ -2627,6 +2634,7 @@
     turretRange: turretRange,
     skyShowdown: skyShowdown,
     skyScore: skyScore,
+    skyKomi: skyKomi,
     turretTarget: turretTarget,
     skyFlight: skyFlight,
     skyLaunches: skyLaunches,

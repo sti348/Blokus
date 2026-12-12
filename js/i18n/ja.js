@@ -733,6 +733,8 @@
   'sky.paint': "🎨 {name} が 🧱×{n} を染めた",
   'sky.shotTnt': "🗼 {name} のタレットが {victim} のTNTを撃ち落とした",
   'sky.minimap': "ミニマップ：クリックかドラッグでその場所を見る",
+  'sky.komiTag': "⚖️ 後手 +{n}",
+  'rules.siegeKomiHtml': "<b>⚖️ 後手のコミ</b>：2 人のスカイベッド戦では、後から打つ側が最終計算で 7 点もらえます。先手の有利を埋めるためです。",
   'sky.bnLastCallMe': "最後のベッドが壊れた：反撃のチャンスが一手あります！",
   'sky.bnLastCall': "最後のベッドが壊れた：{names} はこのラウンドあと一手",
   'sky.lastCall': "⚖️ ベッドの勝負がつきました。{names} はこのラウンドまだ一手打てます",

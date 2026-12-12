@@ -733,6 +733,8 @@
   'sky.paint': "🎨 {name}: 🧱×{n} 염색",
   'sky.shotTnt': "🗼 {name}의 포탑이 {victim}의 TNT를 격추",
   'sky.minimap': "미니맵: 클릭하거나 드래그해서 그곳 보기",
+  'sky.komiTag': "⚖️ 후공 +{n}",
+  'rules.siegeKomiHtml': "<b>⚖️ 후공 보너스</b>: 2인 하늘섬 침대전에서는 나중에 두는 쪽이 최종 계산 때 7점을 더 받아 선공의 이점을 메웁니다.",
   'sky.bnLastCallMe': "마지막 침대가 부서졌어요: 반격할 기회가 한 수 남았어요!",
   'sky.bnLastCall': "마지막 침대가 부서졌어요: {names} 님은 이번 라운드에 한 수 더",
   'sky.lastCall': "⚖️ 침대 승부가 났어요. {names} 님은 이번 라운드에 아직 한 수 둘 수 있어요",

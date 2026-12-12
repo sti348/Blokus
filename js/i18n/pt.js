@@ -746,6 +746,8 @@
   'sky.paint': "🎨 {name} pintou 🧱×{n}",
   'sky.shotTnt': "🗼 A torre de {name} derrubou a TNT de {victim}",
   'sky.minimap': "Minimapa: clique ou arraste para olhar ali",
+  'sky.komiTag': "⚖️ +{n} segundo a jogar",
+  'rules.siegeKomiHtml': "<b>⚖️ Bônus do segundo jogador</b>: em Camas no Céu com 2 jogadores, quem joga em segundo ganha 7 pontos na contagem final, para compensar a vantagem de começar.",
   'sky.bnLastCallMe': "Última cama destruída: você ainda tem uma jogada para revidar!",
   'sky.bnLastCall': "Última cama destruída: {names} ainda jogam nesta rodada",
   'sky.lastCall': "⚖️ As camas estão decididas; {names} ainda jogam uma vez nesta rodada",

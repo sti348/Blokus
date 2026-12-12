@@ -126,3 +126,16 @@ test('联机房间：房主能开 2v2，开局后所有人看到同样的分队'
   assert.deepEqual(Online.gameState(room).teams, [0, 1, 0, 1]);
   assert.equal(Online.applyOp(room, { type: 'teams', on: false }, 'h-1').code, 'not_lobby');
 });
+
+test('空岛床战：2 人局后手贴分（KOMI），4 人和组队不贴', () => {
+  const two = Engine.createGame(Engine.buildConfig('siege', Engine.MODES.siege.seats.slice(0, 2).map((s, i) => ({ seat: i })), { seed: 7 }));
+  assert.equal(Engine.skyKomi(two, 0), 0);
+  assert.equal(Engine.skyKomi(two, 1), Engine.SKY.KOMI);
+  const rows = Engine.standings(two);
+  const b = rows.find((r) => r.index === 1), a = rows.find((r) => r.index === 0);
+  assert.equal(b.komi, Engine.SKY.KOMI);
+  assert.equal(b.score - a.score, Engine.SKY.KOMI, '开局方块一样多，后手多贴的分');
+  assert.equal(rows[0].index, 1, '分数领先排第一');
+  const four = Engine.createGame(Engine.buildConfig('siege', Engine.MODES.siege.seats.slice(0, 4).map((s, i) => ({ seat: i })), { seed: 7 }));
+  [0, 1, 2, 3].forEach((p) => assert.equal(Engine.skyKomi(four, p), 0));
+});

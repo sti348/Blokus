@@ -746,6 +746,8 @@
   'sky.paint': "🎨 {name} färbt 🧱×{n}",
   'sky.shotTnt': "🗼 Das Geschütz von {name} schießt das TNT von {victim} ab",
   'sky.minimap': "Minikarte: klicken oder ziehen, um dorthin zu sehen",
+  'sky.komiTag': "⚖️ +{n} Nachzieher",
+  'rules.siegeKomiHtml': "<b>⚖️ Nachzieher-Bonus</b>: In Himmelsbetten zu zweit bekommt, wer als Zweiter zieht, bei der Schlusswertung 7 Punkte dazu, weil der erste Zug ein Vorteil ist.",
   'sky.bnLastCallMe': "Letztes Bett zerstört: Du hast noch einen Zug zum Zurückschlagen!",
   'sky.bnLastCall': "Letztes Bett zerstört: {names} ziehen diese Runde noch",
   'sky.lastCall': "⚖️ Die Betten sind entschieden; {names} ziehen diese Runde noch einmal",

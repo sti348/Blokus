@@ -746,6 +746,8 @@
   'sky.paint': "🎨 {name} peint 🧱×{n}",
   'sky.shotTnt': "🗼 La tourelle de {name} abat la TNT de {victim}",
   'sky.minimap': "Mini-carte : cliquez ou glissez pour regarder là",
+  'sky.komiTag': "⚖️ +{n} second joueur",
+  'rules.siegeKomiHtml': "<b>⚖️ Bonus du second joueur</b> : dans Lits Célestes à 2, celui qui joue en second reçoit 7 points au décompte final, pour compenser l'avantage de jouer en premier.",
   'sky.bnLastCallMe': "Dernier lit détruit : il vous reste un coup pour riposter !",
   'sky.bnLastCall': "Dernier lit détruit : {names} jouent encore ce tour",
   'sky.lastCall': "⚖️ Les lits sont décidés ; {names} jouent encore une fois ce tour",

@@ -750,6 +750,8 @@
   'sky.paint': "🎨 {name} painted 🧱×{n}",
   'sky.shotTnt': "🗼 {name}'s turret shot down {victim}'s TNT",
   'sky.minimap': "Minimap: click or drag to look there",
+  'sky.komiTag': "⚖️ +{n} second mover",
+  'rules.siegeKomiHtml': "<b>⚖️ Second-mover bonus</b>: in a 2-player Sky Beds game, the player who moves second gets +7 points at the final count, because moving first is an advantage.",
   'sky.bnLastCallMe': "Last bed broken: you get one move to hit back!",
   'sky.bnLastCall': "Last bed broken: {names} still move this round",
   'sky.lastCall': "⚖️ The beds are settled; {names} still get a move this round",
