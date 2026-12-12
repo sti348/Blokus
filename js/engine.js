@@ -1037,6 +1037,8 @@
     if ((m.infect || m.siege) && opts && Number.isInteger(opts.seed) && opts.seed > 0) cfg.seed = opts.seed;
     // 空岛床战：skyMap 1 = 按种子随机生成群岛（没有这一项就是经典地图，老的对局记录照样重放）
     if (m.siege && opts && opts.skyMap === 1 && cfg.seed) cfg.skyMap = 1;
+    // 空岛床战 2v2：4 人局，座位 0、2 一队，1、3 一队（轮流出手 A B A B）
+    if (m.siege && opts && opts.teams === 1 && cfg.players.length === 4) cfg.teams = 1;
     return cfg;
   }
 
@@ -1382,13 +1384,16 @@
     return x < 0 || y < 0 || x >= cols || y >= topo.rows ? -1 : y * cols + x;
   }
   // 炮塔的目标：射程内敌方的 TNT 优先，再是最近的一格敌方方块（黑曜石也打，打一次掉一层）；一样近时挑曼哈顿距离近的、上面有东西的、下标小的
+  // 🤝 2v2：a 和 b 是不是对手（自己不算；没分队时别人都是对手）
+  function skyFoe(state, a, b) { return a !== b && a >= 0 && b >= 0 && (!state.teams || state.teams[a] !== state.teams[b]); }
+  function skyTeamOf(state, p) { return state.teams ? state.teams[p] : p; }
   // 炮塔的射程：升过级的多 UPGRADE_RANGE 格
   function turretRange(state, at) { return SKY.TURRET_RANGE + (state.sky.lv && state.sky.lv[at] >= 2 ? SKY.UPGRADE_RANGE : 0); }
   function turretTarget(state, p, at) {
     var board = state.board, sky = state.sky, cols = state.topo.cols, best = -1, bk = null;
     skyArea(state, at, turretRange(state, at)).forEach(function (i) {
-      var tnt = sky.fuse[i] > 0 && sky.owner[i] !== p, v = board[i];
-      if (!tnt && (v < 0 || v === p)) return;
+      var tnt = sky.fuse[i] > 0 && skyFoe(state, sky.owner[i], p), v = board[i];
+      if (!tnt && (v < 0 || !skyFoe(state, v, p))) return;
       var key = [tnt ? 0 : 1, cheb(cols, at, i), manh(cols, at, i), sky.item[i] ? 0 : 1, i];
       for (var k = 0; k < key.length; k++) if (!bk || key[k] !== bk[k]) break;
       if (!bk || (k < key.length && key[k] < bk[k])) { bk = key; best = i; }
@@ -1431,8 +1436,8 @@
       // 火球：hit 是打中的格子（-1 = 什么也没打中）
       var hit = -1;
       while (path.length < SKY.FIRE_RANGE && (nx = skyStep(topo, cur, dir)) >= 0) {
-        if (state.sky.fuse[nx] > 0) { if (state.sky.owner[nx] !== p) { hit = nx; path.push(nx); cur = nx; } break; }
-        if (board[nx] === EMPTY || board[nx] === p) { cur = nx; path.push(cur); continue; }
+        if (state.sky.fuse[nx] > 0) { if (skyFoe(state, state.sky.owner[nx], p)) { hit = nx; path.push(nx); cur = nx; } break; }
+        if (board[nx] === EMPTY || board[nx] === p || (board[nx] >= 0 && !skyFoe(state, board[nx], p))) { cur = nx; path.push(cur); continue; }   // 自己和队友的方块上面飞过
         if (board[nx] >= 0) { hit = nx; path.push(nx); cur = nx; }
         break;                                                 // 床、别的挡着的东西：停在前面
       }
@@ -1453,7 +1458,7 @@
     var slide = 0, fly = 0;
     while ((nx = skyStep(topo, cur, dir)) >= 0 && !(state.sky.fuse[nx] > 0) && fly < SKY.FLY + (skyShowdown(state) ? SKY.SHOWDOWN_FLY : 0) + (k === ITEM.TNT && state.sky.lv && state.sky.lv[at] >= 2 ? SKY.UPGRADE_FLY : 0)) {
       if (board[nx] >= 0) {
-        if (state.sky.obs[nx] && board[nx] !== p) break;     // 别人的黑曜石挡住
+        if (state.sky.obs[nx] && skyFoe(state, board[nx], p)) break;   // 对手的黑曜石挡住
         slide++; fly = 0;
       } else if (board[nx] === EMPTY) fly++;
       else break;
@@ -1504,7 +1509,7 @@
   function skyBedVictims(state, p, c) {
     var reach = skyArea(state, c, SKY.BED_REACH + (skyShowdown(state) ? SKY.SHOWDOWN_REACH : 0)), out = [];
     state.players.forEach(function (q, qi) {
-      if (qi !== p && q.bed && q.bedCells.some(function (b) { return reach.indexOf(b) >= 0; })) out.push(qi);
+      if (skyFoe(state, qi, p) && q.bed && q.bedCells.some(function (b) { return reach.indexOf(b) >= 0; })) out.push(qi);
     });
     return out;
   }
@@ -1535,9 +1540,9 @@
   function skyBoom(state, p, c, how, ev) {
     var sky = state.sky, board = state.board, blast = skyArea(state, c, 1), hits = [];
     blast.forEach(function (x) {
-      if (sky.fuse[x] > 0 && x !== c && sky.owner[x] !== p) { hits.push({ cell: x, owner: sky.owner[x], tnt: true, elastic: sky.elas[x] === 1 }); clearTnt(state, x); }
+      if (sky.fuse[x] > 0 && x !== c && skyFoe(state, sky.owner[x], p)) { hits.push({ cell: x, owner: sky.owner[x], tnt: true, elastic: sky.elas[x] === 1 }); clearTnt(state, x); }
       var v = board[x];
-      if (v < 0 || v === p) return;
+      if (v < 0 || !skyFoe(state, v, p)) return;
       if (sky.obs[x] > 1) { sky.obs[x]--; hits.push({ cell: x, owner: v, obs: sky.obs[x] }); return; }
       hits.push({ cell: x, owner: v, item: sky.item[x], wasObs: sky.obs[x] > 0 });
       skyDestroy(state, x);
@@ -1555,7 +1560,7 @@
     var sky = state.sky, board = state.board, cells = [];
     skyArea(state, c, 1).forEach(function (x) {
       var v = board[x];
-      if (v < 0 || v === p || sky.obs[x]) return;
+      if (v < 0 || !skyFoe(state, v, p) || sky.obs[x]) return;
       cells.push({ cell: x, from: v });
       board[x] = p;
     });
@@ -1566,13 +1571,13 @@
   function skyFire(state, p, c, ev) {
     var sky = state.sky, board = state.board;
     if (c < 0) { ev.push({ type: 'fire', player: p, cell: -1 }); return; }
-    if (sky.fuse[c] > 0 && sky.owner[c] !== p) {
+    if (sky.fuse[c] > 0 && skyFoe(state, sky.owner[c], p)) {
       if (sky.fuse[c] <= (sky.elas[c] ? SKY.ELASTIC_FUSE : SKY.FUSE)) sky.fuse[c]++;   // 引信拨回一回合（最多拨到刚落地时再多一回合）
       ev.push({ type: 'fire', player: p, cell: c, owner: sky.owner[c], tnt: true, fuse: sky.fuse[c] });
-    } else if (sky.obs[c] > 1) {
+    } else if (sky.obs[c] > 1 && skyFoe(state, board[c], p)) {
       sky.obs[c]--;
       ev.push({ type: 'fire', player: p, cell: c, owner: board[c], obs: sky.obs[c] });
-    } else if (board[c] >= 0 && board[c] !== p) {
+    } else if (board[c] >= 0 && skyFoe(state, board[c], p)) {
       ev.push({ type: 'fire', player: p, cell: c, owner: board[c], item: sky.item[c], wasObs: sky.obs[c] > 0 });
       skyDestroy(state, c);
     } else ev.push({ type: 'fire', player: p, cell: -1 });
@@ -1633,6 +1638,15 @@
   function skyCoreOwner(state) {
     if (!state.sky || !state.sky.core || !state.sky.core.length) return -1;
     var cnt = skyCoreCount(state), best = -1, top = 0, tie = false;
+    if (state.teams) {
+      // 2v2：按队伍合计；赢的那队里格数多的那位收钱（一样多就座位靠前的）
+      var tc = [0, 0];
+      cnt.forEach(function (k, q) { tc[state.teams[q]] += k; });
+      if (tc[0] === tc[1]) return -1;
+      var tw = tc[0] > tc[1] ? 0 : 1;
+      cnt.forEach(function (k, q) { if (state.teams[q] === tw && (best < 0 || k > cnt[best])) best = q; });
+      return best;
+    }
     cnt.forEach(function (k, q) { if (k > top) { top = k; best = q; tie = false; } else if (k === top && k > 0) tie = true; });
     return tie ? -1 : best;
   }
@@ -1711,7 +1725,7 @@
       if (sky.cool[c] > 0) { sky.cool[c]--; return; }             // 装填中：这回合不开炮
       var t = turretTarget(state, p, c);
       if (t < 0) return;
-      if (sky.fuse[t] > 0 && sky.owner[t] !== p) {
+      if (sky.fuse[t] > 0 && skyFoe(state, sky.owner[t], p)) {
         ev.push({ type: 'shot', player: p, from: c, to: t, owner: sky.owner[t], tnt: true, elastic: sky.elas[t] === 1, ammo: sky.ammo[c] - 1 });
         clearTnt(state, t);
       } else if (sky.obs[t] > 1) {
@@ -1920,7 +1934,15 @@
   }
   function skyAlive(state) { return state.players.filter(function (pl) { return !pl.out; }).length; }
   // 结束了吗：只剩一家，或者床只剩一张（剩下那张床的主人赢定了）
-  function skyDecided(state) { return skyAlive(state) <= 1 || state.players.filter(function (pl) { return pl.bed; }).length <= 1; }
+  function skyDecided(state) {
+    if (state.teams) {
+      // 2v2：只剩一队还有人，或者只剩一队还有床
+      var alive = {}, beds = {};
+      state.players.forEach(function (pl, q) { if (!pl.out) alive[state.teams[q]] = 1; if (pl.bed) beds[state.teams[q]] = 1; });
+      return Object.keys(alive).length <= 1 || Object.keys(beds).length <= 1;
+    }
+    return skyAlive(state) <= 1 || state.players.filter(function (pl) { return pl.bed; }).length <= 1;
+  }
   function skyOver(state) {
     state.players.forEach(function (pl) { pl.done = true; });
     state.over = true;
@@ -1974,6 +1996,22 @@
       if (ok) { mark[i] = 1; list.push(i); }
     }
     return { mark: mark, list: list };
+  }
+  // 2v2 的名次：按队伍排（队里最好的档 > 队伍合计分数），同队两人名次一样；队内按自己的档和分数排先后
+  function skyTeamStandings(state, rows) {
+    var team = [{ tier: -1, score: 0 }, { tier: -1, score: 0 }];
+    rows.forEach(function (r) {
+      var t = team[state.teams[r.index]];
+      t.tier = Math.max(t.tier, r.tier);
+      t.score += r.score;
+    });
+    rows.forEach(function (r) { r.team = state.teams[r.index]; r.teamScore = team[r.team].score; r.teamTier = team[r.team].tier; });
+    rows.sort(function (a, b) {
+      return (b.teamTier - a.teamTier) || (b.teamScore - a.teamScore) || (a.team - b.team) || (b.tier - a.tier) || (b.score - a.score) || a.index - b.index;
+    });
+    var t0 = team[0], t1 = team[1], tie = t0.tier === t1.tier && t0.score === t1.score;
+    rows.forEach(function (r) { r.rank = tie || r.team === rows[0].team ? 1 : 3; });
+    return rows;
   }
   function skyScore(state, p) {
     var pl = state.players[p];
@@ -2084,6 +2122,7 @@
     if (MODES[mode].siege) {
       if (Number.isInteger(config.seed)) state.seed = config.seed;
       if (config.skyMap === 1) state.skyMap = 1;
+      if (config.teams === 1 && state.players.length === 4) state.teams = [0, 1, 0, 1];
       skySetup(state);
       var ev0 = skyTurnStart(state, 0);
       ev0.forEach(function (e) { e.at = 0; e.phase = 'start'; e.rd = 1; state.events.push(e); });
@@ -2507,6 +2546,7 @@
         r.alive = !pl.out;
         r.tier = r.alive ? (r.bed ? 2 : 1) : 0;
       });
+      if (state.teams) return skyTeamStandings(state, rows);
       rows.sort(function (a, b) {
         return (b.tier - a.tier) || (a.alive ? 0 : b.out - a.out) || (b.score - a.score) || a.index - b.index;
       });
@@ -2554,6 +2594,11 @@
     skyItemCheck: skyItemCheck,
     skyIncome: skyIncome,
     skyCoreOwner: skyCoreOwner,
+    skyFoe: skyFoe,
+    skyBoom: skyBoom,
+    skyPaint: skyPaint,
+    skyDecided: skyDecided,
+    skyTeamOf: skyTeamOf,
     skyCost: skyCost,
     skySaleOn: skySaleOn,
     skyCoreCount: skyCoreCount,

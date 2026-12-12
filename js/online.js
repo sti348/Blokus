@@ -122,7 +122,7 @@
       var seed = Number.isInteger(g.config.seed) && g.config.seed > 0 ? g.config.seed : undefined;
       game = {
         id: String(g.id || '').slice(0, 40),
-        config: Engine.buildConfig(raw.mode, entries, { seed: seed, skyMap: g.config.skyMap === 1 ? 1 : undefined }),
+        config: Engine.buildConfig(raw.mode, entries, { seed: seed, skyMap: g.config.skyMap === 1 ? 1 : undefined, teams: g.config.teams === 1 ? 1 : undefined }),
         actions: g.actions.map(function (a) {
           a = a || {};
           if (a.type === 'resign') return { type: 'resign', player: a.player };
