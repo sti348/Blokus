@@ -309,6 +309,14 @@ input[type="text"]:disabled { color: var(--ink-soft); background: var(--surface)
   column-gap: 8px;
 }
 #seats .seat-swatch { min-height: 0; font-size: 15px; }
+/* 👥 空岛床战 2v2：座位色块右下角的队伍字母 */
+.seat-swatch { position: relative; }
+.seat-team { position: absolute; right: -5px; bottom: -4px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; font: 700 10px/15px var(--font-body, sans-serif); color: #fff; text-shadow: none; box-shadow: 0 0 0 2px var(--surface); }
+.seat-team.t0, .bonus.team.t0 { background: #e0563b; }
+.seat-team.t1, .bonus.team.t1 { background: #3b7be0; }
+.results .bonus.team { display: inline-block; margin: 0 0 0 6px; padding: 0 6px; border-radius: 8px; color: #fff; font-weight: 600; vertical-align: 1px; }
+.teams-opt { margin-top: 8px; font-size: 13px; }
+.teams-opt[hidden] { display: none; }
 #seats.cols2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #seats.cols2 .seat { grid-template-columns: 26px minmax(0, 1fr) auto; column-gap: 6px; }
 #seats.cols2 .seat-type span { padding: 4px 7px; font-size: 12.5px; }

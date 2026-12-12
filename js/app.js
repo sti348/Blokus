@@ -1952,7 +1952,9 @@
     lang: '',
     // 默认用三维牌桌；环境（房间）记住上次的选择
     view3d: true,
-    tableEnv: 'study'
+    tableEnv: 'study',
+    // 空岛床战 4 人局：2v2 组队
+    skyTeams: false
   };
 
   function loadPrefs() {
@@ -1987,6 +1989,7 @@
     if (saved.theme === 'dark') p.theme = 'dark';
     if (I18n.LANGS.some(function (l) { return l.code === saved.lang; })) p.lang = saved.lang;
     if (typeof saved.view3d === 'boolean') p.view3d = saved.view3d;
+    if (saved.skyTeams === true) p.skyTeams = true;
     if (typeof saved.tableEnv === 'string' && /^[a-z0-9-]{1,24}$/.test(saved.tableEnv)) p.tableEnv = saved.tableEnv;
     return p;
   }
@@ -2220,6 +2223,11 @@
     }).join('');
 
     renderDaily(mode);
+    // 👥 空岛床战 4 人局才能组队
+    var teamsOn = mode === 'siege' && n === 4;
+    $('teams-opt').hidden = !teamsOn;
+    $('opt-teams').checked = !!prefs.skyTeams;
+    var teamed = teamsOn && prefs.skyTeams;
     var list = $('seats');
     list.classList.toggle('cols2', n > 4);
     list.style.setProperty('--rows', 4);
@@ -2245,7 +2253,8 @@
             '<button type="button" class="btn icon seat-llm" data-llm="' + i + '" title="' + th('llm.open') + '" aria-label="' + th('llm.open') + '"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>' : '') +
           '</span>';
       return '<li class="seat" style="--c: var(--p-' + seat.color + ')">' +
-        '<span class="seat-swatch" aria-hidden="true">' + escapeHtml(t('colorShort.' + seat.color)) + '</span>' +
+        '<span class="seat-swatch" aria-hidden="true">' + escapeHtml(t('colorShort.' + seat.color)) +
+        (teamed ? '<b class="seat-team t' + (i % 2) + '" title="' + th('sky.teamTag', { t: 'AB'[i % 2] }) + '">' + 'AB'[i % 2] + '</b>' : '') + '</span>' +
         '<div class="seat-main">' + main + '</div>' +
         '<div class="seg small seat-type" role="radiogroup" aria-label="' + th('seat.typeAria', { color: color }) + '">' + typeRadios + '</div>' +
         '</li>';
@@ -2280,7 +2289,7 @@
     if (entries.length < 2 || !Engine.validCount(mode, entries.length)) return null;
     // 机关阵、推字：每局随机摆字
     // 空岛床战：每局随机生成群岛
-    return Engine.buildConfig(mode, entries, { seed: layoutSeed(), skyMap: 1 });
+    return Engine.buildConfig(mode, entries, { seed: layoutSeed(), skyMap: 1, teams: mode === 'siege' && entries.length === 4 && prefs.skyTeams ? 1 : 0 });
   }
 
   /* ================= 大师搜索与大模型电脑 ================= */
@@ -3295,7 +3304,7 @@
     });
   }
   /* ---------- 空岛床战：第一次碰到某件事时弹一张小提示卡（每条每台设备一次，可以全关） ---------- */
-  var TIP_ICON = { tnt: '🧨', defend: '🛡️', meteor: '☄️', crate: '📦', core: '💠', sale: '🏷️', showdown: '⚡', nobed: '💔' };
+  var TIP_ICON = { tnt: '🧨', defend: '🛡️', meteor: '☄️', crate: '📦', core: '💠', sale: '🏷️', showdown: '⚡', nobed: '💔', teams: '👥' };
   var tips = { q: [], cur: null };
   function tipsSeen() { var s = load(STORE_TIPS); return s && typeof s === 'object' ? s : {}; }
   function tipsReset() { save(STORE_TIPS, {}); }
@@ -3357,6 +3366,10 @@
     var me = missionSeat();
     if (me < 0 || st.over || st.current !== me) return;
     var pl = st.players[me];
+    if (st.teams) {
+      var mate = st.players.filter(function (q, qi) { return qi !== me && st.teams[qi] === st.teams[me]; })[0];
+      if (mate) tipShow('teams', { name: nameOf(mate) });
+    }
     if (pl.bed && Engine.turretsOf(st, me) > 0 && Engine.canPay(pl, Engine.skyCost(st, Engine.ITEM.TNT))) tipShow('tnt', { fly: Engine.SKY.FLY });
   }
   /* ---------- 空岛床战：右上角的滚动战报（像射击游戏的击杀栏） ---------- */
@@ -5133,6 +5146,7 @@
       if (st.sky) {
         var tagsS = [bedText(pl), '🪙' + (pl.coins || 0), '💎' + (pl.dia || 0), '💚' + (pl.em || 0), '🧱' + Engine.blocksOf(st, p)];
         if (pl.kills) tagsS.push('⚔️' + pl.kills);
+        if (st.teams) tagsS.unshift(t('sky.teamTag', { t: 'AB'[st.teams[p]] }));
         stateText += '<span class="pcard-tags">' + tagsS.map(function (x) { return '<i>' + escapeHtml(x) + '</i>'; }).join('') + '</span>';
       }
       return '<div class="pcard' + (current ? ' current' : '') + (pl.done ? ' done' : '') + (viewing === pl ? ' viewing' : '') +
@@ -5325,16 +5339,18 @@
     if (mine.length === 1 && (isOnlineGame() || humanCount() === 1)) {
       var me = mine[0];
       title = me.rank === 1 ? t(winners.length > 1 ? 'end.tieFirst' : 'end.youWin') : t('end.yourRank', { n: me.rank });
+      if (st.teams) title = winners.length > 2 ? t('end.teamTie') : t(me.rank === 1 ? 'end.teamWin' : 'end.teamLose');
     } else {
       title = winnersText(st);
     }
     $('end-title').textContent = title;
     $('end-note').textContent = t(st.sky ? 'end.noteSky' : st.pieceAt ? 'end.noteBombs' : st.players[0].noBonus ? 'end.noteNoBonus' : 'end.noteBonus');
     $('end-rows').innerHTML = rows.map(function (r, k) {
+      var team = st.teams ? '<span class="bonus team t' + st.teams[r.index] + '">' + th('sky.teamTag', { t: 'AB'[st.teams[r.index]] }) + '</span>' : '';
       var tag = st.sky ? (r.alive ? (r.bed ? 'end.tagBed' : 'end.tagAlive') : 'end.tagOut') : r.monoLast ? 'end.tagMono' : r.allPlaced ? 'end.tagAll' : r.player.resigned ? 'end.tagStopped' : '';
       return '<tr style="--i:' + k + '">' +
         '<td><span class="rank' + (r.rank === 1 ? ' first' : '') + '">' + r.rank + '</span></td>' +
-        '<td><span class="who" style="--c:' + colorVar(r.player) + '"><i></i><span>' + escapeHtml(nameOf(r.player)) +
+        '<td><span class="who" style="--c:' + colorVar(r.player) + '"><i></i><span>' + escapeHtml(nameOf(r.player)) + team +
         (tag ? '<span class="bonus">' + th(tag) + '</span>' : '') + '</span></span></td>' +
         '<td class="num left">' + (st.sky ? th('end.blocks', { n: r.territory }) + (r.kills ? ' ⚔️' + r.kills : '') + '<small>' + th('end.score', { n: r.score }) + '</small>' :
           r.territory != null ? th('end.territory', { n: r.territory }) + (r.stars ? ' ⭐' + r.stars : '') + '<small>' + (r.stars ? th('end.score', { n: r.score }) + ' · ' : '') + th('end.pieces', { n: r.piecesLeft }) + '</small>' :
@@ -5530,6 +5546,10 @@
   var REPLAY_MS = 900;
 
   function winnersText(st) {
+    if (st.teams) {
+      var top = Engine.standings(st).filter(function (r) { return r.rank === 1; });
+      return top.length > 2 ? t('end.teamTie') : t('end.teamWins', { t: 'AB'[st.teams[top[0].index]] });
+    }
     var w = Engine.standings(st).filter(function (r) { return r.rank === 1; }).map(function (r) { return nameOf(r.player); });
     return w.length > 1 ? t('end.tied', { names: joinNames(w) }) : t('end.winner', { name: w[0] });
   }
@@ -7195,6 +7215,11 @@
       restartDemo();
     });
     $('daily-btn').addEventListener('click', startDaily);
+    $('opt-teams').addEventListener('change', function (e) {
+      prefs.skyTeams = e.target.checked;
+      savePrefs();
+      renderSetup();
+    });
     $('presets').addEventListener('click', function (e) {
       var b = e.target.closest('[data-preset]');
       if (!b) return;
