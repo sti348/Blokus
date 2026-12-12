@@ -1087,6 +1087,9 @@
   //   同时只能罩一层，床没了就跟着没了
   ITEM.SHIELD = 8;
   ITEM_COST[ITEM.SHIELD] = { c: 7 };
+  // ⬆️ 炮塔升级：把自己的一座炮塔升到 2 级（射程 +1、炮弹补满到 TURRET_AMMO + UPGRADE_AMMO）
+  ITEM.UPGRADE = 9;
+  ITEM_COST[ITEM.UPGRADE] = { d: 4 };
   var LAND = { VOID: 0, LAND: 1, DIA: 2, EM: 3 };
   var SKY = {
     ROUNDS: { 2: 32, 4: 26 },
@@ -1100,6 +1103,9 @@
   SKY.FIRE_RANGE = 8;
   SKY.EGG_LEN = 4;
   SKY.SHIELD_TURNS = 6;
+  SKY.UPGRADE_RANGE = 0;
+  SKY.UPGRADE_AMMO = 2;
+  SKY.UPGRADE_FLY = 2;   // 2 级炮塔打出去的 TNT 多飞 2 格
   // ⚡ 决战：最后 SHOWDOWN 回合，每回合的金币收入 ×SHOWDOWN_PAY（拖到回合用完的局多一点拆床的火力）
   SKY.SHOWDOWN = 6;
   SKY.SHOWDOWN_PAY = 2;
@@ -1301,6 +1307,7 @@
       owner: new Int8Array(N).fill(-1),     // TNT 是谁的
       elas: new Int8Array(N),               // 1：这颗是停下来的弹性 TNT
       obs: new Int8Array(N),                // 黑曜石：> 0 是黑曜石，再挨 obs - 1 次爆炸还在
+      lv: new Int8Array(N),                 // 炮塔等级：2 = 升过级（0 / 1 都是 1 级）
       round: 1,
       rounds: SKY.ROUNDS[n] || 26,
       isles: !!isl   // 随机群岛
@@ -1354,9 +1361,11 @@
     return x < 0 || y < 0 || x >= cols || y >= topo.rows ? -1 : y * cols + x;
   }
   // 炮塔的目标：射程内敌方的 TNT 优先，再是最近的一格敌方方块（黑曜石也打，打一次掉一层）；一样近时挑曼哈顿距离近的、上面有东西的、下标小的
+  // 炮塔的射程：升过级的多 UPGRADE_RANGE 格
+  function turretRange(state, at) { return SKY.TURRET_RANGE + (state.sky.lv && state.sky.lv[at] >= 2 ? SKY.UPGRADE_RANGE : 0); }
   function turretTarget(state, p, at) {
     var board = state.board, sky = state.sky, cols = state.topo.cols, best = -1, bk = null;
-    skyArea(state, at, SKY.TURRET_RANGE).forEach(function (i) {
+    skyArea(state, at, turretRange(state, at)).forEach(function (i) {
       var tnt = sky.fuse[i] > 0 && sky.owner[i] !== p, v = board[i];
       if (!tnt && (v < 0 || v === p)) return;
       var key = [tnt ? 0 : 1, cheb(cols, at, i), manh(cols, at, i), sky.item[i] ? 0 : 1, i];
@@ -1421,7 +1430,7 @@
       return { k: k, at: at, dir: dir, path: path, turns: [], slide: 0, land: cur, lay: lay };
     }
     var slide = 0, fly = 0;
-    while ((nx = skyStep(topo, cur, dir)) >= 0 && !(state.sky.fuse[nx] > 0) && fly < SKY.FLY + (skyShowdown(state) ? SKY.SHOWDOWN_FLY : 0)) {
+    while ((nx = skyStep(topo, cur, dir)) >= 0 && !(state.sky.fuse[nx] > 0) && fly < SKY.FLY + (skyShowdown(state) ? SKY.SHOWDOWN_FLY : 0) + (k === ITEM.TNT && state.sky.lv && state.sky.lv[at] >= 2 ? SKY.UPGRADE_FLY : 0)) {
       if (board[nx] >= 0) {
         if (state.sky.obs[nx] && board[nx] !== p) break;     // 别人的黑曜石挡住
         slide++; fly = 0;
@@ -1492,6 +1501,7 @@
     sky.ammo[i] = 0;
     sky.cool[i] = 0;
     sky.obs[i] = 0;
+    if (sky.lv) sky.lv[i] = 0;
   }
   function clearTnt(state, i) {
     var sky = state.sky;
@@ -1628,7 +1638,7 @@
         ev.push({ type: 'shot', player: p, from: c, to: t, owner: board[t], item: sky.item[t], wasObs: sky.obs[t] > 0, ammo: sky.ammo[c] - 1 });
         skyDestroy(state, t);
       }
-      if (--sky.ammo[c] <= 0) { sky.item[c] = 0; sky.ammo[c] = 0; sky.cool[c] = 0; }
+      if (--sky.ammo[c] <= 0) { sky.item[c] = 0; sky.ammo[c] = 0; sky.cool[c] = 0; if (sky.lv) sky.lv[c] = 0; }
       else sky.cool[c] = SKY.TURRET_RELOAD;
     });
     skyCollapse(state, ev);
@@ -1654,6 +1664,8 @@
     else if (board[at] !== p) bad = 'itemCell';
     else if (item.k === ITEM.OBSIDIAN && state.sky.home[at] !== p) bad = 'obsIsland';
     else if (item.k === ITEM.OBSIDIAN && state.sky.obs[at]) bad = 'itemCell';
+    else if (item.k === ITEM.UPGRADE && state.sky.item[at] !== ITEM.TURRET) bad = 'itemCell';
+    else if (item.k === ITEM.UPGRADE && state.sky.lv[at] >= 2) bad = 'upgradeMax';
     else if (item.k === ITEM.TURRET && state.sky.item[at]) bad = 'itemCell';
     else if (item.k === ITEM.TURRET && turretsOf(state, p) >= SKY.TURRET_MAX) bad = 'turretMax';
     put.forEach(function (c) { board[c] = EMPTY; });
@@ -1691,7 +1703,8 @@
       } else {
         if (item.k === ITEM.SHIELD) pl.shield = SKY.SHIELD_TURNS;
         else if (item.k === ITEM.OBSIDIAN) sky.obs[item.at] = SKY.OBSIDIAN_LIFE;
-        else { sky.item[item.at] = ITEM.TURRET; sky.ammo[item.at] = SKY.TURRET_AMMO; sky.cool[item.at] = 0; }
+        else if (item.k === ITEM.UPGRADE) { sky.lv[item.at] = 2; sky.ammo[item.at] = SKY.TURRET_AMMO + SKY.UPGRADE_AMMO; sky.cool[item.at] = 0; }
+        else { sky.item[item.at] = ITEM.TURRET; sky.ammo[item.at] = SKY.TURRET_AMMO; sky.cool[item.at] = 0; if (sky.lv) sky.lv[item.at] = 0; }
         ev.push({ type: 'item', player: p, item: item.k, cell: item.at });
       }
     }
@@ -1857,7 +1870,7 @@
     if (s.sky) {
       c.sky = {};
       for (var sk in s.sky) c.sky[sk] = s.sky[sk];
-      ['item', 'ammo', 'cool', 'fuse', 'owner', 'elas', 'obs'].forEach(function (key) { c.sky[key] = s.sky[key].slice(); });
+      ['item', 'ammo', 'cool', 'fuse', 'owner', 'elas', 'obs', 'lv'].forEach(function (key) { if (s.sky[key]) c.sky[key] = s.sky[key].slice(); });
     }
     return c;
   }
@@ -2395,6 +2408,7 @@
     skyAnchors: skyAnchors,
     skyItemCheck: skyItemCheck,
     skyIncome: skyIncome,
+    turretRange: turretRange,
     skyShowdown: skyShowdown,
     skyScore: skyScore,
     turretTarget: turretTarget,

@@ -491,7 +491,7 @@
         var w = sky.fuse[i] <= 1 ? 1 : 0.7;
         Engine.skyArea(state, i, 1).forEach(function (x) { danger[x] = Math.max(danger[x], w); });
       }
-      if (sky.item[i] === IT.TURRET && v >= 0 && v !== p) Engine.skyArea(state, i, SKY.TURRET_RANGE).forEach(function (x) { tur[x]++; });
+      if (sky.item[i] === IT.TURRET && v >= 0 && v !== p) Engine.skyArea(state, i, Engine.turretRange(state, i)).forEach(function (x) { tur[x]++; });
     }
     state.players.forEach(function (q, qi) { if (qi !== p && q.bed) q.bedCells.forEach(function (b) { foe.push(b); }); });
     if (pl.bed) pl.bedCells.forEach(function (b) { Engine.skyArea(state, b, 1).forEach(function (x) { if (board[x] === Engine.EMPTY) ring[x] = 1; }); });
@@ -614,10 +614,16 @@
     });
     return v;
   }
+  // 炮塔 x 打不打得到 c（升过级的射程大一格）
+  var MAX_RANGE = SKY.TURRET_RANGE + SKY.UPGRADE_RANGE;
+  function inRange(state, x, c) {
+    var cols = state.topo.cols;
+    return Math.max(Math.abs(x % cols - c % cols), Math.abs((x - x % cols) / cols - (c - c % cols) / cols)) <= Engine.turretRange(state, x);
+  }
   // TNT 落在 c，能不能撑到爆炸：射程里有没在装填的敌方炮塔就多半会被打掉（装填中的下回合不开炮，正好趁这个空当）
   function tntSurvive(state, p, c) {
     var sky = state.sky, board = state.board, shot = false;
-    Engine.skyArea(state, c, SKY.TURRET_RANGE).forEach(function (x) { if (sky.item[x] === IT.TURRET && board[x] >= 0 && board[x] !== p && sky.ammo[x] > 0 && !(sky.cool[x] > 0)) shot = true; });
+    Engine.skyArea(state, c, MAX_RANGE).forEach(function (x) { if (sky.item[x] === IT.TURRET && board[x] >= 0 && board[x] !== p && sky.ammo[x] > 0 && !(sky.cool[x] > 0) && inRange(state, x, c)) shot = true; });
     return shot ? 0.15 : 1;
   }
   // 火球打中 c 对 p 值多少：拆掉会炸到自己（尤其是床）的 TNT、打掉炮塔、资源格上的方块、黑曜石掉一层
@@ -629,7 +635,7 @@
       if (sky.fuse[c] > (sky.elas[c] ? Engine.SKY.ELASTIC_FUSE : Engine.SKY.FUSE)) return 0;
       Engine.skyArea(state, c, 1).forEach(function (x) { if (board[x] === p && sky.obs[x] <= 1) v += 0.7; });
       if (Engine.skyBedVictims(state, sky.owner[c], c).indexOf(p) >= 0) v += pl.bedHp <= 1 ? 30 : 12;
-      var cover = Engine.skyArea(state, c, Engine.SKY.TURRET_RANGE).some(function (x) { return board[x] === p && sky.item[x] === IT.TURRET; });
+      var cover = Engine.skyArea(state, c, MAX_RANGE).some(function (x) { return board[x] === p && sky.item[x] === IT.TURRET && inRange(state, x, c); });
       return v * (cover ? 0.85 : 0.2);
     }
     if (o < 0 || o === p) return 0;
@@ -685,7 +691,8 @@
       sv -= costOf(IT.SHIELD);
       if (sv > best.value) best = { item: { k: IT.SHIELD, at: pl.bedCells[0] }, value: sv };
     }
-    if (!canObs && !canTur) return best;
+    var canUp = Engine.canPay(pl, Engine.ITEM_COST[IT.UPGRADE]);
+    if (!canObs && !canTur && !canUp) return best;
     var bedD = pl.bed ? skyField(state, pl.bedCells) : null, threat = 0.35 + 0.65 * ctx.phase;
     for (i = 0; i < n; i++) {
       if (board[i] !== p) continue;
@@ -708,10 +715,28 @@
         tv += TURRET_PAD * padValue(state, p, i);
         if (tv > best.value) best = { item: { k: IT.TURRET, at: i }, value: tv };
       }
+      if (canUp && sky.item[i] === IT.TURRET && !(sky.lv[i] >= 2)) {
+        // ⬆️ 升级：射程大一圈能多打几格敌方方块、炮弹补满；守着床（敌人会往床边打 TNT）时更值
+        var c1 = 0, c2 = 0, cols = state.topo.cols;
+        Engine.skyArea(state, i, MAX_RANGE).forEach(function (x) {
+          if (!(board[x] >= 0 && board[x] !== p) && !(sky.fuse[x] > 0 && sky.owner[x] !== p)) return;
+          c2++;
+          if (Math.max(Math.abs(x % cols - i % cols), Math.abs((x - x % cols) / cols - (i - i % cols) / cols)) <= SKY.TURRET_RANGE) c1++;
+        });
+        var uv = UPGRADE_W.shot * (Math.min(c2, SKY.TURRET_AMMO + SKY.UPGRADE_AMMO) - Math.min(c1, sky.ammo[i])) +
+          (bedD && bedD[i] <= 4 ? UPGRADE_W.guard * (0.5 + ctx.phase) : 0) - costOf(IT.UPGRADE) + (rng ? rng() * 0.05 : 0);
+        var pad0 = padValue(state, p, i), lv0 = sky.lv[i];
+        sky.lv[i] = 2;
+        uv += UPGRADE_W.pad * Math.max(0, padValue(state, p, i) - pad0);
+        sky.lv[i] = lv0;
+        if (uv > best.value) best = { item: { k: IT.UPGRADE, at: i }, value: uv };
+      }
     }
     return best;
   }
 
+  // ⬆️ 炮塔升级：多打到一个目标值多少（shot），炮塔守着床时另加（guard，越到后面越值）
+  var UPGRADE_W = { shot: 0.95, guard: 1, pad: 0.5 };
   // 炮塔也是 TNT 的发射台：假如在 i 有一座炮塔，从这里八个方向打 TNT，最好的一发值多少
   var TURRET_PAD = 0.25;
   function padValue(state, p, i) {

@@ -1193,7 +1193,7 @@
   };
 
   // 炮塔：灰色石台 + 炮管（指向现在会打的那格），下面一排小点是剩下的炮弹
-  BoardView.prototype.drawTurret = function (L, i, ammo, alpha, target, cool) {
+  BoardView.prototype.drawTurret = function (L, i, ammo, alpha, target, cool, lv) {
     var g = this.ctx, c = cellCenterPx(L, i), w = cellW(L, i), a = alpha == null ? 1 : alpha;
     if (a <= 0) return;
     var ang = -Math.PI / 2;
@@ -1208,28 +1208,33 @@
       if (q) g.lineTo(Math.cos(qa) * qr, Math.sin(qa) * qr); else g.moveTo(Math.cos(qa) * qr, Math.sin(qa) * qr);
     }
     g.closePath();
-    g.fillStyle = '#7b8291';
+    var up = lv >= 2;
+    g.fillStyle = up ? '#6f6650' : '#7b8291';      // 2 级：铜色石台、金边
     g.fill();
-    g.lineWidth = Math.max(1.2, w * 0.07);
-    g.strokeStyle = '#fff';
+    g.lineWidth = Math.max(1.2, w * (up ? 0.09 : 0.07));
+    g.strokeStyle = up ? '#ffcf4a' : '#fff';
     g.stroke();
-    // 炮管和炮座
+    // 炮管和炮座（2 级的炮管长一截，带一道金箍）
     g.rotate(ang);
     g.fillStyle = cool > 0 ? '#5d626c' : '#23262d';     // 装填中：炮管发灰
     g.beginPath();
-    if (g.roundRect) g.roundRect(0, -w * 0.09, w * 0.46, w * 0.18, w * 0.05); else g.rect(0, -w * 0.09, w * 0.46, w * 0.18);
+    var bl = up ? 0.54 : 0.46;
+    if (g.roundRect) g.roundRect(0, -w * 0.09, w * bl, w * 0.18, w * 0.05); else g.rect(0, -w * 0.09, w * bl, w * 0.18);
     g.fill();
+    if (up) { g.fillStyle = '#ffcf4a'; g.fillRect(w * (bl - 0.12), -w * 0.1, w * 0.05, w * 0.2); g.fillStyle = cool > 0 ? '#5d626c' : '#23262d'; }
     g.beginPath(); g.arc(0, 0, w * 0.17, 0, Math.PI * 2); g.fill();
     g.fillStyle = '#9aa1ad';
     g.beginPath(); g.arc(0, 0, w * 0.07, 0, Math.PI * 2); g.fill();
     g.restore();
     if (cool > 0) emojiAt(g, c[0] + w * 0.3, c[1] - w * 0.3, w * 0.36, '⏳', a);
+    if (up) badgeAt(g, c[0] - w * 0.32, c[1] - w * 0.32, Math.max(5, w * 0.17), '#d69614', 'II', a);
     if (ammo > 0) {
       g.save();
       g.globalAlpha = a;
+      var gap = Math.min(0.17, 0.9 / ammo);
       for (var n = 0; n < ammo; n++) {
         g.beginPath();
-        g.arc(c[0] + (n - (ammo - 1) / 2) * w * 0.17, c[1] + w * 0.38, Math.max(1.3, w * 0.06), 0, Math.PI * 2);
+        g.arc(c[0] + (n - (ammo - 1) / 2) * w * gap, c[1] + w * 0.38, Math.max(1.3, w * Math.min(0.06, gap * 0.38)), 0, Math.PI * 2);
         g.fillStyle = '#2b2e35'; g.fill();
         g.strokeStyle = '#fff'; g.lineWidth = Math.max(0.8, w * 0.025); g.stroke();
       }
@@ -1504,6 +1509,9 @@
     var newShield = {};
     live.forEach(function (e) { if (e.type === 'item' && e.item === IT.SHIELD && skySlot(e, fx) < 1) newShield[e.player] = 1; });
     state.players.forEach(function (pl, p) { if (pl.bed && pl.shield > 0 && !newShield[p]) self.drawShield(L, pl.bedCells, colorOf(p), 1, now, 0); });
+    // ⬆️ 刚升级的炮塔：升级那一下由动画画出来，之前先照 1 级画
+    var newUp = {};
+    live.forEach(function (e) { if (e.type === 'item' && e.item === IT.UPGRADE && skySlot(e, fx) < 0.5) newUp[e.cell] = 1; });
     // 炮塔打 TNT：瞄准时、刚打出去时，炮管转向发射的方向
     var aimAt = {}, sel = ov && ov.launch && ov.launch.sel;
     if (sel && sky.item[sel.at] === IT.TURRET) aimAt[sel.at] = Engine.skyStep(state.topo, sel.at, sel.dir);
@@ -1511,7 +1519,7 @@
     L.topo.cells.forEach(function (i) {
       if (!vis[i] || board[i] < 0) return;
       if (sky.obs[i]) self.drawObsidian(L, i, sky.obs[i], 1);
-      if (sky.item[i] === IT.TURRET) self.drawTurret(L, i, sky.ammo[i], 1, aimAt[i] != null ? aimAt[i] : Engine.turretTarget(state, board[i], i), sky.cool[i]);
+      if (sky.item[i] === IT.TURRET) self.drawTurret(L, i, sky.ammo[i], 1, aimAt[i] != null ? aimAt[i] : Engine.turretTarget(state, board[i], i), sky.cool[i], newUp[i] ? 1 : sky.lv && sky.lv[i]);
     });
     // TNT / 停下来点着的弹性 TNT：爆炸圈（主人的颜色，虚线）+ 图标和倒数
     L.topo.cells.forEach(function (i) {
@@ -1561,6 +1569,22 @@
         c = cellCenterPx(L, e.cell); w = cellW(L, e.cell);
         if (e.item === IT.TURRET) {
           g.save(); g.translate(0, -w * 0.9 * (1 - t)); self.drawTurret(L, e.cell, 0, t); g.restore();
+        } else if (e.item === IT.UPGRADE) {
+          // 升级：金光一圈圈往外扩，三个 ⬆️ 往上飘，炮塔闪一下金色
+          if (t > 0) {
+            g.save();
+            g.strokeStyle = '#ffcf4a';
+            for (var ui = 0; ui < 2; ui++) {
+              var ut = clamp(t * 1.4 - ui * 0.3, 0, 1);
+              if (ut <= 0 || ut >= 1) continue;
+              g.globalAlpha = 0.9 * (1 - ut);
+              g.lineWidth = Math.max(1.5, w * 0.1 * (1 - ut));
+              g.beginPath(); g.arc(c[0], c[1], w * (0.35 + 0.9 * ut), 0, Math.PI * 2); g.stroke();
+            }
+            g.restore();
+            [-0.3, 0, 0.3].forEach(function (dx, k) { emojiAt(g, c[0] + dx * w, c[1] - w * (0.2 + 0.9 * t) - k % 2 * w * 0.15, w * 0.34, '⬆️', 1 - t); });
+            floatText(g, c[0], c[1] - w * 0.5, w * 0.55, 'Lv 2', '#ffcf4a', t);
+          }
         } else {
           g.save(); g.translate(0, -w * 0.9 * (1 - t)); self.drawObsidian(L, e.cell, 3, t); g.restore();
         }
@@ -1692,6 +1716,7 @@
       var ia = ov.itemAt;
       if (ia.reach) this.drawReach(L, ia.reach, ov.skyColor);
       if (ia.k === IT.TURRET) this.drawTurret(L, ia.at, Engine.SKY.TURRET_AMMO, ia.hover ? 0.6 : 0.9, ia.reach ? ia.reach.target : -1);
+      else if (ia.k === IT.UPGRADE) this.drawTurret(L, ia.at, Engine.SKY.TURRET_AMMO + Engine.SKY.UPGRADE_AMMO, ia.hover ? 0.7 : 0.95, ia.reach ? ia.reach.target : -1, 0, 2);
       else if (ia.k === IT.SHIELD) this.drawShield(L, game.state.players[game.state.current].bedCells, ov.skyColor, 0.6, performance.now(), 0);
       else this.drawObsidian(L, ia.at, Engine.SKY.OBSIDIAN_LIFE, ia.hover ? 0.6 : 0.9);
     }
@@ -1789,6 +1814,7 @@
     else if (kind === 'bedbreak') { tone(196, 0, 0.16, 'square', 0.045); tone(147, 0.12, 0.2, 'square', 0.045); tone(98, 0.26, 0.5, 'sawtooth', 0.06); tone(55, 0.3, 0.6, 'triangle', 0.09); }
     else if (kind === 'coin') { tone(988, 0, 0.07, 'square', 0.035); tone(1319, 0.07, 0.22, 'square', 0.035); }
     else if (kind === 'shield') { tone(1568, 0, 0.12, 'sine', 0.05); tone(2093, 0.05, 0.3, 'sine', 0.04); tone(784, 0, 0.4, 'triangle', 0.04); }
+    else if (kind === 'upgrade') { [523, 659, 784, 1047, 1319].forEach(function (f, i) { tone(f, i * 0.06, 0.16, 'triangle', 0.045); }); }
     else if (kind === 'shatter') { [2637, 2093, 1760, 1319].forEach(function (f, i) { tone(f, i * 0.04, 0.12, 'square', 0.025); }); }
     else if (kind === 'cannon') { tone(160, 0, 0.12, 'square', 0.05); tone(80, 0.02, 0.28, 'triangle', 0.1); }
     else if (kind === 'alarm') { [0, 0.18, 0.36].forEach(function (s) { tone(880, s, 0.08, 'square', 0.03); tone(660, s + 0.09, 0.08, 'square', 0.03); }); }
@@ -1910,7 +1936,7 @@
   var SKY_TILE = {};
   SKY_TILE[Engine.LAND.DIA] = ['#4cc3dc', '💎'];
   SKY_TILE[Engine.LAND.EM] = ['#3fbf73', '💚'];
-  var SHOP = [Engine.ITEM.TNT, Engine.ITEM.OBSIDIAN, Engine.ITEM.TURRET, Engine.ITEM.ELASTIC, Engine.ITEM.PAINT, Engine.ITEM.FIRE, Engine.ITEM.EGG, Engine.ITEM.SHIELD];
+  var SHOP = [Engine.ITEM.TNT, Engine.ITEM.OBSIDIAN, Engine.ITEM.TURRET, Engine.ITEM.ELASTIC, Engine.ITEM.PAINT, Engine.ITEM.FIRE, Engine.ITEM.EGG, Engine.ITEM.SHIELD, Engine.ITEM.UPGRADE];
   var ITEM_ICON = {}, ITEM_KEY = {};
   ITEM_ICON[Engine.ITEM.TNT] = '🧨';
   ITEM_ICON[Engine.ITEM.OBSIDIAN] = '⬛';
@@ -1928,6 +1954,8 @@
   ITEM_KEY[Engine.ITEM.EGG] = 'egg';
   ITEM_ICON[Engine.ITEM.SHIELD] = '🛡️';
   ITEM_KEY[Engine.ITEM.SHIELD] = 'shield';
+  ITEM_ICON[Engine.ITEM.UPGRADE] = '⬆️';
+  ITEM_KEY[Engine.ITEM.UPGRADE] = 'upgrade';
   // 价钱写成 🪙3 / 💎2 / 💚2
   function costText(cost) {
     var s = '';
@@ -2948,6 +2976,7 @@
     } else if (ev.type === 'item') {
       notes.push(t('sky.item', { name: who(ev.player), item: itemLabel(ev.item) }));
       if (ev.item === Engine.ITEM.SHIELD) sound('shield');
+      else if (ev.item === Engine.ITEM.UPGRADE) sound('upgrade');
     } else if (ev.type === 'shield') {
       notes.push(t('sky.shield', { name: who(ev.player), victim: who(ev.victim) }));
       sound('shatter');
@@ -3651,6 +3680,11 @@
   }
 
   // 黑曜石 / 炮塔现在能放的格子：自己的方块（还没有同样的东西）；extra 是还没落下的那块棋子
+  // 有没有还能升级的炮塔（自己的、还是 1 级）
+  function upgradable(st, p) {
+    for (var i = 0; i < st.board.length; i++) if (st.board[i] === p && st.sky.item[i] === Engine.ITEM.TURRET && !(st.sky.lv[i] >= 2)) return true;
+    return false;
+  }
   function itemTargets(st, k, extra) {
     var out = [], ex = extra || [], p = st.current;
     st.topo.cells.forEach(function (i) {
@@ -3809,6 +3843,11 @@
       sound('bad');
       return;
     }
+    if (k === Engine.ITEM.UPGRADE && !upgradable(st, pl.index)) {
+      toast(t('reason.noUpgrade'), 'warn');
+      sound('bad');
+      return;
+    }
     if (k === Engine.ITEM.SHIELD) {
       game.item = { k: k, at: null, from: null };
       camEnsure(pl.bedCells, 2);
@@ -3929,7 +3968,7 @@
     if (sky.item[i] === IT.TURRET && st.board[i] >= 0) {
       r.k = IT.TURRET;
       r.owner = st.board[i];
-      r.area = Engine.skyArea(st, i, Engine.SKY.TURRET_RANGE);
+      r.area = Engine.skyArea(st, i, Engine.turretRange(st, i));
       r.target = Engine.turretTarget(st, r.owner, i);
       return r;
     }
@@ -3947,9 +3986,10 @@
   function turretDanger(st, cells) {
     var key = st.actions.length + ':' + st.current + ':' + cells.join(',');
     if (dangerPrev.key === key && dangerPrev.st === st) return dangerPrev.val;
-    var p = st.current, cols = st.topo.cols, R = Engine.SKY.TURRET_RANGE, val = { cells: [], owners: [] };
+    var p = st.current, cols = st.topo.cols, val = { cells: [], owners: [] };
     for (var i = 0; i < st.topo.n; i++) {
       if (st.sky.item[i] !== Engine.ITEM.TURRET || st.board[i] < 0 || st.board[i] === p) continue;
+      var R = Engine.turretRange(st, i);
       var hit = cells.filter(function (c) { return chebDist(cols, i, c) <= R; });
       if (!hit.length) continue;
       if (val.owners.indexOf(st.board[i]) < 0) val.owners.push(st.board[i]);
@@ -4113,10 +4153,11 @@
       var full = k === Engine.ITEM.TURRET && Engine.turretsOf(st, owner.index) >= Engine.SKY.TURRET_MAX;
       var noTur = Engine.skyTntKind(k) && !Engine.turretsOf(st, owner.index);
       var shielded = k === Engine.ITEM.SHIELD && (owner.shield > 0 || !owner.bed);
-      if (full || noTur || shielded) poor = true;
+      var noUp = k === Engine.ITEM.UPGRADE && !upgradable(st, owner.index);
+      if (full || noTur || shielded || noUp) poor = true;
       return '<button type="button" class="item-btn' + (on ? ' on' : '') + (poor ? ' poor' : '') + '" data-k="' + k + '"' +
         (active && (!poor || on) ? '' : ' disabled') +
-        ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[k]) + (full ? t('list.sep') + t('reason.turretMax') : noTur ? t('list.sep') + t('reason.noTurret') : shielded && owner.bed ? t('list.sep') + t('reason.shieldMax') : '')) + '" aria-pressed="' + on + '">' +
+        ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[k]) + (full ? t('list.sep') + t('reason.turretMax') : noTur ? t('list.sep') + t('reason.noTurret') : shielded && owner.bed ? t('list.sep') + t('reason.shieldMax') : noUp ? t('list.sep') + t('reason.noUpgrade') : '')) + '" aria-pressed="' + on + '">' +
         '<kbd aria-hidden="true">' + (SHOP.indexOf(k) + 1) + '</kbd><i aria-hidden="true">' + ITEM_ICON[k] + '</i><span>' + escapeHtml(itemName(k)) + '</span><b>' + costText(cost) + '</b></button>';
     }).join('');
     var html = top + '<div class="items-grp">' + btns + '</div><div class="items-desc">' + escapeHtml(itemDescDefault()) + '</div>';

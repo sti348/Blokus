@@ -986,7 +986,7 @@ test('空岛床战：落子时可以顺手买一件东西：TNT 3🪙、黑曜�
   assert.equal(Engine.skyItemCheck(st, 0, { k: I.OBSIDIAN, at: idxs[0] }, idxs), 'itemPoor');
   assert.equal(Engine.skyItemCheck(st, 0, { k: I.ELASTIC, at: bed, dir: RIGHT }, idxs), 'itemPoor');
   st.sky.item[bed] = 0; st.sky.ammo[bed] = 0; st.board[bed] = -2;
-  assert.equal(Engine.skyItemCheck(st, 0, { k: 9, at: idxs[0] }, idxs), 'item');
+  assert.equal(Engine.skyItemCheck(st, 0, { k: 99, at: idxs[0] }, idxs), 'item');
   blue.dia = 5; blue.em = 2;
   assert.equal(Engine.skyItemCheck(st, 0, { k: I.OBSIDIAN, at: idxs[0] }, idxs), null, '黑曜石换掉自己的一格（新放的也行）');
   assert.equal(Engine.skyItemCheck(st, 0, { k: I.OBSIDIAN, at: sq(st, 12, 12) }, idxs), 'itemCell');
