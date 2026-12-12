@@ -42,3 +42,11 @@ test('chooseMove 的大师在空岛也走推演，给出合法的一步', () => 
   assert.ok(m);
   assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null);
 });
+
+test('困难电脑在空岛也推演几步，给出合法的一步', () => {
+  const st = game(2), r = rng(21);
+  play(st, 10, r);
+  const m = AI.chooseMove(st, 'hard', { rng: r });
+  assert.ok(m);
+  assert.equal(Engine.applyAction(st, Object.assign({ type: 'place' }, m)), null);
+});

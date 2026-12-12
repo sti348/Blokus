@@ -802,11 +802,26 @@
   // 大师推演：前 width 步各推演 runs 次，每次往后走 plies 手（每家都按普通电脑下），看完的局面；再加上 keep 倍的困难估值
   // 自对弈（2 人局）：width 6 / runs 2 / rounds 2 / keep 0 赢普通 58%，width 10 / runs 4 / rounds 1 / keep 0.3 赢 58%，这组 75%
   var SKY_EXPERT = { width: 8, runs: 3, rounds: 2, rounds4: 1, keep: 0.5 };
-  function skyRollout(state, p, move, rng) {
+  // 困难电脑：也推演，但只看前 width 步、每步一次（快，不用分步）。自对弈对普通电脑：5/1/1 赢 56%，6/2/1 赢 58%，这组 62%
+  var SKY_HARD_SEARCH = { width: 5, runs: 1, rounds: 2, rounds4: 1, keep: 0.5 };
+  function skyHard(state, rng) {
+    var ranked = skyChoose(state, 'hard', rng, true), p = state.current;
+    if (ranked.length < 2) return ranked.length ? ranked[0].move : null;
+    var best = null, bestV = -Infinity, cfg = SKY_HARD_SEARCH;
+    ranked.slice(0, cfg.width).forEach(function (c) {
+      var v = 0;
+      for (var r = 0; r < cfg.runs; r++) v += skyRollout(state, p, c.move, rng, cfg);
+      v = v / cfg.runs + cfg.keep * c.score;
+      if (v > bestV) { bestV = v; best = c.move; }
+    });
+    return best;
+  }
+  function skyRollout(state, p, move, rng, cfg) {
+    cfg = cfg || SKY_EXPERT;
     var s = Engine.cloneState(state), n = s.players.length;
     if (Engine.applyAction(s, Object.assign({ type: 'place' }, move))) return -1e6;
     // 推到自己再轮到 rounds 次为止（中间每家按普通电脑下；自己的回合也照这样下）
-    var rounds = n > 2 ? SKY_EXPERT.rounds4 : SKY_EXPERT.rounds;      // 人多时一手就要等很久，少推一轮
+    var rounds = n > 2 ? cfg.rounds4 : cfg.rounds;      // 人多时一手就要等很久，少推一轮
     for (var back = 0, k = 0; !s.over && k < 4 * n * rounds; k++) {
       if (s.current === p && ++back >= rounds) break;
       var m = skyChoose(s, 'normal', rng);
@@ -868,7 +883,7 @@
     opts = opts || {};
     var rng = opts.rng || Math.random;
     var p = state.current;
-    if (state.sky) return level === 'expert' ? chooseExpert(state, p, null, rng, opts) : skyChoose(state, level, rng);
+    if (state.sky) return level === 'expert' ? chooseExpert(state, p, null, rng, opts) : level === 'hard' ? skyHard(state, rng) : skyChoose(state, level, rng);
     var moves = Engine.legalMoves(state, p);
     if (!moves.length) return null;
     if (moves.length === 1) return moves[0];
@@ -892,6 +907,7 @@
   return {
     LEVELS: LEVELS,
     SKY_EXPERT: SKY_EXPERT,
+    SKY_HARD_SEARCH: SKY_HARD_SEARCH,
     chooseMove: chooseMove,
     rankMoves: rankMoves,
     ExpertSearch: ExpertSearch,
