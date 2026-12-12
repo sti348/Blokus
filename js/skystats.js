@@ -189,7 +189,7 @@
   // 门槛按普通电脑自对弈的每人数据定的（2 人群岛：道具中位 24、炸掉方块中位 12、拦 TNT 中位 1）。
   var MISSIONS = {
     1: [{ id: 'items', icon: '🎒', n: 10 }, { id: 'paint', icon: '🎨', n: 8 }, { id: 'crate', icon: '📦', n: 1 },
-        { id: 'blocks', icon: '💥', n: 8 }, { id: 'stops', icon: '🗼', n: 1 }],
+        { id: 'blocks', icon: '💥', n: 8 }, { id: 'stops', icon: '🗼', n: 1 }, { id: 'sale', icon: '🏷️', n: 1 }],
     2: [{ id: 'blocks', icon: '💥', n: 16 }, { id: 'hits', icon: '🎯', n: 1 }, { id: 'upgrade', icon: '⬆️', n: 1 },
         { id: 'stops', icon: '🗼', n: 3 }, { id: 'crate', icon: '📦', n: 2 }, { id: 'paint', icon: '🎨', n: 25 }, { id: 'alive', icon: '🏰', n: 1 }, { id: 'core', icon: '💠', n: 1 }],
     3: [{ id: 'beds', icon: '🛏️', n: 1 }, { id: 'blocks', icon: '💥', n: 25 }, { id: 'fastBed', icon: '⏱️', n: 1, by: 20 }, { id: 'stops', icon: '🗼', n: 6 }]
@@ -227,6 +227,7 @@
         case 'stops': have = m.stops; break;
         case 'hits': have = m.hits; break;
         case 'beds': have = m.beds; break;
+        case 'sale': have = state.events.filter(function (e) { return (e.type === 'launch' || e.type === 'item') && e.player === me && e.sale; }).length; break;
         case 'core': have = state.events.some(function (e) { return e.type === 'core' && e.player === me; }) ? 1 : 0; break;
         case 'upgrade': have = m.used[Engine.ITEM.UPGRADE || 9] || 0; break;
         case 'alive':

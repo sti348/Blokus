@@ -1105,6 +1105,12 @@
   // 谁在里面的方块最多（并列就没人）谁就是核心的主人，每回合多收 2🪙
   SKY.CORE_HALF = 2.5;
   SKY.CORE_PAY = { c: 2, d: 0, e: 0 };
+  // 🏷️ 限时特价：第 SALE_FIRST 回合起每 SALE_EVERY 回合，随机一件东西半价（向上取整）SALE_LEN 回合
+  SKY.SALE_FIRST = 4;
+  SKY.SALE_EVERY = 6;
+  SKY.SALE_LEN = 2;
+  // 只挑进攻、搭建类的：黑曜石、护床罩打折会让大家更龟缩（自对弈：经典图拆床从 87 局掉到 79 局）
+  SKY.SALE_ITEMS = [ITEM.TNT, ITEM.TURRET, ITEM.ELASTIC, ITEM.PAINT, ITEM.FIRE, ITEM.EGG, ITEM.UPGRADE];
   SKY.EGG_LEN = 4;
   SKY.SHIELD_TURNS = 6;
   SKY.UPGRADE_RANGE = 0;
@@ -1320,6 +1326,7 @@
       meteors: [],                          // ☄️ 标好、下回合要砸的落点
       meteorAt: 0,                          // 哪一回合开始时砸
       core: [],                             // 💠 核心区域的格子（开局算好，不再改）
+      sale: null,                           // 🏷️ 限时特价 { k, from }（换新的时整个换掉）
       coreOwner: -1,                        // 上次报过的核心主人（只用来发事件）
       round: 1,
       rounds: SKY.ROUNDS[n] || 26,
@@ -1638,6 +1645,26 @@
     ev.push(e);
     sky.coreOwner = o;
   }
+  // 🏷️ 这件东西现在要多少：特价中的那件半价（向上取整），别的照原价
+  function skySaleOn(state) {
+    var sky = state.sky, sl = sky && sky.sale;
+    return sl && sky.round >= sl.from && sky.round < sl.from + SKY.SALE_LEN ? sl : null;
+  }
+  function skyCost(state, k) {
+    var base = ITEM_COST[k], sl = state && state.sky ? skySaleOn(state) : null;
+    if (!base || !sl || sl.k !== k) return base;
+    return { c: Math.ceil((base.c || 0) / 2), d: Math.ceil((base.d || 0) / 2), e: Math.ceil((base.e || 0) / 2) };
+  }
+  // 每轮开始时：到点就挑一件开特价（按种子和回合定，不动随机数；和上一次的不一样）
+  function skySale(state, ev) {
+    var sky = state.sky, r = sky.round;
+    if (r < SKY.SALE_FIRST || (r - SKY.SALE_FIRST) % SKY.SALE_EVERY || r > sky.rounds - SKY.SALE_LEN + 1) return;
+    var prev = sky.sale ? sky.sale.k : 0, pool = SKY.SALE_ITEMS.filter(function (k) { return k !== prev; });
+    var h = (((state.seed || 0) * 977 + r * 7919 + state.players.length * 131) >>> 0) % 9973;
+    var k = pool[h % pool.length];
+    sky.sale = { k: k, from: r };
+    ev.push({ type: 'sale', item: k, rounds: SKY.SALE_LEN, cost: skyCost(state, k), phase: 'start' });
+  }
   function skyIncome(state, p) {
     var pl = state.players[p], board = state.board, land = state.sky.land, inc = { c: pl.bed ? SKY.INCOME_BED : SKY.INCOME_NOBED, d: 0, e: 0 };
     if (skyShowdown(state)) inc.c *= SKY.SHOWDOWN_PAY;
@@ -1707,7 +1734,7 @@
     if (!item || typeof item !== 'object' || !ITEM_COST[item.k]) return 'item';
     var at = item.at, pl = state.players[p], board = state.board;
     if (!Number.isInteger(at) || at < 0 || at >= state.topo.n) return 'itemCell';
-    if (!canPay(pl, ITEM_COST[item.k])) return 'itemPoor';
+    if (!canPay(pl, skyCost(state, item.k))) return 'itemPoor';
     if (LAUNCH[item.k] && !pl.bed) return 'launchBed';
     var put = (idxs || []).filter(function (c) { return board[c] === EMPTY; });
     put.forEach(function (c) { board[c] = p; });
@@ -1731,7 +1758,7 @@
   function skyAfterPlace(state, p, piece, idxs, item, ev) {
     var pl = state.players[p], sky = state.sky;
     if (item) {
-      var cost = ITEM_COST[item.k];
+      var cost = skyCost(state, item.k), onSale = cost !== ITEM_COST[item.k], ev0 = ev.length;
       pl.coins -= cost.c || 0;
       pl.dia -= cost.d || 0;
       pl.em -= cost.e || 0;
@@ -1763,6 +1790,7 @@
         else { sky.item[item.at] = ITEM.TURRET; sky.ammo[item.at] = SKY.TURRET_AMMO; sky.cool[item.at] = 0; if (sky.lv) sky.lv[item.at] = 0; }
         ev.push({ type: 'item', player: p, item: item.k, cell: item.at });
       }
+      if (onSale) ev[ev0].sale = 1;                         // 🏷️ 特价买的（挑战、战报用）
     }
     skyLoot(state, p, idxs, ev);
     pl.cooldown[piece] = pl.bed ? SKY.COOLDOWN : 0;
@@ -1916,6 +1944,7 @@
         }
         skyDrop(state, ev);
         skyMeteor(state, ev);
+        skySale(state, ev);
         if (skyDecided(state)) return skyOver(state);
       }
       state.current = next;
@@ -2525,6 +2554,8 @@
     skyItemCheck: skyItemCheck,
     skyIncome: skyIncome,
     skyCoreOwner: skyCoreOwner,
+    skyCost: skyCost,
+    skySaleOn: skySaleOn,
     skyCoreCount: skyCoreCount,
     turretRange: turretRange,
     skyShowdown: skyShowdown,

@@ -3126,6 +3126,8 @@
       sound('coin');
     } else if (ev.type === 'core') {
       notes.push(ev.player >= 0 ? t('sky.core', { name: who(ev.player) }) : t('sky.coreTie'));
+    } else if (ev.type === 'sale') {
+      notes.push(t('sky.sale', { item: itemLabel(ev.item), s: costText(ev.cost), n: ev.rounds }));
     }
   }
   /* ---------- 空岛床战的大事：横幅、震屏 ---------- */
@@ -3172,6 +3174,9 @@
     } else if (ev.type === 'core' && solo && (isMine(ev.player) || isMine(ev.prev))) {
       if (isMine(ev.player)) { skyBanner('💠', t('sky.bnCoreMe', { c: Engine.SKY.CORE_PAY.c }), 'good'); sound('upgrade'); }
       else skyBanner('💠', ev.player >= 0 ? t('sky.bnCoreLost', { name: who(ev.player) }) : t('sky.bnCoreTie'), 'warn');
+    } else if (ev.type === 'sale') {
+      skyBanner('🏷️', t('sky.bnSale', { item: itemLabel(ev.item), s: costText(ev.cost), n: ev.rounds }), 'info');
+      sound('coin');
     } else if (ev.type === 'out') {
       var me = isMine(ev.player);
       skyBanner('☠️', t(me && solo ? 'sky.bnOutMe' : 'sky.bnOut', { name: who(ev.player) }), me ? 'danger' : 'info');
@@ -4044,7 +4049,7 @@
     var st = game.state, pl = cur();
     if (!canAct() || !st.sky || !ITEM_KEY[k]) return;
     if (game.item && game.item.k === k) { clearItem(true); return; }
-    var cost = Engine.ITEM_COST[k];
+    var cost = Engine.skyCost(st, k);
     if (!Engine.canPay(pl, cost)) {
       toast(t('item.poor', { s: costText(cost) }), 'warn');
       sound('bad');
@@ -4360,6 +4365,13 @@
     return '<span class="res-pill core' + (o === p ? ' mine' : o >= 0 ? ' theirs' : ' none') + '"' + (o >= 0 && o !== p ? ' style="--pc:' + colorVar(st.players[o]) + '"' : '') +
       ' title="' + escapeHtml(title) + '">💠' + (o === p ? '✓' : (cnt[p] || 0) + ':' + top) + '</span>';
   }
+  // 🏷️ 限时特价的小药丸：哪件、还剩几回合
+  function salePill(st) {
+    var sl = Engine.skySaleOn(st);
+    if (!sl) return '';
+    var left = sl.from + Engine.SKY.SALE_LEN - st.sky.round;
+    return '<span class="res-pill sale" title="' + escapeHtml(t('sky.saleTitle', { item: itemLabel(sl.k), s: costText(Engine.skyCost(st, sl.k)), n: left })) + '">🏷️' + ITEM_ICON[sl.k] + '<small>' + left + '</small></span>';
+  }
   function renderShop(owner, active) {
     var box = $('items'), st = game.state;
     box.hidden = !st.sky;
@@ -4371,20 +4383,21 @@
     var top = '<div class="items-top"><span class="mini-slot" title="' + escapeHtml(t('sky.minimap')) + '"></span><div class="items-info">' +
       '<div class="items-bar"><button type="button" class="items-hp" data-jump="bed" title="' + escapeHtml(t(owner.bed ? 'item.bedTitle' : 'item.noBedTitle') + ' · ' + t('sky.jumpBed')) + '">' + bedText(owner) + '</button>' + threatPill(owner.index) +
       (Engine.skyShowdown(st) ? '<span class="res-pill showdown" title="' + escapeHtml(t('sky.showdownTitle', { pay: Engine.SKY.SHOWDOWN_PAY, fly: Engine.SKY.FLY + Engine.SKY.SHOWDOWN_FLY })) + '">⚡' + escapeHtml(t('sky.round', { n: st.sky.round, m: st.sky.rounds })) + '</span>' :
-        '<span class="res-pill">' + escapeHtml(t('sky.round', { n: st.sky.round, m: st.sky.rounds })) + '</span>') + corePill(st, owner.index) + '</div>' +
+        '<span class="res-pill">' + escapeHtml(t('sky.round', { n: st.sky.round, m: st.sky.rounds })) + '</span>') + corePill(st, owner.index) + salePill(st) + '</div>' +
       '<div class="items-res">' + pill('gold', 'item.coinsTitle', '🪙', owner.coins || 0, inc.c) + pill('dia', 'item.diaTitle', '💎', owner.dia || 0, inc.d) +
       pill('em', 'item.emTitle', '💚', owner.em || 0, inc.e) + '</div></div></div>';
+    var sl = Engine.skySaleOn(st), saleLeft = sl ? sl.from + Engine.SKY.SALE_LEN - st.sky.round : 0;
     var btns = SHOP.map(function (k) {
-      var on = !!game.item && game.item.k === k, cost = Engine.ITEM_COST[k], poor = !Engine.canPay(owner, cost) || (isLaunch(k) && !owner.bed);
+      var on = !!game.item && game.item.k === k, cost = Engine.skyCost(st, k), onSale = !!sl && sl.k === k, poor = !Engine.canPay(owner, cost) || (isLaunch(k) && !owner.bed);
       var full = k === Engine.ITEM.TURRET && Engine.turretsOf(st, owner.index) >= Engine.SKY.TURRET_MAX;
       var noTur = Engine.skyTntKind(k) && !Engine.turretsOf(st, owner.index);
       var shielded = k === Engine.ITEM.SHIELD && (owner.shield > 0 || !owner.bed);
       var noUp = k === Engine.ITEM.UPGRADE && !upgradable(st, owner.index);
       if (full || noTur || shielded || noUp) poor = true;
-      return '<button type="button" class="item-btn' + (on ? ' on' : '') + (poor ? ' poor' : '') + '" data-k="' + k + '"' +
+      return '<button type="button" class="item-btn' + (on ? ' on' : '') + (poor ? ' poor' : '') + (onSale ? ' sale' : '') + '" data-k="' + k + '"' +
         (active && (!poor || on) ? '' : ' disabled') +
-        ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[k]) + (full ? t('list.sep') + t('reason.turretMax') : noTur ? t('list.sep') + t('reason.noTurret') : shielded && owner.bed ? t('list.sep') + t('reason.shieldMax') : noUp ? t('list.sep') + t('reason.noUpgrade') : '')) + '" aria-pressed="' + on + '">' +
-        '<kbd aria-hidden="true">' + (SHOP.indexOf(k) + 1) + '</kbd><i aria-hidden="true">' + ITEM_ICON[k] + '</i><span>' + escapeHtml(itemName(k)) + '</span><b>' + costText(cost) + '</b></button>';
+        ' title="' + escapeHtml(t('item.tip.' + ITEM_KEY[k]) + (onSale ? t('list.sep') + t('sky.saleTip', { s: costText(Engine.ITEM_COST[k]), n: saleLeft }) : '') + (full ? t('list.sep') + t('reason.turretMax') : noTur ? t('list.sep') + t('reason.noTurret') : shielded && owner.bed ? t('list.sep') + t('reason.shieldMax') : noUp ? t('list.sep') + t('reason.noUpgrade') : '')) + '" aria-pressed="' + on + '">' +
+        '<kbd aria-hidden="true">' + (SHOP.indexOf(k) + 1) + '</kbd><i aria-hidden="true">' + ITEM_ICON[k] + '</i><span>' + escapeHtml(itemName(k)) + '</span><b>' + (onSale ? '<s>' + costText(Engine.ITEM_COST[k]) + '</s>' : '') + costText(cost) + '</b></button>';
     }).join('');
     var html = top + '<div class="items-grp">' + btns + '</div><div class="items-desc">' + escapeHtml(itemDescDefault()) + '</div>';
     html += missionRow(st);

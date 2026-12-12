@@ -526,7 +526,7 @@
         f.path.forEach(function (x) { if (board[x] === p && !sky.obs[x]) guard[x] = 1; });
       });
       // 弹性 TNT 绕得过黑曜石，只能靠炮塔拦：落点也记上
-      if (Engine.canPay(q, Engine.ITEM_COST[IT.ELASTIC]) || q.emInc > 0) Engine.skyLaunches(state, qi, IT.ELASTIC).forEach(function (L) {
+      if (Engine.canPay(q, Engine.skyCost(state, IT.ELASTIC)) || q.emInc > 0) Engine.skyLaunches(state, qi, IT.ELASTIC).forEach(function (L) {
         var f = Engine.skyFlight(state, qi, IT.ELASTIC, L.at, L.dir);
         if (f && Engine.skyBedVictims(state, qi, f.land).indexOf(p) >= 0) { threatened = true; lands.push(f.land); }
       });
@@ -615,8 +615,8 @@
   var EM_PULL = 0.04;
   // 东西的价钱折算成分
   var COST_W = { c: 0.45, d: 1.1, e: 1.0 };
-  function costOf(k) {
-    var c = Engine.ITEM_COST[k];
+  function costOf(k, state) {
+    var c = Engine.skyCost(state, k);
     return (c.c || 0) * COST_W.c + (c.d || 0) * COST_W.d + (c.e || 0) * COST_W.e;
   }
   // 在 c 爆炸（3×3；床在 5×5 里就算）对 p 值多少：敌方方块、炮塔、资源格、敌方 TNT，最值钱的是床
@@ -697,13 +697,13 @@
     // TNT 从炮塔打，别的从床 / 基地岛扔：两组发射点都试（skyFlight 会挡掉发射点不对的）
     Engine.skyLaunches(state, p).concat(Engine.skyLaunches(state, p, IT.TNT)).forEach(function (L) {
       [IT.ELASTIC, IT.TNT, IT.PAINT, IT.FIRE, IT.EGG].forEach(function (k) {
-        if (!Engine.canPay(pl, Engine.ITEM_COST[k])) return;
+        if (!Engine.canPay(pl, Engine.skyCost(state, k))) return;
         var f = Engine.skyFlight(state, p, k, L.at, L.dir);
         if (!f) return;
         // TNT 引信 2 回合、弹性 TNT 1 回合：中间都可能被炮塔打掉（弹性 TNT 少等一轮，折得少一点）
         var raw = k === IT.EGG ? eggValue(state, p, f) : k === IT.FIRE ? fireValue(state, p, f.hit) : k === IT.PAINT ? paintValue(state, p, f.land) : boomValue(state, p, f.land) * (k === IT.TNT ? 0.75 : 0.9) * tntSurvive(state, p, f.land);
         if (raw < 1.5) return;
-        var v = raw - costOf(k) + (rng ? rng() * 0.05 : 0);     // 同样好的几个发射：随机挑，免得总挑编号小（偏某个方位）的那个
+        var v = raw - costOf(k, state) + (rng ? rng() * 0.05 : 0);     // 同样好的几个发射：随机挑，免得总挑编号小（偏某个方位）的那个
         if (v > best.value) best = { item: { k: k, at: L.at, dir: L.dir }, value: v };
       });
     });
@@ -713,14 +713,14 @@
   // 放在方块上的最好一件（黑曜石 / 炮塔，按现在的局面算一次）：{ item, value }
   function skyStaticItem(state, p, ctx, rng) {
     var pl = state.players[p], board = state.board, sky = state.sky, n = state.topo.n, best = { item: null, value: 0 }, i;
-    var canObs = Engine.canPay(pl, Engine.ITEM_COST[IT.OBSIDIAN]), canTur = Engine.canPay(pl, Engine.ITEM_COST[IT.TURRET]) && Engine.turretsOf(state, p) < SKY.TURRET_MAX;
-    if (pl.bed && !(pl.shield > 0) && Engine.canPay(pl, Engine.ITEM_COST[IT.SHIELD])) {
+    var canObs = Engine.canPay(pl, Engine.skyCost(state, IT.OBSIDIAN)), canTur = Engine.canPay(pl, Engine.skyCost(state, IT.TURRET)) && Engine.turretsOf(state, p) < SKY.TURRET_MAX;
+    if (pl.bed && !(pl.shield > 0) && Engine.canPay(pl, Engine.skyCost(state, IT.SHIELD))) {
       var last = pl.bedHp <= 1;
       var sv = ctx.incoming ? (last ? SHIELD_W.incomingLast : SHIELD_W.incoming) : ctx.threatened ? (last ? SHIELD_W.threatLast : SHIELD_W.threat) * (0.5 + ctx.phase) : 0;
-      sv -= costOf(IT.SHIELD);
+      sv -= costOf(IT.SHIELD, state);
       if (sv > best.value) best = { item: { k: IT.SHIELD, at: pl.bedCells[0] }, value: sv };
     }
-    var canUp = Engine.canPay(pl, Engine.ITEM_COST[IT.UPGRADE]);
+    var canUp = Engine.canPay(pl, Engine.skyCost(state, IT.UPGRADE));
     if (!canObs && !canTur && !canUp) return best;
     var bedD = pl.bed ? skyField(state, pl.bedCells) : null, threat = 0.35 + 0.65 * ctx.phase;
     for (i = 0; i < n; i++) {
@@ -732,7 +732,7 @@
         else if (bedD && bedD[i] <= 1) v += 1.6; else if (bedD && bedD[i] <= 2) v += 0.8;
         if (sky.land[i] === LAND.DIA || sky.land[i] === LAND.EM) v += 1.5;
         if (sky.item[i] === IT.TURRET) v += 1.2;
-        v = v * threat + 2.2 * ctx.danger[i] - costOf(IT.OBSIDIAN) + (rng ? rng() * 0.05 : 0);   // 同分随机挑，不偏方位
+        v = v * threat + 2.2 * ctx.danger[i] - costOf(IT.OBSIDIAN, state) + (rng ? rng() * 0.05 : 0);   // 同分随机挑，不偏方位
         if (v > best.value) best = { item: { k: IT.OBSIDIAN, at: i }, value: v };
       }
       if (canTur && !sky.item[i]) {
@@ -740,7 +740,7 @@
         Engine.skyArea(state, i, SKY.TURRET_RANGE).forEach(function (x) { if (board[x] >= 0 && board[x] !== p) cnt++; });
         if (cnt < 2 && !ctx.lands.length && !pl.bed) continue;
         var cover = ctx.lands.some(function (l) { return Engine.skyArea(state, l, SKY.TURRET_RANGE).indexOf(i) >= 0; });
-        var tv = Math.min(cnt, SKY.TURRET_AMMO) * 0.95 + (bedD && bedD[i] <= 6 ? 1 : 0) + (cover ? 8 : 0) - 1.4 * ctx.danger[i] - costOf(IT.TURRET) + (rng ? rng() * 0.05 : 0);
+        var tv = Math.min(cnt, SKY.TURRET_AMMO) * 0.95 + (bedD && bedD[i] <= 6 ? 1 : 0) + (cover ? 8 : 0) - 1.4 * ctx.danger[i] - costOf(IT.TURRET, state) + (rng ? rng() * 0.05 : 0);
         tv += TURRET_PAD * padValue(state, p, i);
         if (tv > best.value) best = { item: { k: IT.TURRET, at: i }, value: tv };
       }
@@ -753,7 +753,7 @@
           if (Math.max(Math.abs(x % cols - i % cols), Math.abs((x - x % cols) / cols - (i - i % cols) / cols)) <= SKY.TURRET_RANGE) c1++;
         });
         var uv = UPGRADE_W.shot * (Math.min(c2, SKY.TURRET_AMMO + SKY.UPGRADE_AMMO) - Math.min(c1, sky.ammo[i])) +
-          (bedD && bedD[i] <= 4 ? UPGRADE_W.guard * (0.5 + ctx.phase) : 0) - costOf(IT.UPGRADE) + (rng ? rng() * 0.05 : 0);
+          (bedD && bedD[i] <= 4 ? UPGRADE_W.guard * (0.5 + ctx.phase) : 0) - costOf(IT.UPGRADE, state) + (rng ? rng() * 0.05 : 0);
         var pad0 = padValue(state, p, i), lv0 = sky.lv[i];
         sky.lv[i] = 2;
         uv += UPGRADE_W.pad * Math.max(0, padValue(state, p, i) - pad0);
