@@ -617,6 +617,21 @@
     v = 1 + (sky.item[c] === IT.TURRET ? 3.2 : 0) + (sky.land[c] === LAND.DIA || sky.land[c] === LAND.EM ? 1.6 : 0) + (sky.obs[c] ? 1 : 0) + (nearBed ? 0.4 : 0);
     return v;
   }
+  // 搭桥蛋铺出 f.lay 对 p 值多少：每格一点（多一格方块、多几个角好接棋子），盖住资源格多给，离敌方的床近了也多给
+  var EGG_W = { cell: 0.3, res: 2.4, road: 0.3 };
+  function eggValue(state, p, f) {
+    var sky = state.sky, cols = state.topo.cols, v = 0;
+    f.lay.forEach(function (x) { v += EGG_W.cell + (sky.land[x] === LAND.DIA || sky.land[x] === LAND.EM ? EGG_W.res : 0); });
+    var dist = function (c) {
+      var d = 99, x = c % cols, y = (c - x) / cols;
+      state.players.forEach(function (q, qi) {
+        if (qi === p || !q.bed) return;
+        q.bedCells.forEach(function (b) { var bx = b % cols; d = Math.min(d, Math.max(Math.abs(bx - x), Math.abs((b - bx) / cols - y))); });
+      });
+      return d;
+    };
+    return v + EGG_W.road * Math.max(0, dist(f.at) - dist(f.land));
+  }
   // 从床发射的最好一件（新棋子 cells 算作已经放下）：{ item, value }（value 已扣掉价钱）
   function skyLaunchItem(state, p, cells, rng) {
     var pl = state.players[p], board = state.board, best = { item: null, value: 0 };
@@ -624,12 +639,12 @@
     var put = cells.filter(function (c) { return board[c] === Engine.EMPTY; });
     put.forEach(function (c) { board[c] = p; });
     Engine.skyLaunches(state, p).forEach(function (L) {
-      [IT.ELASTIC, IT.TNT, IT.PAINT, IT.FIRE].forEach(function (k) {
+      [IT.ELASTIC, IT.TNT, IT.PAINT, IT.FIRE, IT.EGG].forEach(function (k) {
         if (!Engine.canPay(pl, Engine.ITEM_COST[k])) return;
         var f = Engine.skyFlight(state, p, k, L.at, L.dir);
         if (!f) return;
         // TNT 引信 2 回合、弹性 TNT 1 回合：中间都可能被炮塔打掉（弹性 TNT 少等一轮，折得少一点）
-        var raw = k === IT.FIRE ? fireValue(state, p, f.hit) : k === IT.PAINT ? paintValue(state, p, f.land) : boomValue(state, p, f.land) * (k === IT.TNT ? 0.75 : 0.9) * tntSurvive(state, p, f.land);
+        var raw = k === IT.EGG ? eggValue(state, p, f) : k === IT.FIRE ? fireValue(state, p, f.hit) : k === IT.PAINT ? paintValue(state, p, f.land) : boomValue(state, p, f.land) * (k === IT.TNT ? 0.75 : 0.9) * tntSurvive(state, p, f.land);
         if (raw < 1.5) return;
         var v = raw - costOf(k) + (rng ? rng() * 0.05 : 0);     // 同样好的几个发射：随机挑，免得总挑编号小（偏某个方位）的那个
         if (v > best.value) best = { item: { k: k, at: L.at, dir: L.dir }, value: v };

@@ -1079,6 +1079,10 @@
   ITEM.FIRE = 6;
   ITEM_COST[ITEM.FIRE] = { d: 3 };
   LAUNCH[ITEM.FIRE] = true;
+  // 🥚 搭桥蛋：朝一个方向扔出去，越过自己的方块，在前面的空格上铺一排自己的方块（最多 EGG_LEN 格），碰到别的东西就停
+  ITEM.EGG = 7;
+  ITEM_COST[ITEM.EGG] = { c: 5 };
+  LAUNCH[ITEM.EGG] = true;
   var LAND = { VOID: 0, LAND: 1, DIA: 2, EM: 3 };
   var SKY = {
     ROUNDS: { 2: 32, 4: 26 },
@@ -1090,6 +1094,7 @@
     KILL_POINTS: 15, BED_HP: 2, BED_RINGS: 2, BED_REACH: 2
   };
   SKY.FIRE_RANGE = 8;
+  SKY.EGG_LEN = 4;
   var DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];   // 上、右、下、左（向右转 = 下一个）
 
   function rot90(size, x, y, r) {
@@ -1379,6 +1384,17 @@
       if (!path.length) return null;
       return { k: k, at: at, dir: dir, path: path, turns: [], slide: 0, land: cur, hit: hit };
     }
+    if (k === ITEM.EGG) {
+      // 搭桥蛋：lay 是要铺上方块的空格（至少一格）
+      var lay = [];
+      while (lay.length < SKY.EGG_LEN && (nx = skyStep(topo, cur, dir)) >= 0 && !(state.sky.fuse[nx] > 0)) {
+        if (board[nx] === p && !lay.length) { cur = nx; path.push(cur); continue; }   // 先越过自己的方块
+        if (board[nx] !== EMPTY) break;
+        cur = nx; path.push(cur); lay.push(cur);
+      }
+      if (!lay.length) return null;
+      return { k: k, at: at, dir: dir, path: path, turns: [], slide: 0, land: cur, lay: lay };
+    }
     var slide = 0, fly = 0;
     while ((nx = skyStep(topo, cur, dir)) >= 0 && !(state.sky.fuse[nx] > 0) && fly < SKY.FLY) {
       if (board[nx] >= 0) {
@@ -1625,6 +1641,10 @@
           sky.elas[f.land] = 0;
         } else if (item.k === ITEM.PAINT) skyPaint(state, p, f.land, ev);
         else if (item.k === ITEM.FIRE) skyFire(state, p, f.hit, ev);
+        else if (item.k === ITEM.EGG) {
+          f.lay.forEach(function (c) { state.board[c] = p; });
+          ev.push({ type: 'egg', player: p, cells: f.lay.slice() });
+        }
         else {
           // 弹性 TNT 停下来就点着：下次轮到你时爆炸（中间每家各有一个回合，炮塔打得到它）
           if (state.board[f.land] === EMPTY) state.board[f.land] = BLOCKED;

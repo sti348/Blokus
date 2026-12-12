@@ -1187,6 +1187,11 @@
       var c = cellCenterPx(L, i);
       emojiAt(g, c[0], c[1], cellW(L, i) * 0.5, '↪️', 0.95);
     });
+    if (f.k === IT.EGG) {
+      pv.lay.forEach(function (x) { self.drawCell(L, x, color, 0.5, 0.8); });
+      this.outlineA(L, pv.lay, color, Math.max(1.8, L.inr * 0.18), [L.k * 0.18, L.k * 0.12], 0.95);
+      return;
+    }
     if (f.k === IT.PAINT) {
       this.tint(L, pv.area, color, 0.2);
       this.outlineA(L, pv.area, color, Math.max(1.8, L.inr * 0.18), [L.k * 0.18, L.k * 0.12], 0.95);
@@ -1203,7 +1208,7 @@
 
   // 上一步的事件各在动画的哪一段演：落子时的（发射、放东西）先演，落地的效果接着演，下一位回合开始时的（爆炸、炮击、坠落）最后演
   var SKY_SLOTS = {
-    place: { launch: [0, 0.42], item: [0, 0.4], fire: [0.4, 0.8], paint: [0.4, 0.75], boom: [0.4, 0.82], bedhit: [0.45, 0.88], bed: [0.45, 0.9], fall: [0.62, 0.95] },
+    place: { launch: [0, 0.42], item: [0, 0.4], fire: [0.4, 0.8], egg: [0.4, 0.8], paint: [0.4, 0.75], boom: [0.4, 0.82], bedhit: [0.45, 0.88], bed: [0.45, 0.9], fall: [0.62, 0.95] },
     start: { boom: [0.5, 1], shot: [0.5, 0.95], bedhit: [0.58, 1], bed: [0.58, 1], fall: [0.75, 1] }
   };
   function skySlot(e, fx) {
@@ -1291,6 +1296,13 @@
         } else {
           g.save(); g.translate(0, -w * 0.9 * (1 - t)); self.drawObsidian(L, e.cell, 3, t); g.restore();
         }
+      } else if (e.type === 'egg') {
+        // 搭桥蛋：一格一格铺出来（白光从近到远扫过去）
+        e.cells.forEach(function (x, n) {
+          var u = clamp(t * e.cells.length - n, 0, 1);
+          if (u <= 0) return;
+          self.tint(L, [x], '#ffffff', 0.55 * (1 - u) * (u > 0 ? 1 : 0));
+        });
       } else if (e.type === 'fire') {
         if (e.cell < 0) return;
         c = cellCenterPx(L, e.cell);
@@ -1594,7 +1606,7 @@
   var SKY_TILE = {};
   SKY_TILE[Engine.LAND.DIA] = ['#4cc3dc', '💎'];
   SKY_TILE[Engine.LAND.EM] = ['#3fbf73', '💚'];
-  var SHOP = [Engine.ITEM.TNT, Engine.ITEM.OBSIDIAN, Engine.ITEM.TURRET, Engine.ITEM.ELASTIC, Engine.ITEM.PAINT, Engine.ITEM.FIRE];
+  var SHOP = [Engine.ITEM.TNT, Engine.ITEM.OBSIDIAN, Engine.ITEM.TURRET, Engine.ITEM.ELASTIC, Engine.ITEM.PAINT, Engine.ITEM.FIRE, Engine.ITEM.EGG];
   var ITEM_ICON = {}, ITEM_KEY = {};
   ITEM_ICON[Engine.ITEM.TNT] = '🧨';
   ITEM_ICON[Engine.ITEM.OBSIDIAN] = '⬛';
@@ -1608,6 +1620,8 @@
   ITEM_KEY[Engine.ITEM.PAINT] = 'paint';
   ITEM_ICON[Engine.ITEM.FIRE] = '🔥';
   ITEM_KEY[Engine.ITEM.FIRE] = 'fire';
+  ITEM_ICON[Engine.ITEM.EGG] = '🥚';
+  ITEM_KEY[Engine.ITEM.EGG] = 'egg';
   // 价钱写成 🪙3 / 💎2 / 💚2
   function costText(cost) {
     var s = '';
@@ -2635,6 +2649,9 @@
       if (tnts) parts.push(t('sky.boomTnt', { n: tnts }));
       notes.push(parts.join(t('list.sep')));
       sound('boom');
+    } else if (ev.type === 'egg') {
+      notes.push(t('sky.egg', { name: who(ev.player), n: ev.cells.length }));
+      sound('place');
     } else if (ev.type === 'fire') {
       notes.push(ev.cell < 0 ? t('sky.fireMiss', { name: who(ev.player) }) : t(ev.tnt ? 'sky.fireTnt' : ev.obs != null ? 'sky.fireObs' : 'sky.fire', { name: who(ev.player), victim: who(ev.owner) }));
       sound(ev.cell < 0 ? 'select' : 'hit');
@@ -3285,7 +3302,8 @@
     var val = withPiece(st, p, cells, function () {
       var f = Engine.skyFlight(st, p, item.k, item.at, item.dir);
       if (!f) return null;
-      var r = { f: f, area: item.k === IT.FIRE ? (f.hit >= 0 ? [f.hit] : []) : Engine.skyArea(st, f.land, 1), hits: [], tnts: [], paint: [], beds: [], bedVictims: [] };
+      var r = { f: f, area: item.k === IT.EGG ? f.lay.slice() : item.k === IT.FIRE ? (f.hit >= 0 ? [f.hit] : []) : Engine.skyArea(st, f.land, 1), hits: [], tnts: [], paint: [], beds: [], bedVictims: [], lay: f.lay || [] };
+      if (item.k === IT.EGG) { r.res = f.lay.filter(function (x) { return sky.land[x] === Engine.LAND.DIA || sky.land[x] === Engine.LAND.EM; }).length; r.shooters = []; r.cooling = []; return r; }
       r.area.forEach(function (x) {
         var v = st.board[x];
         if (item.k === IT.PAINT) { if (v >= 0 && v !== p && !sky.obs[x]) r.paint.push(x); return; }
@@ -3298,7 +3316,7 @@
       });
       // 落地后等着爆炸的 TNT / 弹性 TNT：射程里的敌方炮塔（装填中的下回合不开炮）
       r.shooters = []; r.cooling = [];
-      if (item.k !== IT.PAINT) Engine.skyArea(st, f.land, Engine.SKY.TURRET_RANGE).forEach(function (x) {
+      if (item.k !== IT.PAINT && item.k !== IT.FIRE) Engine.skyArea(st, f.land, Engine.SKY.TURRET_RANGE).forEach(function (x) {
         var o = st.board[x];
         if (sky.item[x] !== IT.TURRET || o < 0 || o === p) return;
         var list = sky.cool[x] > 0 ? r.cooling : r.shooters;
@@ -3311,7 +3329,7 @@
   }
   // 一个发射方向有多好（回车时挑默认方向用）：炸到床最好，再看炸到 / 染到几格
   function flightScore(pv) {
-    return pv ? 100 * pv.bedVictims.length + pv.hits.length + pv.paint.length + 2 * pv.tnts.length + 0.01 * pv.f.path.length : -1;
+    return pv ? 100 * pv.bedVictims.length + pv.hits.length + pv.paint.length + 2 * pv.tnts.length + 0.5 * pv.lay.length + 2 * (pv.res || 0) + 0.01 * pv.f.path.length : -1;
   }
 
   // 棋子落好以后按回车：发射的东西挑光标指着的 / 效果最好的方向；黑曜石 / 炮塔放在新棋子上第一个能放的格子，没有就放在别的方块上
@@ -3566,6 +3584,7 @@
     if (it && isLaunch(it.k)) {
       var aim = aimNow(st), pv = aim ? flightPreview(st, { k: it.k, at: aim.at, dir: aim.dir }, cells) : null;
       if (pv && it.k === IT.PAINT) parts.push(t('sky.pvPaint', { n: pv.paint.length }));
+      else if (pv && it.k === IT.EGG) parts.push(t(pv.res ? 'sky.pvEggRes' : 'sky.pvEgg', { n: pv.lay.length, r: pv.res }));
       else if (pv && it.k === IT.FIRE) parts.push(t(pv.tnts.length ? (game.state.sky.fuse[pv.tnts[0]] > (game.state.sky.elas[pv.tnts[0]] ? Engine.SKY.ELASTIC_FUSE : Engine.SKY.FUSE) ? 'sky.pvFireTntMax' : 'sky.pvFireTnt') : !pv.hits.length ? 'sky.pvFireMiss' : pv.hits[0].obs ? 'sky.pvFireObs' : 'sky.pvFire', { n: Engine.SKY.FIRE_RANGE }));
       else if (pv) {
         var key = it.k === IT.TNT ? 'sky.pvTnt' : 'sky.pvElastic';
